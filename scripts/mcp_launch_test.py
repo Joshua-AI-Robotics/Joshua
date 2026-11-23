@@ -694,6 +694,26 @@ class RuntimeTest(unittest.TestCase):
             env["JOSHUA_MCP_CONFIG_ROOT"], str(self.root / "config/config_preset")
         )
 
+    def test_demo_forwards_exit_code_and_records_prepared_revision(self):
+        state = self.prepare()
+        with mock.patch.object(runtime, "require_host"), mock.patch.object(
+            runtime, "source_manifest", return_value=state["source"]
+        ), mock.patch.object(runtime.subprocess, "Popen") as launch:
+            with self.assertRaisesRegex(runtime.McpError, "OPENAI_API_KEY"):
+                self.runtime.serve(mode="demo-decisions")
+            launch.assert_not_called()
+            self.runtime.environ["OPENAI_API_KEY"] = "demo-test-value"
+            launch.return_value.wait.return_value = 1
+            self.assertEqual(self.runtime.serve(mode="demo-decisions"), 1)
+        command = launch.call_args.args[0]
+        self.assertEqual(
+            command[-2:], ["mcp-decisions", "/opt/joshua-mcp/" + runtime.DEMO_BINARY]
+        )
+        self.assertNotIn("demo-test-value", command)
+        report = Path(launch.call_args.kwargs["stdout"].name)
+        self.assertEqual(report.parent, self.root / "output/decisions-live")
+        self.assertEqual(json.loads(report.read_text())["source"], state["source"])
+
     def test_runtime_uses_prepared_compose_even_if_source_definition_changes(self):
         state = self.prepare()
         command, _ = self.runtime.compose_command(state, "mcp-serve")
