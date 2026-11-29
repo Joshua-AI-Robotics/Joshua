@@ -259,6 +259,7 @@ def make_server(
     validation_only=False,
     hardware_catalog=None,
     image_source=None,
+    ros_inspector=None,
 ):
     hardware_catalog = (
         hardware_catalog if hardware_catalog is not None else HardwareCatalog()
@@ -328,10 +329,40 @@ def make_server(
                     ),
                 )
             )
+        if ros_inspector is not None and not validation_only:
+            from tools.mcp.ros_inspection import OPERATIONS
+            from tools.mcp.ros_inspection import REPORT_SCHEMA as ROS_REPORT_SCHEMA
+            from tools.mcp.ros_inspection import input_schema
+
+            tools.extend(
+                types.Tool(
+                    name=name,
+                    description=description,
+                    inputSchema=input_schema(name),
+                    outputSchema=ROS_REPORT_SCHEMA,
+                    annotations=types.ToolAnnotations(
+                        readOnlyHint=True,
+                        destructiveHint=False,
+                        idempotentHint=True,
+                        openWorldHint=False,
+                    ),
+                )
+                for name, description in OPERATIONS.items()
+            )
         return tools
 
     @app.call_tool(validate_input=False)
     async def call_tool(name, arguments):
+        if ros_inspector is not None and not validation_only:
+            from tools.mcp.ros_inspection import OPERATIONS
+
+            if name in OPERATIONS:
+                report = await ros_inspector.query(name, arguments)
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=json.dumps(report))],
+                    structuredContent=report,
+                    isError=report["status_code"] != "OK",
+                )
         if (
             name == "get_camera_image"
             and image_source is not None
@@ -465,8 +496,10 @@ def make_server(
     return app
 
 
-async def run_stdio(inspector, observer, image_source=None):
-    app = make_server(inspector, observer, image_source=image_source)
+async def run_stdio(inspector, observer, image_source=None, ros_inspector=None):
+    app = make_server(
+        inspector, observer, image_source=image_source, ros_inspector=ros_inspector
+    )
     options = InitializationOptions(
         server_name="joshua-inspection",
         server_version="0.1.0",

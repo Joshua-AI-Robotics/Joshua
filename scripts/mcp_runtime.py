@@ -32,7 +32,8 @@ BINARIES = (
     "config/joshua_inspect_config",
 )
 IMAGE_OBSERVER = "tools/mcp/image_observer"
-PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER)
+ROS_INSPECTOR = "tools/mcp/ros_topic_inspector"
+PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER, ROS_INSPECTOR)
 ROOT_LABEL = "io.joshua.mcp.root"
 
 
@@ -886,23 +887,16 @@ class Runtime:
                 "MCP protocol check did not produce a passing report", "smoke_failed"
             ) from error
 
-    def camera_connection(self, state, container):
-        helper = self.state_dir / state["generation"] / IMAGE_OBSERVER
-        if not helper.is_file() or not os.access(helper, os.X_OK):
-            raise McpError(
-                "Prepared camera helper is missing or not executable; run prepare "
-                "again before enabling camera images",
-                "camera_helper_missing",
-            )
+    def runtime_connection(self, state, container, feature="camera"):
         result = self.docker(
             state["docker"], "container", "inspect", "--", container, check=False
         )
         if result.returncode:
             raise McpError(
-                "Cannot inspect the selected running camera runtime container "
+                "Cannot inspect the selected running ROS runtime container "
                 f"{container}; select an existing container on the prepared "
                 "Docker daemon",
-                "camera_runtime_unavailable",
+                feature + "_runtime_unavailable",
             )
         try:
             info = json.loads(result.stdout)
@@ -963,10 +957,10 @@ class Runtime:
                 raise ValueError("runtime ROS_LOCALHOST_ONLY must be exactly 0 or 1")
         except (ValueError, TypeError, KeyError, IndexError) as error:
             raise McpError(
-                f"Cannot use camera runtime {container}: {error}. "
+                f"Cannot use ROS runtime {container}: {error}. "
                 "Select an existing compatible runtime; MCP does not start or "
                 "reconfigure it.",
-                "camera_runtime_invalid",
+                feature + "_runtime_invalid",
             ) from error
         return {
             "runtime_id": identity,
@@ -974,11 +968,28 @@ class Runtime:
             "localhost_only": localhost_only,
         }
 
-    def serve(self, ros_config=None, camera_id=None, runtime_container=None):
-        selection = (ros_config, camera_id, runtime_container)
+    def serve(
+        self,
+        ros_config=None,
+        camera_id=None,
+        runtime_container=None,
+        ros_inspection=False,
+    ):
+        if type(ros_inspection) is not bool:
+            raise McpError("--ros-inspection must be a flag", "invalid_ros_selection")
+        selection = (ros_config, camera_id)
         camera_enabled = any(value is not None for value in selection)
+        if runtime_container is not None and not (camera_enabled or ros_inspection):
+            raise McpError(
+                "--runtime-container requires camera selection or --ros-inspection",
+                "invalid_camera_selection",
+            )
+        if ros_inspection and runtime_container is None:
+            raise McpError(
+                "--ros-inspection requires --runtime-container", "invalid_ros_selection"
+            )
         if camera_enabled:
-            if not all(value is not None for value in selection):
+            if not all(value is not None for value in (*selection, runtime_container)):
                 raise McpError(
                     "--ros-config, --camera-id and --runtime-container "
                     "are required together",
@@ -1006,6 +1017,7 @@ class Runtime:
                     "--camera-id must identify one configured sensor",
                     "invalid_camera_selection",
                 )
+        if camera_enabled or ros_inspection:
             if not isinstance(runtime_container, str) or not re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", runtime_container
             ):
@@ -1016,8 +1028,22 @@ class Runtime:
                 )
         require_host()
         state = self.checked_state()
+        for enabled, helper_name, feature in (
+            (camera_enabled, IMAGE_OBSERVER, "camera"),
+            (ros_inspection, ROS_INSPECTOR, "ros"),
+        ):
+            helper = self.state_dir / state["generation"] / helper_name
+            if enabled and (not helper.is_file() or not os.access(helper, os.X_OK)):
+                raise McpError(
+                    "Prepared ROS helper is missing; run prepare again",
+                    feature + "_helper_missing",
+                )
         camera = (
-            self.camera_connection(state, runtime_container) if camera_enabled else None
+            self.runtime_connection(
+                state, runtime_container, "camera" if camera_enabled else "ros"
+            )
+            if camera_enabled or ros_inspection
+            else None
         )
         if state["source"] != source_manifest(self.root):
             print(
@@ -1026,7 +1052,7 @@ class Runtime:
                 file=sys.stderr,
             )
         extra = ()
-        if camera_enabled:
+        if camera_enabled or ros_inspection:
             extra = (
                 "/opt/joshua-mcp/tools/mcp/config_validation_server",
                 "--validator",
@@ -1035,6 +1061,9 @@ class Runtime:
                 "/opt/joshua-mcp/config/joshua_inspect_config",
                 "--config-root",
                 "/configs",
+            )
+        if camera_enabled:
+            extra += (
                 "--ros-config",
                 ros_config,
                 "--camera-id",
@@ -1042,6 +1071,8 @@ class Runtime:
                 "--image-observer",
                 "/opt/joshua-mcp/" + IMAGE_OBSERVER,
             )
+        if ros_inspection:
+            extra += ("--ros-inspector", "/opt/joshua-mcp/" + ROS_INSPECTOR)
         command, env = self.compose_command(state, "mcp-serve", extra, camera=camera)
         name = command[command.index("--name") + 1]
         child = None
@@ -1102,11 +1133,16 @@ def main(argv=None):
     parser.add_argument("--config", help="Relative preset to validate during check")
     parser.add_argument("--ros-config", help="Relative camera preset (serve only)")
     parser.add_argument(
+        "--ros-inspection",
+        action="store_true",
+        help="Enable read-only live topic inspection (serve only)",
+    )
+    parser.add_argument(
         "--camera-id", help="Configured IMAGE sensor identity (serve only)"
     )
     parser.add_argument(
         "--runtime-container",
-        help="Existing camera runtime container name or ID (serve only)",
+        help="Existing ROS runtime container name or ID (serve only)",
     )
     parser.add_argument(
         "--rebuild-image",
@@ -1114,13 +1150,16 @@ def main(argv=None):
         help="Explicitly rebuild the stack image during prepare",
     )
     args = parser.parse_args(argv)
-    if args.command != "serve" and any(
-        value is not None
-        for value in (args.ros_config, args.camera_id, args.runtime_container)
+    if args.command != "serve" and (
+        args.ros_inspection
+        or any(
+            value is not None
+            for value in (args.ros_config, args.camera_id, args.runtime_container)
+        )
     ):
         parser.error(
-            "--ros-config, --camera-id and --runtime-container are only "
-            "supported by serve"
+            "--ros-config, --camera-id, --ros-inspection and --runtime-container "
+            "are only supported by serve"
         )
     runtime = Runtime(args.root, args.stack, args.config_root)
     if args.command == "serve":
@@ -1128,6 +1167,7 @@ def main(argv=None):
             ros_config=args.ros_config,
             camera_id=args.camera_id,
             runtime_container=args.runtime_container,
+            ros_inspection=args.ros_inspection,
         )
     if args.command == "prepare":
         result = runtime.prepare(rebuild_image=args.rebuild_image)

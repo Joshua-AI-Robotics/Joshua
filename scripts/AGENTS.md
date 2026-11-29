@@ -50,6 +50,14 @@ adds the passive image tool. The runtime must own a non-host network namespace
 and shareable IPC; the launcher pins its inspected ID and ROS domain. See the
 [camera setup](../docs/MCP_SETUP.md#optional-camera-images) for client settings.
 
+`serve --ros-inspection --runtime-container <container-name-or-id>` enables the
+shared read-only topic tools without selecting a camera or preset. It uses the
+same pinned DDS connection and never starts the runtime. The generic helper is
+retained during preparation; old generations must be prepared again before
+enabling it. See the [live topic contract](../tools/mcp/AGENTS.md#live-ros-topic-inspection)
+for APIs, limits, type handling and provenance. Camera selection can be combined
+with this flag in the same session.
+
 The dedicated [MCP Compose services](../docker-compose.mcp.yml) reuse the
 development images without GPU reservations, privileged mode, host networking
 or physical device mounts. ROS and Bazel remain in Docker. Preparation retains

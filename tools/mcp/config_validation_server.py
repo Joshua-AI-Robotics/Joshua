@@ -479,6 +479,7 @@ def main(argv=None):
     parser.add_argument("--inspector")
     parser.add_argument("--observation-dir")
     parser.add_argument("--image-observer")
+    parser.add_argument("--ros-inspector")
     parser.add_argument("--camera-id")
     parser.add_argument("--ros-config")
     parser.add_argument("--freshness-seconds", type=float, default=3.0)
@@ -510,7 +511,12 @@ def main(argv=None):
     except OSError as error:
         print(f"Config root is unavailable: {error}", file=sys.stderr)
         return 2
-    if args.inspector or args.observation_dir or args.image_observer:
+    if (
+        args.inspector
+        or args.observation_dir
+        or args.image_observer
+        or args.ros_inspector
+    ):
         from tools.mcp.inspection_adapters import CppSetupInspector
         from tools.mcp.inspection_server import run_stdio as run_inspection_stdio
         from tools.mcp.snapshot_observer import SnapshotObserver
@@ -518,6 +524,11 @@ def main(argv=None):
         try:
             observer = SnapshotObserver(args.observation_dir, args.freshness_seconds)
             image_source = None
+            ros_inspector = None
+            if args.ros_inspector:
+                from tools.mcp.ros_inspection import RosInspector
+
+                ros_inspector = RosInspector(service, args.ros_inspector)
             if args.image_observer:
                 from tools.mcp.image_source import ImageSource
 
@@ -530,7 +541,10 @@ def main(argv=None):
             return 2
         asyncio.run(
             run_inspection_stdio(
-                CppSetupInspector(service, args.inspector), observer, image_source
+                CppSetupInspector(service, args.inspector),
+                observer,
+                image_source,
+                ros_inspector,
             )
         )
     else:

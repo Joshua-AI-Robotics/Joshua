@@ -456,6 +456,71 @@ stop/restart in the same session. Physical USB unplug/replug, AI IDE rendering
 and fresh-host installation remain separate acceptance checks requiring their
 own evidence and applicable operator confirmation.
 
+## Live ROS topic inspection
+
+After preparing this revision, `./scripts/joshua_mcp.sh serve --ros-inspection
+--runtime-container <running-container>` adds `list_ros_topics()`,
+`get_ros_topic_info(topic)` and `read_ros_topic_once(topic, timeout_seconds=3)`.
+Use the same Docker runtime connection requirements described above: an
+already-running container with its own network namespace and shareable IPC.
+The launcher pins that container ID, ROS domain and localhost setting. The
+generic tools need no camera selection or preset; camera options may be combined
+with `--ros-inspection` to expose both interfaces. Default offline startup and
+validation-only mode retain their existing tool sets.
+
+For manual MCP startup, `--ros-inspector /absolute/path/to/ros_topic_inspector`
+selects the built helper at server startup. Tool calls cannot choose an executable,
+domain, configuration root or runtime container. Both the backend and CLI remain
+in `tools/mcp`; no sensor-specific launcher, robot or ROS node changes are needed.
+
+`RosInspector` delegates child ownership to the existing `ValidationService`.
+This shares its one-helper admission, ten-second total helper deadline, capped
+64 KiB stdout/stderr, cancellation and two-second kill/drain/reap budget with
+configuration inspection. Failed cleanup disables further calls until restart.
+Only the child initializes ROS, uses native rclpy discovery/subscriptions and
+loads installed message types; it never shells out to `ros2`, opens drivers,
+publishes commands, or launches/stops the independent runtime.
+
+Topic listing observes up to one second of discovery and admits at most 256
+topics. Topic information reports advertised types and up to 128 total publisher
+and subscriber endpoints with node names, namespaces, GIDs and QoS. These are
+bounded, non-atomic snapshots, not proof of graph completeness. Unresolved native
+endpoint names/namespaces are null. Missing endpoints
+remain unavailable. Topic names must be absolute native ROS names, at most 256
+characters; relative names, substitutions and tool-selected Python type imports
+are not accepted.
+
+Reads accept `timeout_seconds` from 0.1 to 5 seconds for discovery/subscription
+waiting after ROS initialization. They take one new sample with depth-one,
+best-effort, volatile QoS, compatible with ordinary reliable/best-effort live
+publishers. They do not request retained transient-local history. Multiple
+advertised types are rejected; an uninstalled type returns `UNIMPLEMENTED`.
+There is no per-sensor decoder registry. Generated ROS fields become nested JSON;
+byte sequences use explicit base64 objects, numeric arrays preserve their values,
+and nonfinite floats use explicit `nonfinite` objects. Serialized messages and
+complete helper reports are capped at 60 KiB, with 8192 converted values and
+16 nesting levels. Oversized results return `RESOURCE_EXHAUSTED`, not silently
+truncated successful data. DDS/deserialization may allocate before these checks;
+the limits do not establish a strict process memory bound.
+
+Generic topic inspection is an unbound graph-debugging interface, not a
+configured `ObservationSource` or trusted measured-feedback path. Endpoint
+GIDs are graph facts; the message's exact publisher association remains unknown
+on these supported rclpy interfaces. Results explicitly retain that uncertainty
+instead of assigning the sample to a configured device. The helper records its
+local monotonic receipt time only for elapsed-time provenance; it is not RobotTime
+and must not be compared across processes. The common public subscription callback
+does not expose a verified source timestamp; it stays null. Header timestamps
+remain in the message fields without establishing acquisition freshness,
+loaded Joshua configuration, authenticated hardware identity or readiness.
+`get_camera_image` retains its existing configured-source checks and JPEG formatting.
+
+`ros_inspection_test` exercises argument validation, deadline/busy handling,
+malformed/oversized helper replies and cancellation/reaping. The native
+`ros_topic_inspector_test` covers discovery, endpoints, text/joint-state/binary
+messages, ambiguous types, absent/silent/oversized topics and actual MCP SDK
+registration/calls with synthetic publishers in both Docker stacks.
+
 ## Integration boundary
 
 Before MCP exposes an operation, its implementing subsystem must define and test
