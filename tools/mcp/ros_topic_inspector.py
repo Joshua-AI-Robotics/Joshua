@@ -122,8 +122,9 @@ def inspect_topic(operation, topic, timeout, domain_id):
         start = time.monotonic()
         deadline = start + timeout
         discovery_end = start + min(DISCOVERY_SECONDS, timeout)
-        while time.monotonic() < discovery_end:
-            time.sleep(min(0.02, max(0, discovery_end - time.monotonic())))
+        if operation != "read_ros_topic_once":
+            while time.monotonic() < discovery_end:
+                time.sleep(min(0.02, max(0, discovery_end - time.monotonic())))
         if operation == "list_ros_topics":
             topics = node.get_topic_names_and_types()
             if len(topics) > 256:

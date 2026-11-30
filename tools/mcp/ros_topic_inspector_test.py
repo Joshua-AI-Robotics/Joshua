@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import secrets
 import tempfile
@@ -46,7 +47,13 @@ class NativeRosInspectionTest(unittest.IsolatedAsyncioTestCase):
         setup_import_paths()
         import rclpy
         from sensor_msgs.msg import JointState
-        from std_msgs.msg import Int32, String, UInt8MultiArray
+        from std_msgs.msg import (
+            Int8MultiArray,
+            Int32,
+            MultiArrayDimension,
+            String,
+            UInt8MultiArray,
+        )
 
         self.temp = tempfile.TemporaryDirectory()
         self.env = patch.dict(
@@ -62,12 +69,19 @@ class NativeRosInspectionTest(unittest.IsolatedAsyncioTestCase):
         self.context = rclpy.Context()
         rclpy.init(args=[], context=self.context)
         self.node = rclpy.create_node("inspection_fixture", context=self.context)
-        self.types = (String, JointState, UInt8MultiArray)
+        self.types = (
+            String,
+            JointState,
+            UInt8MultiArray,
+            Int8MultiArray,
+            MultiArrayDimension,
+        )
         self.publishers = [
             self.node.create_publisher(String, "/inspection/text", 10),
             self.node.create_publisher(JointState, "/inspection/joints", 10),
             self.node.create_publisher(UInt8MultiArray, "/inspection/bytes", 10),
             self.node.create_publisher(String, "/inspection/large", 10),
+            self.node.create_publisher(Int8MultiArray, "/inspection/bounded", 10),
         ]
         self.silent = self.node.create_publisher(String, "/inspection/silent", 10)
         self.other_context = rclpy.Context()
@@ -98,12 +112,16 @@ class NativeRosInspectionTest(unittest.IsolatedAsyncioTestCase):
         self.inspector = RosInspector(self.service, str(HELPER))
 
     def publish(self):
-        String, JointState, UInt8MultiArray = self.types
+        String, JointState, UInt8MultiArray, Int8MultiArray, MultiArrayDimension = (
+            self.types
+        )
         text = String(data="native ROS \u2615")
         joints = JointState(name=["pan"], position=[0.52], velocity=[0.1])
         joints.header.frame_id = "head"
         binary = UInt8MultiArray(data=[0, 1, 255])
-        messages = [text, joints, binary, String(data="x" * 70000)]
+        bounded = Int8MultiArray(data=[-128] * 7000)
+        bounded.layout.dim = [MultiArrayDimension(label="x" * 24000)]
+        messages = [text, joints, binary, String(data="x" * 70000), bounded]
         while not self.stop.is_set():
             for publisher, message in zip(self.publishers, messages):
                 publisher.publish(message)
@@ -155,6 +173,12 @@ class NativeRosInspectionTest(unittest.IsolatedAsyncioTestCase):
                     data["message"]["data"], {"encoding": "base64", "data": "AAH/"}
                 )
 
+    async def test_successful_read_with_one_second_timeout(self):
+        data = await self.query(
+            "read_ros_topic_once", topic="/inspection/text", timeout_seconds=1.0
+        )
+        self.assertEqual(data["message"]["data"], "native ROS \u2615")
+
     async def test_missing_ambiguous_silent_and_oversized_topics(self):
         for topic, code in (
             ("missing", "NOT_FOUND"),
@@ -200,6 +224,20 @@ class NativeRosInspectionTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(
                         result.structuredContent["data"]["message"]["data"],
                         "native ROS \u2615",
+                    )
+                    bounded = await session.call_tool(
+                        "read_ros_topic_once", {"topic": "/inspection/bounded"}
+                    )
+                    self.assertFalse(bounded.isError, bounded)
+                    self.assertGreater(
+                        len(json.dumps(bounded.structuredContent).encode("utf-8")),
+                        65536,
+                    )
+                    self.assertLessEqual(
+                        len(bounded.content[0].text.encode("utf-8")), 65536
+                    )
+                    self.assertEqual(
+                        json.loads(bounded.content[0].text), bounded.structuredContent
                     )
                     invalid = await session.call_tool(
                         "read_ros_topic_once",

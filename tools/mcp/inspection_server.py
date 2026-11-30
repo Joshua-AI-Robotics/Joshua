@@ -358,8 +358,19 @@ def make_server(
 
             if name in OPERATIONS:
                 report = await ros_inspector.query(name, arguments)
+                text = json.dumps(report, allow_nan=False, separators=(",", ":"))
+                if len(text.encode("utf-8")) > 65536:
+                    from tools.mcp.ros_inspection import ros_report
+
+                    report = ros_report(
+                        name,
+                        "RESOURCE_EXHAUSTED",
+                        "ROS inspection report exceeds 64 KiB",
+                        ros_inspector.domain_id,
+                    )
+                    text = json.dumps(report, separators=(",", ":"))
                 return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=json.dumps(report))],
+                    content=[types.TextContent(type="text", text=text)],
                     structuredContent=report,
                     isError=report["status_code"] != "OK",
                 )
