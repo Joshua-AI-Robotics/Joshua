@@ -269,9 +269,10 @@ call `~/<actuator>/enable` after securing the mechanism. The selected `default`
 command source has a 5000-ms lease, longer than the two-second waypoint gaps.
 Stop or lease expiry requires explicit recovery and enable through the shared
 [control lifecycle](../../../ros2/AGENTS.md#shared-control-lifecycle).
-Ctrl+C requests orderly shutdown; an enabled standalone actuator may park at
-zero before board teardown disables it. Use the stop service for disable-only
-behavior. Neither path establishes physical stopping.
+Ctrl+C requests orderly shutdown. The standalone driver can submit its idle
+target before disabling, but this asynchronous channel does not wait for that
+move to complete. Use the stop service for disable-only behavior. Neither path
+establishes physical stopping.
 
 With ROS sourced, enable the Pi preset in a second terminal using
 `ros2 service call /actuator_subscriber_node_1/pi5_stepper_1/enable std_srvs/srv/Trigger '{}'`.
