@@ -108,6 +108,15 @@ Shared helpers validate and convert caller-owned samples without a generic node
 or an additional acquisition owner. See [ROS observation lifecycle and tests](../ros2/AGENTS.md#observation-readiness)
 for cancellation, rollback, clocks and the uninterruptible-camera process fallback.
 
+## Policy execution
+
+The protobuf preset selects the model and its ROS 2 subscriptions and publishers.
+The inference host decodes incoming messages into observations, invokes the
+configured adapter on an event or timer, and publishes the commands it returns.
+The adapter owns model-specific preprocessing, inference and output conversion.
+See the [host data flow](../ai/inference/AGENTS.md#architecture) and
+[model adapter contract](../ai/models/AGENTS.md#adapter-contract).
+
 ## Hardware topology and latency budgets
 
 The normative topology and qualification rules live in
