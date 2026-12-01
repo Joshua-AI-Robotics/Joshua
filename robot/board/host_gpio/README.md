@@ -262,18 +262,15 @@ cannot be opened through the public digital-pin API.
 The [Pi 5 trajectory](../../../config/config_preset/example/pi5_stepper_trajectory.pbtxt)
 and [Orin Nano trajectory](../../../config/config_preset/example/orin_nano_stepper_trajectory.pbtxt)
 use 1.8-degree motors, 1/16 microstepping, 8.888889 pulses/degree and active-low
-enable, matching the MCU examples. The host presets copy the ESP32 trajectory's
-seven position targets and dispatch times: 0°, 90°, 180°, 90°, 0°, 90°, 180° at
-0, 0.5, 1, 1.5, 2, 2.5 and 3.5 seconds. The two SI-velocity fields in the
-reference file are omitted because the current stepper driver rejects them;
-position moves use the configured 4000-pulse/s ceiling. Like the reference,
-playback wraps immediately at 3.5 seconds, so the final target can be replaced
-by the next loop before it finishes. Timestamps schedule dispatch, not arrival.
-There is no homing or interpolation. Startup assumes
-the current shaft position is zero. The actuator starts disabled; deliberately
-call `~/<actuator>/enable` after securing the mechanism. The selected `default`
-command source has a 2000-ms lease, covering the one-second waypoint gap with
-scheduling margin.
+enable. Both use a 4000-pulse/s ceiling and a 20-µs STEP pulse.
+The Pi 5 commands 0°, 90°, 180°, 90° and 0° at half-second intervals,
+repeating the five position-only ESP32 waypoints every two seconds. Its default command lease is
+1000 ms. The Orin Nano adds 90° at 2.5 s and 180° at 3.5 s, with a 2000-ms
+lease. Both presets issue position commands only and restart the loop at the
+last waypoint. On Orin the next loop can replace the final target immediately.
+
+Startup treats the current shaft position as zero. After securing the
+mechanism, call `~/<actuator>/enable` to admit trajectory commands.
 Stop or lease expiry requires explicit recovery and enable through the shared
 [control lifecycle](../../../ros2/AGENTS.md#shared-control-lifecycle).
 Ctrl+C requests orderly shutdown. The standalone driver can submit its idle
