@@ -10,6 +10,12 @@ exports_files([
     "requirements_3.12.lock",
 ])
 
+py_test(
+    name = "ros_inspection_test",
+    srcs = ["ros_inspection_test.py"],
+    deps = [":config_validation_lib"],
+)
+
 py_library(
     name = "config_validation_lib",
     srcs = [
@@ -19,6 +25,7 @@ py_library(
         "inspection_adapters.py",
         "inspection_server.py",
         "interfaces.py",
+        "ros_inspection.py",
         "snapshot_observer.py",
     ],
     data = ["//docs/hardware_catalog:records"],
@@ -26,6 +33,39 @@ py_library(
         ":observation_source",
         "//tools:hardware_catalog_lib",
     ] + mcp_requirement("mcp"),
+)
+
+py_library(
+    name = "ros_topic_inspector_lib",
+    srcs = ["ros_topic_inspector.py"],
+    deps = [
+        ":config_validation_lib",
+        "//ros2/utils:ros_python_paths_py",
+    ] + requirement("numpy"),
+)
+
+py_binary(
+    name = "ros_topic_inspector",
+    srcs = ["ros_topic_inspector_main.py"],
+    main = "ros_topic_inspector_main.py",
+    deps = [":ros_topic_inspector_lib"],
+)
+
+py_test(
+    name = "ros_topic_inspector_test",
+    size = "medium",
+    timeout = "moderate",
+    srcs = ["ros_topic_inspector_test.py"],
+    data = [
+        ":config_validation_server",
+        ":ros_topic_inspector",
+    ],
+    env = select({
+        "@rules_python//python/config_settings:is_python_3.12": {"ROS_DISTRO": "jazzy"},
+        "//conditions:default": {"ROS_DISTRO": "humble"},
+    }),
+    tags = ["local"],
+    deps = [":ros_topic_inspector_lib"] + mcp_requirement("mcp"),
 )
 
 py_binary(
