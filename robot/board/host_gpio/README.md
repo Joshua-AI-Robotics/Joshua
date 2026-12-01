@@ -299,7 +299,10 @@ The [DFRobot reference manual](https://dfimg.dfrobot.com/nobody/wiki/0bcc0b661ce
 specifies 8–15 mA optocoupler input drive. NVIDIA documents the P3768 header's
 [level-shifter current limitation](https://forums.developer.nvidia.com/t/jetson-nano-orin-current-pin/251621).
 Direct jumper wiring that worked on an MCU does not establish compatibility
-with this carrier. Confirm the actual TB6600 module and buffer specifications.
+with this carrier. Pi 5 RP1 GPIO has stronger drive, but direct compatibility
+depends on the actual module input current, voltage thresholds and pad settings;
+this guide uses a buffer for both boards. See the [Pi electrical specifications](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio).
+Confirm the actual TB6600 module and buffer specifications.
 
 Software timing requires an explicit rate of 1..100 pulses/s, HIGH pulse width
 at least 1000 us and no more than half the pulse period, direction setup/hold
