@@ -262,11 +262,14 @@ cannot be opened through the public digital-pin API.
 The [Pi 5 trajectory](../../../config/config_preset/example/pi5_stepper_trajectory.pbtxt)
 and [Orin Nano trajectory](../../../config/config_preset/example/orin_nano_stepper_trajectory.pbtxt)
 use 1.8-degree motors, 1/16 microstepping, 8.888889 pulses/degree and active-low
-enable, matching the MCU examples. They command about 0 → 10 → 0 degrees in a
-six-second repeating cycle, with no homing or interpolation. Startup assumes
+enable, matching the MCU examples. They use the ESP32 example's supported position sequence,
+0 → 90 → 180 → 90 → 0 degrees, with 12-second target spacing and a 60-second
+repeating cycle. The final zero holds through the loop boundary. There is no
+homing or interpolation; the host bench mode does not reproduce the ESP32's
+4000-pulse/s limit or its shorter waypoint timing. Startup assumes
 the current shaft position is zero. The actuator starts disabled; deliberately
 call `~/<actuator>/enable` after securing the mechanism. The selected `default`
-command source has a 5000-ms lease, longer than the two-second waypoint gaps.
+command source has a 15000-ms lease, longer than the 12-second waypoint gaps.
 Stop or lease expiry requires explicit recovery and enable through the shared
 [control lifecycle](../../../ros2/AGENTS.md#shared-control-lifecycle).
 Ctrl+C requests orderly shutdown. The standalone driver can submit its idle

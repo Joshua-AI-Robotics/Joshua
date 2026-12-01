@@ -47,8 +47,8 @@ robot {
         physical_lower_limit: 0
         physical_upper_limit: 360
         operational_lower_limit: 0
-        operational_upper_limit: 20
-        control_policy { initial_source: "default" command_timeout_ms: 5000 }
+        operational_upper_limit: 360
+        control_policy { initial_source: "default" command_timeout_ms: 15000 }
         stepper_config {
           steps_per_degree: 8.888889
           gear_ratio: 1
@@ -73,17 +73,27 @@ robot {
           action { joint { joint_name: "pi5_stepper_1" position_encoding: POSITION_SI units: SI position: 0 } }
         }
         waypoints {
-          timestamp_sec: 2
+          timestamp_sec: 12
           topic: "pi5_stepper_1/joint_state"
-          action { joint { joint_name: "pi5_stepper_1" position_encoding: POSITION_SI units: SI position: 0.17453292519943295 } }
+          action { joint { joint_name: "pi5_stepper_1" position_encoding: POSITION_SI units: SI position: 1.5707963267948966 } }
         }
         waypoints {
-          timestamp_sec: 4
+          timestamp_sec: 24
+          topic: "pi5_stepper_1/joint_state"
+          action { joint { joint_name: "pi5_stepper_1" position_encoding: POSITION_SI units: SI position: 3.141592653589793 } }
+        }
+        waypoints {
+          timestamp_sec: 36
+          topic: "pi5_stepper_1/joint_state"
+          action { joint { joint_name: "pi5_stepper_1" position_encoding: POSITION_SI units: SI position: 1.5707963267948966 } }
+        }
+        waypoints {
+          timestamp_sec: 48
           topic: "pi5_stepper_1/joint_state"
           action { joint { joint_name: "pi5_stepper_1" position_encoding: POSITION_SI units: SI position: 0 } }
         }
         waypoints {
-          timestamp_sec: 6
+          timestamp_sec: 60
           topic: "pi5_stepper_1/joint_state"
           action { joint { joint_name: "pi5_stepper_1" position_encoding: POSITION_SI units: SI position: 0 } }
         }
