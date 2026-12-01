@@ -306,5 +306,50 @@ TEST_F(HostStepDirTest, RoundsPulseIntervalsUpRatherThanExceedingConfiguredRate)
   EXPECT_EQ(Rises(), 2);
 }
 
+TEST_F(HostStepDirTest, ExecutesEsp32PulseSettingsWithTwentyMicrosecondHolds) {
+  resource.config.set_max_pulse_rate_hz(4000);
+  resource.config.set_step_pulse_width_us(20);
+  resource.timing.set_direction_setup_us(20);
+  Reset();
+  Start(3);
+  for (int64_t us : {0, 19, 20, 39}) ASSERT_TRUE(Tick(us).ok());
+  EXPECT_EQ(Rises(), 0);
+  ASSERT_TRUE(Tick(40).ok());
+  ASSERT_TRUE(Tick(59).ok());
+  EXPECT_TRUE(step->value);
+  ASSERT_TRUE(Tick(60).ok());
+  EXPECT_FALSE(step->value);
+  ASSERT_TRUE(Tick(289).ok());
+  EXPECT_EQ(Rises(), 1);
+  ASSERT_TRUE(Tick(290).ok());
+  ASSERT_TRUE(Tick(310).ok());
+  ASSERT_TRUE(Tick(539).ok());
+  EXPECT_EQ(Rises(), 2);
+  ASSERT_TRUE(Tick(540).ok());
+  ASSERT_TRUE(Tick(560).ok());
+  EXPECT_EQ(pulse->position(), 3);
+  EXPECT_EQ(Rises(), 3);
+  EXPECT_FALSE(pulse->deadline().has_value());
+}
+
+TEST_F(HostStepDirTest, DirectionHoldRestrictsReversalWithoutSlowingSameDirectionPulses) {
+  resource.config.set_max_pulse_rate_hz(4000);
+  resource.config.set_step_pulse_width_us(20);
+  Reset();
+  Start(3);
+  for (int64_t us : {0, 1000, 2000, 2020, 2250, 2270}) ASSERT_TRUE(Tick(us).ok());
+  EXPECT_EQ(pulse->position(), 2);
+  ASSERT_TRUE(pulse->SetTarget(TargetMode::kPosition, -1).ok());
+  ASSERT_TRUE(Tick(2500).ok());
+  ASSERT_TRUE(Tick(3269).ok());
+  EXPECT_TRUE(direction->value);
+  ASSERT_TRUE(Tick(3270).ok());
+  EXPECT_FALSE(direction->value);
+  ASSERT_TRUE(Tick(4269).ok());
+  EXPECT_EQ(pulse->position(), 2);
+  ASSERT_TRUE(Tick(4270).ok());
+  EXPECT_EQ(pulse->position(), 1);
+}
+
 }  // namespace
 }  // namespace robot::board

@@ -138,7 +138,7 @@ message HostGpioBoardConfig {
 }
 
 message HostSoftwareStepDirConfig {
-  // Local elapsed time, also used for direction hold; at least 1000 us.
+  // Local elapsed time, also used for direction hold; at least 20 us.
   uint32 direction_setup_us = 1;
   // Observed lateness faults the channel; this is not a physical stop deadline.
   uint32 maximum_lateness_us = 2;

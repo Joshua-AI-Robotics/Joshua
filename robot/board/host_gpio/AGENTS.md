@@ -24,8 +24,15 @@ trajectory time and command conversion in their existing ROS and motor owners.
 Use controlled elapsed clocks to test early, late, paused, backward and failed
 clock observations, as well as time spent inside GPIO writes.
 
-This explicit software mode is a bench candidate with a 100-pulse/s ceiling,
-not a deterministic or physically qualified pulse engine. Do not present its
+The worker sleeps until a short interval before each signal deadline, then
+spins within a 250-us window with the state mutex released. Commands can still
+change state and stop requests interrupt that wait. At high pulse rates a
+channel can consume a CPU core; multiple channels require CPU and scheduling
+qualification. Idle channels wait for commands without polling.
+
+This explicit software mode accepts the ESP32 example's 4000-pulse/s ceiling
+and 20-us minimum HIGH/LOW holds. It is not a deterministic or physically
+qualified pulse engine. Do not present its
 lateness threshold as a physical stop deadline. Qualification still needs
 waveforms, counted pulses, pinmux, electrical compatibility and stop measurements
 on each board. No new firmware or communication-loss watchdog is involved.

@@ -848,7 +848,7 @@ Config HostMotorConfig() {
 TEST(ConfigGpioValidationTest, ValidatesExplicitHostMotorTimingWithoutHardware) {
   const auto valid = HostMotorConfig();
   ASSERT_TRUE(ValidateConfig(valid).ok());
-  for (uint32_t rate : {0u, 101u, 4000u}) {
+  for (uint32_t rate : {0u, 4001u, 4294967295u}) {
     auto config = valid;
     config.mutable_robot()
         ->mutable_boards(0)
@@ -857,7 +857,7 @@ TEST(ConfigGpioValidationTest, ValidatesExplicitHostMotorTimingWithoutHardware) 
         ->set_max_pulse_rate_hz(rate);
     EXPECT_FALSE(ValidateConfig(config).ok()) << rate;
   }
-  for (uint32_t width : {0u, 999u, 5001u}) {
+  for (uint32_t width : {0u, 19u, 5001u}) {
     auto config = valid;
     config.mutable_robot()
         ->mutable_boards(0)
@@ -866,7 +866,7 @@ TEST(ConfigGpioValidationTest, ValidatesExplicitHostMotorTimingWithoutHardware) 
         ->set_step_pulse_width_us(width);
     EXPECT_FALSE(ValidateConfig(config).ok()) << width;
   }
-  for (uint32_t width : {1000u, 5000u}) {
+  for (uint32_t width : {20u, 1000u, 5000u}) {
     auto config = valid;
     config.mutable_robot()
         ->mutable_boards(0)
@@ -875,7 +875,7 @@ TEST(ConfigGpioValidationTest, ValidatesExplicitHostMotorTimingWithoutHardware) 
         ->set_step_pulse_width_us(width);
     EXPECT_TRUE(ValidateConfig(config).ok()) << width;
   }
-  for (uint32_t value : {0u, 999u, 1000001u}) {
+  for (uint32_t value : {0u, 19u, 1000001u}) {
     auto config = valid;
     config.mutable_robot()
         ->mutable_boards(0)
@@ -883,7 +883,9 @@ TEST(ConfigGpioValidationTest, ValidatesExplicitHostMotorTimingWithoutHardware) 
         ->mutable_software_step_dir()
         ->set_direction_setup_us(value);
     EXPECT_FALSE(ValidateConfig(config).ok()) << value;
-    config = valid;
+  }
+  for (uint32_t value : {0u, 999u, 1000001u}) {
+    auto config = valid;
     config.mutable_robot()
         ->mutable_boards(0)
         ->mutable_host_gpio_config()
@@ -891,6 +893,20 @@ TEST(ConfigGpioValidationTest, ValidatesExplicitHostMotorTimingWithoutHardware) 
         ->set_maximum_lateness_us(value);
     EXPECT_FALSE(ValidateConfig(config).ok()) << value;
   }
+  auto fast = valid;
+  auto* fast_channel = fast.mutable_robot()->mutable_boards(0)->mutable_channels(0);
+  fast_channel->mutable_step_dir()->set_max_pulse_rate_hz(4000);
+  fast_channel->mutable_step_dir()->set_step_pulse_width_us(20);
+  fast.mutable_robot()
+      ->mutable_boards(0)
+      ->mutable_host_gpio_config()
+      ->mutable_software_step_dir()
+      ->set_direction_setup_us(20);
+  EXPECT_TRUE(ValidateConfig(fast).ok());
+  fast_channel->mutable_step_dir()->set_step_pulse_width_us(125);
+  EXPECT_TRUE(ValidateConfig(fast).ok());
+  fast_channel->mutable_step_dir()->set_step_pulse_width_us(126);
+  EXPECT_FALSE(ValidateConfig(fast).ok());
   auto missing = valid;
   missing.mutable_robot()->mutable_boards(0)->mutable_host_gpio_config()->clear_software_step_dir();
   EXPECT_FALSE(ValidateConfig(missing).ok());

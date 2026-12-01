@@ -307,12 +307,15 @@ depends on the actual module input current, voltage thresholds and pad settings;
 this guide uses a buffer for both boards. See the [Pi electrical specifications](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio).
 Confirm the actual TB6600 module and buffer specifications.
 
-Software timing requires an explicit rate of 1..100 pulses/s, HIGH pulse width
-at least 1000 us and no more than half the pulse period, direction setup/hold
-1000..1000000 us and observed lateness 1000..1000000 us. The presets use 100
+Software timing requires an explicit rate of 1..4000 pulses/s, HIGH pulse width
+at least 20 us and no more than half the pulse period, direction setup/hold
+20..1000000 us and observed lateness 1000..1000000 us. The presets use 100
 pulses/s, 1000-us pulses, 1000-us direction holds and a 50000-us lateness fault
 threshold. Those are software limits for this candidate, not timing guarantees.
-The owning [contributor contract](AGENTS.md) explains the local elapsed clock.
+The owning [contributor contract](AGENTS.md) explains the local elapsed clock
+and deadline waiting. Short waits spin within a 250-us window; a high-rate
+channel can consume a CPU core. Direction holds apply before changing direction,
+without imposing that hold between pulses in the same direction.
 
 The channel schedules from completed writes, preserves running HIGH/LOW holds,
 and faults instead of issuing delayed pulses in a burst. Disable cancels the old

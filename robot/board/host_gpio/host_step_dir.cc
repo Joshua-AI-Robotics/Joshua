@@ -162,9 +162,9 @@ absl::Status HostStepDirPulse::Service() {
     if (!completed.ok()) return Fail(completed.status());
     const auto timing = CheckLateness(*completed);
     if (!timing.ok()) return Fail(timing);
-    low_ready_ =
-        *completed + std::chrono::microseconds(std::max(resource_.config.step_pulse_width_us(),
-                                                        resource_.timing.direction_setup_us()));
+    low_ready_ = *completed + std::chrono::microseconds(resource_.config.step_pulse_width_us());
+    direction_hold_ready_ =
+        *completed + std::chrono::microseconds(resource_.timing.direction_setup_us());
     if (position_ == target_)
       deadline_.reset();
     else
@@ -181,6 +181,10 @@ absl::Status HostStepDirPulse::Service() {
   }
   const bool positive = target_ > position_;
   if (!direction_known_ || positive != positive_) {
+    if (now < direction_hold_ready_) {
+      deadline_ = direction_hold_ready_;
+      return absl::OkStatus();
+    }
     const auto result = Write(direction_, positive);
     if (!result.ok()) return Fail(result);
     positive_ = positive;
@@ -299,7 +303,22 @@ void HostStepDirChannel::Run() {
     while (!stop_requested_) {
       const auto status = pulse_->Service();
       if (!status.ok()) joshua::ThrowIfError(status);
-      changed_.wait_for(lock, std::chrono::milliseconds(1));
+      const auto deadline = pulse_->deadline();
+      if (!deadline) {
+        changed_.wait(lock, [this] {
+          return stop_requested_ || pulse_->deadline().has_value() || !pulse_->status().ok();
+        });
+      } else {
+        const auto spin_start = *deadline - std::chrono::microseconds(250);
+        if (std::chrono::steady_clock::now() < spin_start) {
+          changed_.wait_until(lock, spin_start);
+        } else {
+          lock.unlock();
+          while (!stop_requested_ && std::chrono::steady_clock::now() < *deadline) {
+          }
+          lock.lock();
+        }
+      }
     }
     close_status_ = pulse_->Close();
     pulse_closed_ = true;

@@ -20,8 +20,8 @@ struct PinResource {
   std::string identity() const;
 };
 
-inline constexpr uint32_t kHostStepDirMaximumPulseRateHz = 100;
-inline constexpr uint32_t kHostStepDirMinimumPulseWidthUs = 1000;
+inline constexpr uint32_t kHostStepDirMaximumPulseRateHz = 4000;
+inline constexpr uint32_t kHostStepDirMinimumPulseWidthUs = 20;
 
 struct HostStepDirResource {
   uint32_t index;

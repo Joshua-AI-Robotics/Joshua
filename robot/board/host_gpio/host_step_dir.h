@@ -49,6 +49,7 @@ class HostStepDirPulse {
   std::optional<TimePoint> last_now_;
   std::optional<TimePoint> deadline_;
   TimePoint low_ready_{};
+  TimePoint direction_hold_ready_{};
   TimePoint direction_ready_{};
   TimePoint next_rise_{};
   int32_t position_ = 0;

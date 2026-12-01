@@ -155,7 +155,7 @@ bool HostStepDirTimingSupported(const StepDirConfig& config,
   const uint64_t width = config.step_pulse_width_us();
   return rate > 0 && rate <= kHostStepDirMaximumPulseRateHz &&
          width >= kHostStepDirMinimumPulseWidthUs && width * 2 <= 1000000 / rate &&
-         timing.direction_setup_us() >= 1000 && timing.direction_setup_us() <= 1000000 &&
+         timing.direction_setup_us() >= 20 && timing.direction_setup_us() <= 1000000 &&
          timing.maximum_lateness_us() >= 1000 && timing.maximum_lateness_us() <= 1000000;
 }
 

@@ -475,8 +475,8 @@ absl::Status ValidateConfig(const config::Config& config) {
         if (!robot::board::HostStepDirTimingSupported(channel.step_dir(),
                                                       board.host_gpio_config().software_step_dir()))
           return absl::InvalidArgumentError(
-              "Host software STEP/DIR requires 1..100 pulses/s, pulse width >=1000 us and <=half "
-              "the period, and explicit 1000..1000000 us direction/lateness settings");
+              "Host software STEP/DIR requires 1..4000 pulses/s, pulse width >=20 us and <=half "
+              "the period, direction setup 20..1000000 us and lateness 1000..1000000 us");
       }
     }
     ABSL_RETURN_IF_ERROR(robot::board::ResolveMcuBoardPins(board).status());
