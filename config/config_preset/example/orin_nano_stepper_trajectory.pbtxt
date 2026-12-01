@@ -11,14 +11,14 @@ robot {
     host_gpio_config {
       profile_id: "nvidia/orin-nano-p3768"
       profile_version: 1
-      software_step_dir { direction_setup_us: 1000 maximum_lateness_us: 50000 }
+      software_step_dir { direction_setup_us: 20 maximum_lateness_us: 50000 }
     }
     channels {
       index: 0
       drive: STEP_DIR
       step_dir {
-        max_pulse_rate_hz: 100
-        step_pulse_width_us: 1000
+        max_pulse_rate_hz: 4000
+        step_pulse_width_us: 20
         invert_dir: false
         enable_active_low: true
       }
@@ -48,7 +48,7 @@ robot {
         physical_upper_limit: 360
         operational_lower_limit: 0
         operational_upper_limit: 360
-        control_policy { initial_source: "default" command_timeout_ms: 15000 }
+        control_policy { initial_source: "default" command_timeout_ms: 2000 }
         stepper_config {
           steps_per_degree: 8.888889
           gear_ratio: 1
@@ -68,34 +68,88 @@ robot {
       }
       trajectory {
         waypoints {
-          timestamp_sec: 0
+          timestamp_sec: 0.0
           topic: "orin_nano_stepper_1/joint_state"
-          action { joint { joint_name: "orin_nano_stepper_1" position_encoding: POSITION_SI units: SI position: 0 } }
+          action {
+            joint {
+              joint_name: "orin_nano_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 0.0
+            }
+          }
         }
         waypoints {
-          timestamp_sec: 12
+          timestamp_sec: 0.5
           topic: "orin_nano_stepper_1/joint_state"
-          action { joint { joint_name: "orin_nano_stepper_1" position_encoding: POSITION_SI units: SI position: 1.5707963267948966 } }
+          action {
+            joint {
+              joint_name: "orin_nano_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 1.5707963267948966
+            }
+          }
         }
         waypoints {
-          timestamp_sec: 24
+          timestamp_sec: 1.0
           topic: "orin_nano_stepper_1/joint_state"
-          action { joint { joint_name: "orin_nano_stepper_1" position_encoding: POSITION_SI units: SI position: 3.141592653589793 } }
+          action {
+            joint {
+              joint_name: "orin_nano_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 3.141592653589793
+            }
+          }
         }
         waypoints {
-          timestamp_sec: 36
+          timestamp_sec: 1.5
           topic: "orin_nano_stepper_1/joint_state"
-          action { joint { joint_name: "orin_nano_stepper_1" position_encoding: POSITION_SI units: SI position: 1.5707963267948966 } }
+          action {
+            joint {
+              joint_name: "orin_nano_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 1.5707963267948966
+            }
+          }
         }
         waypoints {
-          timestamp_sec: 48
+          timestamp_sec: 2
           topic: "orin_nano_stepper_1/joint_state"
-          action { joint { joint_name: "orin_nano_stepper_1" position_encoding: POSITION_SI units: SI position: 0 } }
+          action {
+            joint {
+              joint_name: "orin_nano_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 0.0
+            }
+          }
         }
         waypoints {
-          timestamp_sec: 60
+          timestamp_sec: 2.5
           topic: "orin_nano_stepper_1/joint_state"
-          action { joint { joint_name: "orin_nano_stepper_1" position_encoding: POSITION_SI units: SI position: 0 } }
+          action {
+            joint {
+              joint_name: "orin_nano_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 1.5707963267948966
+            }
+          }
+        }
+        waypoints {
+          timestamp_sec: 3.5
+          topic: "orin_nano_stepper_1/joint_state"
+          action {
+            joint {
+              joint_name: "orin_nano_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 3.141592653589793
+            }
+          }
         }
       }
     }

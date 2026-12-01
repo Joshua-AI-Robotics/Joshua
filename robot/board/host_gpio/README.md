@@ -262,14 +262,18 @@ cannot be opened through the public digital-pin API.
 The [Pi 5 trajectory](../../../config/config_preset/example/pi5_stepper_trajectory.pbtxt)
 and [Orin Nano trajectory](../../../config/config_preset/example/orin_nano_stepper_trajectory.pbtxt)
 use 1.8-degree motors, 1/16 microstepping, 8.888889 pulses/degree and active-low
-enable, matching the MCU examples. They use the ESP32 example's supported position sequence,
-0 → 90 → 180 → 90 → 0 degrees, with 12-second target spacing and a 60-second
-repeating cycle. The final zero holds through the loop boundary. There is no
-homing or interpolation; the host bench mode does not reproduce the ESP32's
-4000-pulse/s limit or its shorter waypoint timing. Startup assumes
+enable, matching the MCU examples. The host presets copy the ESP32 trajectory's
+seven position targets and dispatch times: 0°, 90°, 180°, 90°, 0°, 90°, 180° at
+0, 0.5, 1, 1.5, 2, 2.5 and 3.5 seconds. The two SI-velocity fields in the
+reference file are omitted because the current stepper driver rejects them;
+position moves use the configured 4000-pulse/s ceiling. Like the reference,
+playback wraps immediately at 3.5 seconds, so the final target can be replaced
+by the next loop before it finishes. Timestamps schedule dispatch, not arrival.
+There is no homing or interpolation. Startup assumes
 the current shaft position is zero. The actuator starts disabled; deliberately
 call `~/<actuator>/enable` after securing the mechanism. The selected `default`
-command source has a 15000-ms lease, longer than the 12-second waypoint gaps.
+command source has a 2000-ms lease, covering the one-second waypoint gap with
+scheduling margin.
 Stop or lease expiry requires explicit recovery and enable through the shared
 [control lifecycle](../../../ros2/AGENTS.md#shared-control-lifecycle).
 Ctrl+C requests orderly shutdown. The standalone driver can submit its idle
@@ -309,8 +313,8 @@ Confirm the actual TB6600 module and buffer specifications.
 
 Software timing requires an explicit rate of 1..4000 pulses/s, HIGH pulse width
 at least 20 us and no more than half the pulse period, direction setup/hold
-20..1000000 us and observed lateness 1000..1000000 us. The presets use 100
-pulses/s, 1000-us pulses, 1000-us direction holds and a 50000-us lateness fault
+20..1000000 us and observed lateness 1000..1000000 us. The presets use 4000
+pulses/s, 20-us pulses, 20-us direction holds and a 50000-us lateness fault
 threshold. Those are software limits for this candidate, not timing guarantees.
 The owning [contributor contract](AGENTS.md) explains the local elapsed clock
 and deadline waiting. Short waits spin within a 250-us window; a high-rate
