@@ -1,6 +1,6 @@
 # Host GPIO and peripherals
 
-Digital input/output through the [board layer](../../README.md), with source
+Digital input/output through the [board layer](../../AGENTS.md), with source
 documented profiles for Raspberry Pi 5 Model B J8 and Jetson Orin Nano on
 NVIDIA's P3768-0000 carrier J12. The C++ backend uses Linux GPIO character-device
 ABI v2 and the existing BoardFactory cache. Creating a board opens real GPIO
