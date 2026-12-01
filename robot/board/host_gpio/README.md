@@ -273,6 +273,12 @@ Ctrl+C requests orderly shutdown; an enabled standalone actuator may park at
 zero before board teardown disables it. Use the stop service for disable-only
 behavior. Neither path establishes physical stopping.
 
+With ROS sourced, enable the Pi preset in a second terminal using
+`ros2 service call /actuator_subscriber_node_1/pi5_stepper_1/enable std_srvs/srv/Trigger '{}'`.
+For Orin use `/actuator_subscriber_node_1/orin_nano_stepper_1/enable`.
+Replace `enable` with `stop` to disable, or `recover` followed by `enable` after
+an intentional stop. A latched GPIO/timing failure requires a runtime restart.
+
 | Signal | Pi 5 J8 physical pin | Orin Nano J12 physical pin |
 | --- | --- | --- |
 | STEP | 11 / GPIO17 | 7 / GPIO09 |
