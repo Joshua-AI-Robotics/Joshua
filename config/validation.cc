@@ -389,6 +389,15 @@ absl::Status ValidateConfig(const config::Config& config) {
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
   std::map<std::string, const robot::board::Board*> gpio_claims;
   for (const auto& board : robot.boards()) {
+    if (board.board_type() == robot::board::HOST_GPIO) {
+      for (const auto& channel : board.channels()) {
+        if (!robot::board::HostStepDirTimingSupported(channel.step_dir(),
+                                                      board.host_gpio_config().software_step_dir()))
+          return absl::InvalidArgumentError(
+              "Host software STEP/DIR requires 1..100 pulses/s, pulse width >=1000 us and <=half "
+              "the period, and explicit 1000..1000000 us direction/lateness settings");
+      }
+    }
     ABSL_RETURN_IF_ERROR(robot::board::ResolveMcuBoardPins(board).status());
     ABSL_ASSIGN_OR_RETURN(auto peripherals, robot::board::ResolveBoardPeripherals(board));
     if (board.board_type() == robot::board::HOST_GPIO) {

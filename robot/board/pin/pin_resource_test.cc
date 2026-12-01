@@ -116,5 +116,46 @@ TEST(PinResourceTest, RejectsMotionAndFirmwareSettings) {
   c.mutable_firmware();
   EXPECT_FALSE(ResolveHostGpioPins(c).ok());
 }
+
+TEST(PinResourceTest, HostMotorUsesSourceMetadataAndKeepsMcuNormalizationSeparate) {
+  Board b;
+  b.set_name("motor");
+  b.set_board_type(HOST_GPIO);
+  auto* host = b.mutable_host_gpio_config();
+  host->set_profile_id("raspberrypi/pi5");
+  host->set_profile_version(1);
+  host->mutable_software_step_dir()->set_direction_setup_us(1000);
+  host->mutable_software_step_dir()->set_maximum_lateness_us(50000);
+  auto* channel = b.add_channels();
+  channel->set_drive(STEP_DIR);
+  channel->mutable_step_dir()->set_enable_active_low(true);
+  channel->mutable_step_dir()->set_invert_dir(true);
+  channel->mutable_step_dir()->set_max_pulse_rate_hz(100);
+  channel->mutable_step_dir()->set_step_pulse_width_us(1000);
+  channel->mutable_step_dir_wiring()->mutable_step()->set_header_pin(11);
+  channel->mutable_step_dir_wiring()->mutable_direction()->set_header_pin(13);
+  channel->mutable_step_dir_wiring()->mutable_enable()->set_header_pin(15);
+  auto resolved = ResolveHostStepDirChannels(b);
+  ASSERT_TRUE(resolved.ok());
+  ASSERT_EQ(resolved->size(), 1);
+  EXPECT_EQ(resolved->front().step.info.line_name, "GPIO17");
+  EXPECT_TRUE(resolved->front().enable.config.active_low());
+  EXPECT_TRUE(resolved->front().direction.config.active_low());
+  EXPECT_FALSE(resolved->front().enable.config.initial_value());
+  EXPECT_FALSE(resolved->front().enable.config.shutdown_value());
+  EXPECT_NE(resolved->front().step.config.purpose().find("step"), std::string::npos);
+  EXPECT_TRUE(ResolveMcuBoardPins(b).ok());
+  EXPECT_EQ(ResolveHostGpioPins(b)->size(), 3);
+  auto alias = b;
+  alias.mutable_channels(0)->mutable_step_dir_wiring()->mutable_step()->set_signal("J8.GPIO17");
+  EXPECT_EQ(ResolveHostStepDirChannels(alias)->front().step.identity(),
+            resolved->front().step.identity());
+  auto numeric = b;
+  numeric.mutable_channels(0)->mutable_step_dir()->set_step_pin(0);
+  EXPECT_FALSE(ResolveHostStepDirChannels(numeric).ok());
+  auto duplicate = b;
+  *duplicate.add_channels() = b.channels(0);
+  EXPECT_FALSE(ResolveHostStepDirChannels(duplicate).ok());
+}
 }  // namespace
 }  // namespace robot::board

@@ -175,7 +175,7 @@ revision qualification remain pending. No hardware has been run for this change.
 
 ## Non-Goals
 
-Edge events, debounce, STEP/DIR pulse engines and motor feedback are unsupported. This API performs synchronous software I/O and
+Edge events, debounce and measured motor feedback are unsupported. This API performs synchronous software I/O and
 makes no real-time timing guarantee. Existing motor channels and JoshuaWire
 configs retain their contracts. Digital ROS/action/perception adapters can use
 this board capability later; GPIO must not be encoded as joint positions.
@@ -249,3 +249,62 @@ Linux and is not a hard wall-clock deadline. EmergencyStop cannot preempt an
 in-flight kernel ioctl. Hardware stop timing, loopback and electrical behavior
 remain unqualified. Tests use fake syscalls/sysfs and real temporary file locks;
 no physical peripherals are exercised.
+
+## Software STEP/DIR bench mode
+
+The explicit `host_gpio_config.software_step_dir` mode adds position-only
+`STEP_DIR` channels on Pi 5 and Orin Nano P3768. Select `step_dir_wiring` with
+source pin references; legacy MCU numeric pin fields are rejected on hosts.
+Pin facts and generated channel-signal purposes still travel in `PinResource`.
+Motor pins share the digital/peripheral conflict checks and reservations, and
+cannot be opened through the public digital-pin API.
+
+The [Pi 5 trajectory](../../../config/config_preset/example/pi5_stepper_trajectory.pbtxt)
+and [Orin Nano trajectory](../../../config/config_preset/example/orin_nano_stepper_trajectory.pbtxt)
+use 1.8-degree motors, 1/16 microstepping, 8.888889 pulses/degree and active-low
+enable, matching the MCU examples. They command about 0 → 10 → 0 degrees in a
+six-second repeating cycle, with no homing or interpolation. Startup assumes
+the current shaft position is zero and enables holding torque when the driver
+initializes. Ctrl+C requests normal shutdown and disables the driver.
+
+| Signal | Pi 5 J8 physical pin | Orin Nano J12 physical pin |
+| --- | --- | --- |
+| STEP | 11 / GPIO17 | 7 / GPIO09 |
+| DIR | 13 / GPIO27 | 29 / GPIO01 |
+| ENABLE | 15 / GPIO22 | 31 / GPIO11 |
+| Signal ground | 6 | 6 |
+
+These are connector positions, not Linux GPIO numbers. Configure Jetson pad mux
+for GPIO output before execution. Header pins connect to suitable buffer inputs;
+motor windings connect only to the TB6600's motor outputs. For a non-inverting,
+3.3-V-input/5-V-output line driver, buffered STEP/DIR/ENABLE feed PUL+/DIR+/ENA+,
+with PUL-/DIR-/ENA- returning to the shared signal ground. The buffer must source
+the module's required input current. Never feed its 5-V outputs into board GPIO.
+An inverting open-drain/common-anode interface needs its own reviewed wiring.
+
+The [DFRobot reference manual](https://dfimg.dfrobot.com/nobody/wiki/0bcc0b661ce7750ff7d0134bfc3e88b3.pdf)
+specifies 8–15 mA optocoupler input drive. NVIDIA documents the P3768 header's
+[level-shifter current limitation](https://forums.developer.nvidia.com/t/jetson-nano-orin-current-pin/251621).
+Direct jumper wiring that worked on an MCU does not establish compatibility
+with this carrier. Confirm the actual TB6600 module and buffer specifications.
+
+Software timing requires an explicit rate of 1..100 pulses/s, HIGH pulse width
+at least 1000 us and no more than half the pulse period, direction setup/hold
+1000..1000000 us and observed lateness 1000..1000000 us. The presets use 100
+pulses/s, 1000-us pulses, 1000-us direction holds and a 50000-us lateness fault
+threshold. Those are software limits for this candidate, not timing guarantees.
+The owning [contributor contract](AGENTS.md) explains the local elapsed clock.
+
+The channel schedules from completed writes, preserves running HIGH/LOW holds,
+and faults instead of issuing delayed pulses in a burst. Disable cancels the old
+target, disables the driver before STEP-low, and may truncate an active pulse;
+enabling again never resumes the old target. Feedback position counts issued rising
+edges, not measured shaft motion; velocity is NaN because it is unmeasured.
+Velocity and torque targets are unsupported. GPIO failure or detected lateness
+disables the affected channel and requests runtime shutdown; reconstruction and
+a new physical zero are required after an uncertain pulse outcome.
+
+Linux scheduling, pinmux, electrical drive, waveforms and physical stopping remain
+unqualified. The worker cannot interrupt an in-flight GPIO ioctl. Crash/release
+levels require external circuitry, and no hardware watchdog is added. Tests use
+fake GPIO and controlled elapsed clocks, without driving a motor.
