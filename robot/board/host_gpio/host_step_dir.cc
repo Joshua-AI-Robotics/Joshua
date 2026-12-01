@@ -274,8 +274,7 @@ absl::Status HostStepDirChannel::SetTarget(TargetMode mode, float value) {
 absl::StatusOr<ChannelFeedback> HostStepDirChannel::ReadFeedback() {
   std::lock_guard<std::mutex> lock(mutex_);
   ABSL_RETURN_IF_ERROR(pulse_->status());
-  return ChannelFeedback{
-      static_cast<float>(pulse_->position()), std::numeric_limits<float>::quiet_NaN(), 0};
+  return ChannelFeedback{static_cast<float>(pulse_->position()), 0.0f, 0, false};
 }
 
 absl::Status HostStepDirChannel::Close() {

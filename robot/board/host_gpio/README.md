@@ -264,8 +264,14 @@ and [Orin Nano trajectory](../../../config/config_preset/example/orin_nano_stepp
 use 1.8-degree motors, 1/16 microstepping, 8.888889 pulses/degree and active-low
 enable, matching the MCU examples. They command about 0 → 10 → 0 degrees in a
 six-second repeating cycle, with no homing or interpolation. Startup assumes
-the current shaft position is zero and enables holding torque when the driver
-initializes. Ctrl+C requests normal shutdown and disables the driver.
+the current shaft position is zero. The actuator starts disabled; deliberately
+call `~/<actuator>/enable` after securing the mechanism. The selected `default`
+command source has a 5000-ms lease, longer than the two-second waypoint gaps.
+Stop or lease expiry requires explicit recovery and enable through the shared
+[control lifecycle](../../../ros2/AGENTS.md#shared-control-lifecycle).
+Ctrl+C requests orderly shutdown; an enabled standalone actuator may park at
+zero before board teardown disables it. Use the stop service for disable-only
+behavior. Neither path establishes physical stopping.
 
 | Signal | Pi 5 J8 physical pin | Orin Nano J12 physical pin |
 | --- | --- | --- |
@@ -299,7 +305,7 @@ The channel schedules from completed writes, preserves running HIGH/LOW holds,
 and faults instead of issuing delayed pulses in a burst. Disable cancels the old
 target, disables the driver before STEP-low, and may truncate an active pulse;
 enabling again never resumes the old target. Feedback position counts issued rising
-edges, not measured shaft motion; velocity is NaN because it is unmeasured.
+edges, not measured shaft motion; velocity is absent because it is unmeasured.
 Velocity and torque targets are unsupported. GPIO failure or detected lateness
 disables the affected channel and requests runtime shutdown; reconstruction and
 a new physical zero are required after an uncertain pulse outcome.

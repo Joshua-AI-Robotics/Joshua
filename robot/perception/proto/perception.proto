@@ -24,6 +24,9 @@ message OpenCvConfig {
   uint32 height = 3;
   uint32 fps = 4;
   string fourcc = 5;
+  // Stable V4L2 path, e.g. /dev/v4l/by-id/usb-...-video-index0.
+  // When set, overrides id; a missing path never falls back to another camera.
+  string device_path = 6;
 }
 
 message Sts3215EncoderConfig {
@@ -52,7 +55,13 @@ message AlsaAudioConfig {
   optional uint32 capture_buffer_duration_ms = 5;
 }
 
+message ObservationPolicy {
+  string frame_id = 2;  // Optional calibrated source frame; no transform is inferred.
+  optional uint32 stale_after_ms = 1;  // Unset: 1000; 1..INT_MAX.
+}
+
 message SinglePerception {
+  ObservationPolicy observation_policy = 10;
   ros2.node.Node node = 1;
   string sensor_name = 2;
   uint64 id = 3;

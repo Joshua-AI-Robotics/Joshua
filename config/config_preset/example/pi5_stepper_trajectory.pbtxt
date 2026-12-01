@@ -47,11 +47,13 @@ robot {
         physical_lower_limit: 0
         physical_upper_limit: 360
         operational_lower_limit: 0
-        operational_upper_limit: 10
+        operational_upper_limit: 20
+        control_policy { initial_source: "default" command_timeout_ms: 5000 }
         stepper_config {
           steps_per_degree: 8.888889
           gear_ratio: 1
           idle_position: 0
+          require_explicit_enable: true
         }
       }
     }

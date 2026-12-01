@@ -234,7 +234,7 @@ TEST(HostGpioBoardTest, PositionTargetsReachWorkerAndProduceOnlyRequestedRisingE
   auto feedback = (*channel)->ReadFeedback();
   ASSERT_TRUE(feedback.ok());
   EXPECT_EQ(feedback->position, 3);
-  EXPECT_TRUE(std::isnan(feedback->velocity));
+  EXPECT_FALSE(feedback->velocity_valid);
   ASSERT_TRUE(board.Teardown().ok());
   EXPECT_EQ(
       std::count(
