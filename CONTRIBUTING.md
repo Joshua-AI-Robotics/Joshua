@@ -7,6 +7,7 @@ for people and coding agents. Start with its [contribution workflow](AGENTS.md#c
 - [Coding guidelines](AGENTS.md#coding-guidelines)
 - [Tests](AGENTS.md#test) and [lint](AGENTS.md#lint)
 - [Pull requests and review](AGENTS.md#pull-requests-and-review)
+- [Releases and versioning](AGENTS.md#releases-and-versioning) — run `python3 hooks/version_check.py` locally to check that `MODULE.bazel` matches `VERSION`, as CI does.
 - [Hardware catalog contributions](docs/hardware_catalog/AGENTS.md#add-a-device-or-validation-run)
 - [Hardware authorization](AGENTS.md#hardware-safety--read-this-first)
 
