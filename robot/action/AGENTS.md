@@ -1,4 +1,4 @@
-# Actions
+# Action
 
 Follow [robot/AGENTS.md](../AGENTS.md), the repository instructions, and shared
 coding guidelines. This file owns
@@ -24,7 +24,7 @@ and rejected payloads, units/limits, multiple actuators, enable policy, failure
 returns, and teardown. Run affected `//robot/action/...` targets in Docker;
 software results do not prove physical completion or stopping.
 
-## Actions
+## Action
 
 Motor drivers translate configured actuator commands into board-channel operations.
 Interfaces, protobuf packets, factories, and drivers live here; board protocol

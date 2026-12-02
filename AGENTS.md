@@ -359,7 +359,7 @@ touches their area:
 
 **Version:** see [`VERSION`](VERSION)
 
-Joshua turns a single protobuf config into a running robot stack on ROS 2: hardware (actions and perceptions), AI policy, and operation mode. The launcher builds and runs the right nodes; the React control panel lets you configure, launch, and monitor the system.
+Joshua turns a single protobuf config into a running robot stack on ROS 2: hardware (Action and Perception), AI policy, and operation mode. The launcher builds and runs the right nodes; the React control panel lets you configure, launch, and monitor the system.
 
 ![Project Joshua core concept](assets/images/joshua_summary.png)
 

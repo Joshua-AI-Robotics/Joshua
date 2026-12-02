@@ -6,6 +6,21 @@ Joshua is a config-driven robotics stack: one protobuf text config defines hardw
 
 A representative preset: [`config/config_preset/so100/teleoperate.pbtxt`](../config/config_preset/so100/teleoperate.pbtxt).
 
+## System overview
+
+```text
+Joshua (configured by Protobuf)
+├── Capability Access (Joshua-MCP, potential MHS integration)
+├── Policy Execution (LeRobot SmolVLA, Decisions API adapter)
+└── Robot Execution and Feedback
+    ├── Physical Hardware
+    │   ├── Action (STS3215 servo, stepper motor)
+    │   ├── Perception (camera, encoder)
+    │   ├── Boards (Feetech, Teensy 4.1)
+    │   └── Communication (serial, EtherCAT)
+    └── Simulation (MuJoCo, Isaac Sim)
+```
+
 ## Directory contracts
 
 Each linked `AGENTS.md` is the authoritative local rule and architecture contract.
@@ -107,6 +122,15 @@ existing coordinator cache without another worker. Audio preserves chunk streami
 Shared helpers validate and convert caller-owned samples without a generic node
 or an additional acquisition owner. See [ROS observation lifecycle and tests](../ros2/AGENTS.md#observation-readiness)
 for cancellation, rollback, clocks and the uninterruptible-camera process fallback.
+
+## Policy execution
+
+The protobuf preset selects the model and its ROS 2 subscriptions and publishers.
+The inference host decodes incoming messages into observations, invokes the
+configured adapter on an event or timer, and publishes the commands it returns.
+The adapter owns model-specific preprocessing, inference and output conversion.
+See the [host data flow](../ai/inference/AGENTS.md#architecture) and
+[model adapter contract](../ai/models/AGENTS.md#adapter-contract).
 
 ## Hardware topology and latency budgets
 
