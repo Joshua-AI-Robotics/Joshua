@@ -18,9 +18,7 @@ Joshua (configured by Protobuf)
     │   ├── Perception (camera, encoder)
     │   ├── Boards (Feetech, Teensy 4.1)
     │   └── Communication (serial, EtherCAT)
-    └── Simulation
-        ├── MuJoCo
-        └── Isaac Sim
+    └── Simulation (MuJoCo, Isaac Sim)
 ```
 
 ## Directory contracts
