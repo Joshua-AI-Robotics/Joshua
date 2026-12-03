@@ -26,6 +26,7 @@ class DecisionsRequests:
         self.active = None
         self.waiter = None
         self.turn_finished = None
+        self.interrupt_routing = asyncio.Lock()
         self.replay = replay
         self.tracking = tracking
         self.stopped_through = 0
@@ -57,17 +58,10 @@ class DecisionsRequests:
         if type(sequence) is not int or sequence < 1:
             raise ValueError("Use a positive integer turn sequence.")
         text = text.strip()
-        stop_tracking = (
-            self.tracking is not None and self.tracking.command(text) == "stop tracking"
-        )
-        if self.active and sequence == self.sequence + 2 and stop_tracking:
-            self.tracking.stop()
-            self.stop(self.sequence + 1)
-            await self.turn_finished.wait()
         if sequence == self.sequence and self.last and self.last[0] == text:
             return self.last[1]
-        if sequence != self.sequence + 1 or self.active:
-            raise ValueError("Turn is out of sequence or already in progress.")
+        if self.interrupt_routing.locked():
+            raise ValueError("A tracking interruption is already being routed.")
         report = {
             "turn_id": secrets.token_hex(12),
             "sequence": sequence,
@@ -77,6 +71,36 @@ class DecisionsRequests:
         started = time.monotonic()
         replay = self.replay
         deadline = started + self.deadline
+
+        interrupt = self.active is not None
+        if interrupt:
+            if self.tracking is None or sequence != self.sequence + 2:
+                raise ValueError("Turn is out of sequence or already in progress.")
+            async with self.interrupt_routing:
+                previous = self.turn_finished
+                routing = asyncio.create_task(self.classify(text, report, replay))
+                try:
+                    await asyncio.wait_for(asyncio.shield(routing), self.deadline)
+                finally:
+                    if not routing.done():
+                        routing.cancel()
+                        routing.add_done_callback(
+                            lambda task: None if task.cancelled() else task.exception()
+                        )
+                if time.monotonic() >= deadline or self.replay is not replay:
+                    raise ValueError(
+                        "The interruption expired before it could be applied."
+                    )
+                if report["route"] != "stop_tracking":
+                    raise ValueError(
+                        "Only a stop request can interrupt a pending turn."
+                    )
+                self.tracking.stop()
+                if not previous.is_set():
+                    self.stop(sequence - 1)
+                    await previous.wait()
+        if sequence != self.sequence + 1 or self.active:
+            raise ValueError("Turn is out of sequence or already in progress.")
 
         def admissible():
             return (
@@ -91,17 +115,15 @@ class DecisionsRequests:
         try:
             if sequence <= self.stopped_through:
                 raise asyncio.CancelledError()
-            if stop_tracking:
-                report["reply"] = await self.tracking.handle(
-                    text, report, self.api, admissible
-                )
+            if interrupt:
+                report["reply"] = "Tracking stopped."
             else:
                 self.active = asyncio.create_task(
                     self.dispatch(text, report, replay, admissible)
                 )
                 self.waiter = asyncio.shield(self.active)
                 report["reply"] = await asyncio.wait_for(self.waiter, self.deadline)
-            if not admissible() and "replay_command" not in report:
+            if not interrupt and not admissible() and "replay_command" not in report:
                 raise asyncio.CancelledError()
         except (asyncio.TimeoutError, APITimeoutError):
             self.stop(sequence)
@@ -148,24 +170,33 @@ class DecisionsRequests:
             self.history.append(turn)
         return self.last[1]
 
-    async def dispatch(self, text, report, replay, admissible):
-        if self.tracking is not None:
-            reply = await self.tracking.handle(text, report, self.api, admissible)
-            if reply is not None:
-                return reply
+    async def classify(self, text, report, replay):
         name = "operator_intent_" + report["turn_id"]
         routes = dict(ROUTES)
         instructions = (
             "Which capability best handles the current operator message? "
             "Use history only to resolve a reference. Choose among the listed options."
         )
-        target = None
+        context = {"previous_turns": list(self.history)}
+        if self.tracking is not None:
+            routes["stop_tracking"] = (
+                "The operator wants tracking or camera motion to cease, pause, or "
+                "stay still. Includes a short stop directive during tracking. "
+                "A request to remain still takes precedence over a new target. "
+                "Exclude questions about stopping and requests to continue."
+            )
+            command = self.tracking.command(text)
+            if command == "track" or command.startswith("track "):
+                routes["track"] = "Start or continue tracking the named object."
+            context["tracking_target"] = (
+                self.tracking.replay.target if self.tracking.replay else None
+            )
         if replay is not None:
             routes["scene"] = (
                 "Answer questions and requests for information about objects in the "
                 "current camera image, including their locations, without moving."
             )
-            offer_head, target = replay.motion_target(text)
+            offer_head, _ = replay.motion_target(text)
             if offer_head:
                 routes["head"] = (
                     "Point the robot camera at the object named by the user."
@@ -177,7 +208,7 @@ class DecisionsRequests:
                 "needs clarification. Grasping is unavailable."
             )
         parts = [
-            {"type": "input_json", "data": {"previous_turns": list(self.history)}},
+            {"type": "input_json", "data": context},
             {"type": "input_text", "text": text},
         ]
         started = time.monotonic()
@@ -191,8 +222,6 @@ class DecisionsRequests:
                 content=parts,
             )
         except DecisionError as exc:
-            if not admissible():
-                raise asyncio.CancelledError()
             report["routing"] = {
                 "ms": round((time.monotonic() - started) * 1000),
                 "request_id": exc.request_id,
@@ -202,10 +231,8 @@ class DecisionsRequests:
                 raise asyncio.TimeoutError() from exc
             if exc.reason == "refused":
                 report["outcome"] = "refused"
-                return "The routing request was refused."
+                return routes
             raise
-        if not admissible():
-            raise asyncio.CancelledError()
         report["routing"] = {
             "ms": round((time.monotonic() - started) * 1000),
             "request_id": decision.request_id,
@@ -218,11 +245,34 @@ class DecisionsRequests:
             report["outcome"] = "low_confidence"
             route = "clarify"
         report["route"] = route
+        return routes
+
+    async def dispatch(self, text, report, replay, admissible):
+        if (
+            self.tracking is not None
+            and self.tracking.command(text) == "tracking status"
+        ):
+            report["route"] = "tracking_status"
+            return self.tracking.status(report)
+        routes = await self.classify(text, report, replay)
+        route = report["route"]
+        if not admissible():
+            raise asyncio.CancelledError()
+        if route is None:
+            return "The routing request was refused."
+        if route == "stop_tracking":
+            self.tracking.stop()
+            return "Tracking stopped."
+        if route == "track":
+            return await self.tracking.track(
+                self.tracking.command(text), report, self.api, admissible
+            )
         if route == "clarify":
             return "What would you like Joshua to do, and which target do you mean?"
         if route == "unsupported":
             return "That capability is unavailable in this Joshua session."
         if route == "head":
+            _, target = replay.motion_target(text)
             if target is None:
                 target = await replay.extract_target(text, report, self.api)
             if not admissible():

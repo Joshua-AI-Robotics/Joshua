@@ -2,7 +2,7 @@ import asyncio
 import copy
 import re
 
-from tools.mcp.head_replay import NO_MOTION, target_words
+from tools.mcp.head_replay import target_words
 
 
 class TrackingChat:
@@ -15,57 +15,43 @@ class TrackingChat:
 
     @staticmethod
     def command(text):
-        command = " ".join(text.casefold().split()).rstrip(".!").removeprefix("please ")
-        directive = re.sub(r"^(?:could|can|would) you (?:please )?", "", command)
-        if NO_MOTION.match(directive) or (
-            directive.startswith("track ") and NO_MOTION.search(directive)
-        ):
-            return "stop tracking"
-        return command
+        return " ".join(text.casefold().split()).rstrip(".!").removeprefix("please ")
 
     def stop(self):
         if self.replay is not None:
             self.replay.set_target(None)
 
-    async def handle(self, text, report, api, admissible):
-        command = self.command(text)
-        if command == "stop tracking":
-            self.stop()
-            report["route"] = "stop_tracking"
-            return "Tracking stopped."
-        if command == "tracking status":
-            report["route"] = "tracking_status"
-            if self.task is None:
-                return "Tracking has not started."
-            if self.closing or self.task.cancelled():
-                state = "Tracking stopped."
-            elif self.task.done():
-                error = self.task.exception()
-                if error is not None:
-                    report["outcome"] = "failed"
-                    return f"Tracking playback failed: {error}"
-                state = "Playback finished."
-            elif self.replay is None:
-                state = "Opening the recording."
-            elif self.replay.target:
-                state = f"Tracking {self.replay.target}."
-            else:
-                state = "Tracking stopped."
-            report["last_result"] = next(
-                (
-                    copy.deepcopy(row)
-                    for row in (
-                        reversed(self.replay.rows.values()) if self.replay else ()
-                    )
-                    if "outcome" in row
-                ),
-                None,
-            )
-            return state
-        match = re.fullmatch(r"track(?:\s+(.+))?", command)
-        if match is None:
-            return None
-        description = re.sub(r"^(?:the|a|an)(?:\s+|$)", "", match[1] or "")
+    def status(self, report):
+        if self.task is None:
+            return "Tracking has not started."
+        if self.closing or self.task.cancelled():
+            state = "Tracking stopped."
+        elif self.task.done():
+            error = self.task.exception()
+            if error is not None:
+                report["outcome"] = "failed"
+                return f"Tracking playback failed: {error}"
+            state = "Playback finished."
+        elif self.replay is None:
+            state = "Opening the recording."
+        elif self.replay.target:
+            state = f"Tracking {self.replay.target}."
+        else:
+            state = "Tracking stopped."
+        report["last_result"] = next(
+            (
+                copy.deepcopy(row)
+                for row in (reversed(self.replay.rows.values()) if self.replay else ())
+                if "outcome" in row
+            ),
+            None,
+        )
+        return state
+
+    async def track(self, command, report, api, admissible):
+        description = re.sub(
+            r"^(?:the|a|an)(?:\s+|$)", "", command.removeprefix("track").strip()
+        )
         target = target_words(description, command)
         if not target:
             report.update(route="clarify", outcome="unbound_target")

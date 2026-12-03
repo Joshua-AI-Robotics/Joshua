@@ -44,7 +44,10 @@ def make_server(requests):
     )
 
     if requests.tracking is not None:
-        tool.description += " Use Track <object>, Stop tracking, or Tracking status."
+        tool.description += (
+            " Use Track <object> to start, ask to stop in your own words, "
+            "or use Tracking status."
+        )
 
     stop = types.Tool(
         name="stop_decision",

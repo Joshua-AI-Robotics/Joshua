@@ -500,7 +500,13 @@ Prepare the server and configure the MCP chat client to launch
 with `OPENAI_API_KEY`. Pass `--tracking-preset /absolute/path/to/preset.pbtxt` to use the recording’s topic bindings and encoder calibration. The default is the packaged example preset. Use the [tracking replay packet topics](../AGENTS.md#camera-head-tracking-replay).
 The server mounts the bag and any selected preset read-only. The first “Track the red mug” starts playback.
 “Track the blue bottle” replaces the active goal at the current playback position.
-“Stop tracking” and explicit instructions such as “keep the head still” clear the goal locally, including when the same turn names a new target. If another chat turn is pending, send the stop as the next sequence. It cancels the pending turn and clears the goal immediately. “Tracking status” returns the last frame result or a playback error.
+Decisions receives the whole operator turn and the current tracking target. It can select
+`stop_tracking` for a request to stop following the object or hold the camera still.
+Joshua clears the goal and cancels pending frame decisions when that route meets
+the 0.80 confidence threshold. Tracking continues while the intent request is in flight.
+During a pending chat turn, the next sequence can interrupt it with a model-selected
+stop. Other overlapping requests are rejected. “Tracking status” reads the latest
+frame result or playback error locally.
 Each goal change invalidates pending decisions. When a bag finishes, a new
 tracking request replays it from the beginning. Each playback owns one bag
 reader process. Cancelling a turn that is opening a recording terminates its
