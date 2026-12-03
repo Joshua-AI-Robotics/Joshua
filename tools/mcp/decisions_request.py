@@ -179,6 +179,11 @@ class DecisionsRequests:
         )
         context = {"previous_turns": list(self.history)}
         if self.tracking is not None:
+            instructions += (
+                " The current directive takes precedence over earlier turns. "
+                "An operator may start tracking again immediately after stopping. "
+                "Use answer for questions about how to operate tracking."
+            )
             routes["stop_tracking"] = (
                 "The operator wants tracking or camera motion to cease, pause, or "
                 "stay still. Includes a short stop directive during tracking. "
@@ -187,7 +192,10 @@ class DecisionsRequests:
             )
             command = self.tracking.command(text)
             if command == "track" or command.startswith("track "):
-                routes["track"] = "Start or continue tracking the named object."
+                routes["track"] = (
+                    "The operator directs the camera to track a named object. "
+                    "Start, resume, or replace the previous target."
+                )
             context["tracking_target"] = (
                 self.tracking.replay.target if self.tracking.replay else None
             )
