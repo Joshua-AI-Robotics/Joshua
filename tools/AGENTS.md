@@ -76,6 +76,25 @@ goal resumes once fresh camera and joint samples are available. Commands are
 collected in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
 has a separate entry point.
 
+## Simulated pan bus
+
+Run `bazel test //tools/decisions:pan_bus_test` in a dev shell to exercise the
+Decisions adapter, ROS actuator subscriber and STS3215 driver through a fresh
+pseudo-terminal. The test supplies synthetic frames, independent scene labels
+and scripted API replies, including ten incorrect pan decisions from the
+tracking challenge. It uses a five-second model deadline for CI scheduling.
+Serial packets are checked on the simulated bus.
+
+[Pan command admission](decisions/pan_command.py) binds the independent
+observation to the request, frame and operator goal. A single matching center
+outside the middle fifth must agree with the policy command for the latest
+encoder reading. Calibration, joint limits and the selected actuator's native
+limits govern the tick sent to the ROS position topic. The bench uses local
+monotonic time for policy freshness and bounded waits. Direct stop cancels
+the policy session and invokes the actuator's stop service. A rejected torque
+write propagates as a stop failure. Live tracking requires an independent
+source of target observations and calibration for the mounted axis.
+
 ## Contents
 
 - [hardware_catalog.py](hardware_catalog.py) — shared hardware record validation,

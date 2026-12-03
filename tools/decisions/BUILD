@@ -66,3 +66,36 @@ py_test(
         "//ros2/utils:ros_python_paths_py",
     ] + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )
+
+py_library(
+    name = "pan_command",
+    srcs = ["pan_command.py"],
+    deps = [
+        "//ai/inference:motor_policy",
+        "//ai/inference/proto:motor_policy_py_proto",
+        "//robot/action/proto:action_py_proto",
+    ],
+)
+
+py_test(
+    name = "pan_bus_test",
+    srcs = [
+        "pan_bus_test.py",
+        "sts_bus_fixture.py",
+    ],
+    data = [
+        "testdata/pan_bus.pbtxt",
+        "//ai/models/decisions:model.textproto",
+        "//config/config_preset:config_presets",
+        "//ros2:actuator_subscriber",
+    ],
+    deps = [
+        ":pan_command",
+        "//ai/inference:motor_policy",
+        "//ai/inference/proto:motor_policy_py_proto",
+        "//ai/models:registry",
+        "//ai/models/decisions:adapter",
+        "//config/proto:config_py_proto",
+        "//ros2/utils:ros_python_paths_py",
+    ] + requirement("numpy") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+)
