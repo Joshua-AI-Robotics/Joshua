@@ -983,6 +983,7 @@ class Runtime:
         *,
         decisions=False,
         observation_dir=None,
+        head_replay=False,
     ):
         selection = (ros_config, camera_id, runtime_container)
         camera_enabled = any(value is not None for value in selection)
@@ -1058,19 +1059,16 @@ class Runtime:
                 raise McpError("Run prepare to build the Decisions tool.")
             if not self.environ.get("OPENAI_API_KEY"):
                 raise McpError("Set OPENAI_API_KEY for the Decisions MCP server.")
+            command.append("/opt/joshua-mcp/" + DECISIONS_BINARY)
+            if head_replay:
+                command.append("--head-replay")
             if observation_dir is not None:
                 directory = observation_dir.resolve(strict=True)
                 if not directory.is_dir() or ":" in str(directory):
                     raise McpError("Invalid runtime observation directory.")
                 at = command.index(service)
                 command[at:at] = ["--volume", f"{directory}:/observations:ro"]
-                command.extend(
-                    [
-                        "/opt/joshua-mcp/" + DECISIONS_BINARY,
-                        "--observation-dir",
-                        "/observations",
-                    ]
-                )
+                command.extend(["--observation-dir", "/observations"])
         name = command[command.index("--name") + 1]
         child = None
         previous = {}
@@ -1146,9 +1144,14 @@ def main(argv=None):
     parser.add_argument(
         "--observation-dir", type=Path, help="Runtime snapshots for serve-decisions"
     )
+    parser.add_argument(
+        "--head-replay",
+        action="store_true",
+        help="Enable the synthetic camera-head replay",
+    )
     args = parser.parse_args(argv)
-    if args.observation_dir and args.command != "serve-decisions":
-        parser.error("--observation-dir applies to serve-decisions")
+    if (args.observation_dir or args.head_replay) and args.command != "serve-decisions":
+        parser.error("--observation-dir and --head-replay apply to serve-decisions")
     if args.command != "serve" and any(
         value is not None
         for value in (args.ros_config, args.camera_id, args.runtime_container)
@@ -1165,7 +1168,11 @@ def main(argv=None):
             runtime_container=args.runtime_container,
         )
     if args.command == "serve-decisions":
-        return runtime.serve(decisions=True, observation_dir=args.observation_dir)
+        return runtime.serve(
+            decisions=True,
+            observation_dir=args.observation_dir,
+            head_replay=args.head_replay,
+        )
     if args.command == "prepare":
         result = runtime.prepare(rebuild_image=args.rebuild_image)
     elif args.command == "check":
