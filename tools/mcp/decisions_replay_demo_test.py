@@ -56,11 +56,38 @@ class ReplayDemoTest(unittest.IsolatedAsyncioTestCase):
                             replay_command={"joint": "pan", "radians": 0.1},
                         ),
                         turn(2, "scene", "completed"),
-                        turn(3, "head", outcome, motor={"choice": "missing"}),
+                        turn(
+                            3,
+                            "head",
+                            outcome,
+                            motor={
+                                "choice": "missing",
+                                "confidence": (
+                                    0.6 if outcome == "low_confidence" else 0.96
+                                ),
+                            },
+                        ),
                     ]
                 )
                 self.assertTrue(ok)
                 self.assertEqual(records[2]["report"]["outcome"], outcome)
+
+    async def test_low_confidence_requires_an_abstaining_motor_decision(self):
+        for motor in (None, {"choice": "missing", "confidence": 0.9}):
+            ok, records = await self.run_cases(
+                [
+                    turn(
+                        1,
+                        "head",
+                        "completed",
+                        replay_command={"joint": "pan", "radians": 0.1},
+                    ),
+                    turn(2, "scene", "completed"),
+                    turn(3, "head", "low_confidence", motor=motor),
+                ]
+            )
+            self.assertFalse(ok)
+            self.assertFalse(records[2]["matched"]["motor_abstained"])
 
     async def test_wrong_joint_false_clarification_and_wrong_no_command_reason(self):
         ok, records = await self.run_cases(
