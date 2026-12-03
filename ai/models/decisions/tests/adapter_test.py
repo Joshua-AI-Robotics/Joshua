@@ -23,6 +23,7 @@ from ai.inference.motor_policy import (
     SampleId,
 )
 from ai.models.decisions import adapter as decisions
+from ai.models.decisions.client import ask_choice
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 
@@ -155,6 +156,30 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(parts[5], {"type": "input_json", "data": {"ready": True}})
 
+    async def test_fixed_choice_without_motor_policy(self):
+        self.response["answers"] = [
+            {
+                "name": "inspection",
+                "type": "choice",
+                "choice": "pass",
+                "confidence": 0.91,
+                "probabilities": [
+                    {"value": "pass", "probability": 0.95},
+                    {"value": "rework", "probability": 0.05},
+                ],
+            }
+        ]
+        decision = await ask_choice(
+            self.client,
+            model=self.settings.model,
+            name="inspection",
+            instructions="Does the part meet the supplied specification?",
+            choices=("pass", "rework"),
+            content=[{"type": "input_json", "data": {"diameter_mm": 3.0}}],
+        )
+        self.assertEqual((decision.choice, decision.confidence), ("pass", 0.91))
+        self.assertEqual(len(self.calls[0]["input"][0]["content"]), 1)
+
     async def test_untrusted_answers(self):
         for changes, reason in [
             ({"type": "refusal"}, NoCommand.REFUSED),
@@ -195,7 +220,7 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
             release.wait(3)
             return None, {}
 
-        with patch.object(decisions, "_request_body", encode):
+        with patch.object(decisions, "_request_content", encode):
             task = asyncio.create_task(
                 decisions._evaluate(self.settings, self.client, self.request(1))
             )

@@ -5,7 +5,7 @@ from collections import deque
 
 from openai import APIError, APITimeoutError
 
-from ai.models.decisions.choice import decode_choice
+from ai.models.decisions.client import DecisionError, ask_choice
 
 ROUTES = {
     "answer": "Explain a concept or answer a general question about robotics.",
@@ -154,43 +154,42 @@ class DecisionsRequests:
             {"type": "input_text", "text": text},
         ]
         started = time.monotonic()
-        raw = await self.api.decisions.with_raw_response.create(
-            model="gpt-6-luna",
-            input=[{"role": "user", "content": parts}],
-            questions=[
-                {
-                    "type": "choice",
-                    "name": name,
-                    "instructions": instructions,
-                    "choices": [
-                        {"value": k, "description": v} for k, v in routes.items()
-                    ],
-                }
-            ],
-        )
-        if not admissible():
-            raise asyncio.CancelledError()
-        decision = raw.http_response.json()
-        route_info = {
-            "ms": round((time.monotonic() - started) * 1000),
-            "request_id": raw.headers.get("x-request-id"),
-            "tokens": (decision.get("usage") or {}).get("total_tokens"),
-        }
-        report["routing"] = route_info
-        if decision.get("model") != "gpt-6-luna":
-            raise ValueError("Unexpected model.")
-        (answer,) = decision["answers"]
         try:
-            route = decode_choice(name, routes, answer, 0.8)
-        except ValueError as exc:
-            if str(exc) == "refused":
+            decision = await ask_choice(
+                self.api,
+                model="gpt-6-luna",
+                name=name,
+                instructions=instructions,
+                choices=routes,
+                content=parts,
+            )
+        except DecisionError as exc:
+            if not admissible():
+                raise asyncio.CancelledError()
+            report["routing"] = {
+                "ms": round((time.monotonic() - started) * 1000),
+                "request_id": exc.request_id,
+                "tokens": exc.tokens.get("total_tokens"),
+            }
+            if exc.reason == "expired":
+                raise asyncio.TimeoutError() from exc
+            if exc.reason == "refused":
                 report["outcome"] = "refused"
                 return "The routing request was refused."
-            if str(exc) != "low_confidence":
-                raise
+            raise
+        if not admissible():
+            raise asyncio.CancelledError()
+        report["routing"] = {
+            "ms": round((time.monotonic() - started) * 1000),
+            "request_id": decision.request_id,
+            "tokens": decision.tokens.get("total_tokens"),
+            "candidate": decision.choice,
+            "confidence": decision.confidence,
+        }
+        route = decision.choice
+        if decision.confidence < 0.8:
             report["outcome"] = "low_confidence"
             route = "clarify"
-        route_info.update(candidate=answer["choice"], confidence=answer["confidence"])
         report["route"] = route
         if route == "clarify":
             return "What would you like Joshua to do, and which target do you mean?"
