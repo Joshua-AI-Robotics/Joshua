@@ -225,11 +225,20 @@ class HeadReplay:
                 if "replay_command" in trace:
                     return None
                 if not admissible():
-                    raise asyncio.CancelledError()
+                    return None
                 reason = evaluation.result.outcome
                 trace["outcome"] = (
                     reason.value if isinstance(reason, NoCommand) else "cancelled"
                 )
+                if reason is NoCommand.DISPATCH_FAILED:
+                    return (
+                        "The replay command sink failed. Command delivery is unknown."
+                    )
+                if reason is NoCommand.RECORDER_FAILED:
+                    return (
+                        "Replay issued no command because recording failed "
+                        "before dispatch."
+                    )
                 if reason is NoCommand.LOW_CONFIDENCE:
                     return (
                         "Replay issued no command. The visual decision was uncertain."
