@@ -32,7 +32,8 @@ BINARIES = (
     "config/joshua_inspect_config",
 )
 IMAGE_OBSERVER = "tools/mcp/image_observer"
-PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER)
+DECISIONS_BINARY = "tools/mcp/decisions_server"
+PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER, DECISIONS_BINARY)
 ROOT_LABEL = "io.joshua.mcp.root"
 
 
@@ -974,7 +975,15 @@ class Runtime:
             "localhost_only": localhost_only,
         }
 
-    def serve(self, ros_config=None, camera_id=None, runtime_container=None):
+    def serve(
+        self,
+        ros_config=None,
+        camera_id=None,
+        runtime_container=None,
+        *,
+        decisions=False,
+        observation_dir=None,
+    ):
         selection = (ros_config, camera_id, runtime_container)
         camera_enabled = any(value is not None for value in selection)
         if camera_enabled:
@@ -1042,7 +1051,26 @@ class Runtime:
                 "--image-observer",
                 "/opt/joshua-mcp/" + IMAGE_OBSERVER,
             )
-        command, env = self.compose_command(state, "mcp-serve", extra, camera=camera)
+        service = "mcp-decisions" if decisions else "mcp-serve"
+        command, env = self.compose_command(state, service, extra, camera=camera)
+        if decisions:
+            if not (self.state_dir / state["generation"] / DECISIONS_BINARY).is_file():
+                raise McpError("Run prepare to build the Decisions tool.")
+            if not self.environ.get("OPENAI_API_KEY"):
+                raise McpError("Set OPENAI_API_KEY for the Decisions MCP server.")
+            if observation_dir is not None:
+                directory = observation_dir.resolve(strict=True)
+                if not directory.is_dir() or ":" in str(directory):
+                    raise McpError("Invalid runtime observation directory.")
+                at = command.index(service)
+                command[at:at] = ["--volume", f"{directory}:/observations:ro"]
+                command.extend(
+                    [
+                        "/opt/joshua-mcp/" + DECISIONS_BINARY,
+                        "--observation-dir",
+                        "/observations",
+                    ]
+                )
         name = command[command.index("--name") + 1]
         child = None
         previous = {}
@@ -1093,7 +1121,9 @@ def main(argv=None):
             ) from error
         return setup_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "serve", "doctor", "check"))
+    parser.add_argument(
+        "command", choices=("prepare", "serve", "serve-decisions", "doctor", "check")
+    )
     parser.add_argument("--stack", choices=STACKS, default="u22")
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[1]
@@ -1113,7 +1143,12 @@ def main(argv=None):
         action="store_true",
         help="Explicitly rebuild the stack image during prepare",
     )
+    parser.add_argument(
+        "--observation-dir", type=Path, help="Runtime snapshots for serve-decisions"
+    )
     args = parser.parse_args(argv)
+    if args.observation_dir and args.command != "serve-decisions":
+        parser.error("--observation-dir applies to serve-decisions")
     if args.command != "serve" and any(
         value is not None
         for value in (args.ros_config, args.camera_id, args.runtime_container)
@@ -1129,6 +1164,8 @@ def main(argv=None):
             camera_id=args.camera_id,
             runtime_container=args.runtime_container,
         )
+    if args.command == "serve-decisions":
+        return runtime.serve(decisions=True, observation_dir=args.observation_dir)
     if args.command == "prepare":
         result = runtime.prepare(rebuild_image=args.rebuild_image)
     elif args.command == "check":

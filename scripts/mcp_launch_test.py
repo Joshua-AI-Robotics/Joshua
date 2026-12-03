@@ -90,7 +90,7 @@ class RuntimeTest(unittest.TestCase):
                 code = 1
             else:
                 stage = Path(kwargs["env"]["JOSHUA_MCP_ARTIFACTS"])
-                for name in (*runtime.BINARIES, "tools/mcp/image_observer"):
+                for name in runtime.PREPARED_BINARIES:
                     if name.endswith("/image_observer") and self.missing_camera_helper:
                         continue
                     target = stage / name
@@ -1076,6 +1076,17 @@ class ComposeContractTest(unittest.TestCase):
                 text=True,
             )
         )
+        decisions = model["services"]["mcp-decisions"]
+        self.assertEqual(decisions["network_mode"], "bridge")
+        self.assertTrue(decisions["read_only"])
+        self.assertFalse(decisions.get("devices"))
+        self.assertFalse(decisions.get("privileged"))
+        self.assertEqual(
+            [v["target"] for v in decisions["volumes"]], ["/opt/joshua-mcp"]
+        )
+        inspection = model["services"]["mcp-serve"]
+        self.assertEqual(inspection["network_mode"], "none")
+        self.assertNotIn("OPENAI_API_KEY", inspection["environment"])
         prepare = model["services"]["mcp-prepare"]
         self.assertEqual(prepare["user"], f"{os.getuid()}:{os.getgid()}")
         self.assertEqual(prepare["cap_drop"], ["ALL"])
@@ -1181,7 +1192,7 @@ class PackagingTest(unittest.TestCase):
     def test_prepare_builds_and_retains_image_observer_with_its_runfiles(self):
         bazel = self.root / "bazel"
         binary_root = bazel / "bin"
-        for name in (*runtime.BINARIES, "tools/mcp/image_observer"):
+        for name in runtime.PREPARED_BINARIES:
             target = binary_root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("executable")
