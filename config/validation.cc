@@ -10,6 +10,7 @@
 
 #include "absl/strings/str_cat.h"
 #include "ai/inference/operator_target_location/validation.h"
+#include "re2/re2.h"
 #include "robot/board/factory/board_resolver.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
 #include "robot/comm/factory/comm_config_validation.h"
@@ -579,6 +580,11 @@ absl::Status ValidateConfig(const config::Config& config) {
     for (const auto& question : settings.policy().questions()) {
       if (question.choices_size() < 2 || question.choices_size() > 255)
         return absl::InvalidArgumentError("A Decisions question requires 2..255 choices");
+      static const RE2 non_whitespace(R"([^\p{Z}\x09-\x0D\x1C-\x1F\x{85}])");
+      for (const auto& choice : question.choices()) {
+        if (!RE2::PartialMatch(choice.label(), non_whitespace))
+          return absl::InvalidArgumentError("A Decisions choice requires a nonblank label");
+      }
     }
   }
   const auto& robot = config.robot();

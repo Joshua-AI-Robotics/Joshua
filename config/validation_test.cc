@@ -238,7 +238,13 @@ TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
   invalid([](auto& s) { s.clear_policy(); });
   invalid(
       [](auto& s) { s.mutable_policy()->mutable_questions(0)->mutable_choices()->RemoveLast(); });
+  for (const std::string blank : {" \t", "\u00a0\u3000"}) {
+    invalid([&](auto& s) {
+      s.mutable_policy()->mutable_questions(0)->mutable_choices(0)->set_label(blank);
+    });
+  }
   auto* question = settings->mutable_policy()->mutable_questions(0);
+  question->mutable_choices(0)->set_label("\u3000\u5de6");
   for (int i = question->choices_size(); i < 255; ++i) {
     auto* choice = question->add_choices();
     choice->set_label(std::to_string(i));
