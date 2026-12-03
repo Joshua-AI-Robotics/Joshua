@@ -19,6 +19,7 @@ from ai.inference.motor_policy import (
     PolicyResult,
     bind_question,
     map_answer,
+    question_instructions,
     sample_ids,
 )
 from ai.inference.policy_session import Evaluation, PolicySession
@@ -101,7 +102,7 @@ async def _evaluate(
             api,
             model=settings.model,
             name=question.id,
-            instructions=question.prompt,
+            instructions=question_instructions(question),
             choices=[choice.label for choice in question.choices],
             content=body,
         )

@@ -43,13 +43,18 @@ message MotorPolicy {
 
   message Question {
     string id = 1;
-    string prompt = 2;
+    oneof instructions {
+      string prompt = 2;
+      OperatorTargetLocation operator_target_location = 7;
+    }
     // Names from evidence. All listed inputs are required for this question.
     repeated string inputs = 3;
     string joint_name = 4;
     repeated Choice choices = 5;
     TrackingLimits tracking = 6;
   }
+
+  message OperatorTargetLocation {}
 
   message TrackingLimits {
     // Maximum skew between evidence and joint receipt times in the same clock domain.

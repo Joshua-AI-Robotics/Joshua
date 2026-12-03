@@ -119,7 +119,11 @@ class TrackingReplay:
         (model,) = config.ai.models.single_models
         self.settings = model.decisions_config
         (self.question,) = self.settings.policy.questions
-        (self.input_name,) = self.question.inputs
+        self.operator_goal = self.question.HasField("operator_target_location")
+        if self.operator_goal:
+            self.input_name = "frame"
+        else:
+            (self.input_name,) = self.question.inputs
         if not self.question.HasField("tracking"):
             raise ValueError("Select a tracking policy preset")
         self.adapter = create_adapter(model, config)
@@ -129,6 +133,10 @@ class TrackingReplay:
         self.trace = trace
         self.clock = ReplayClock()
         self.now = lambda: self.clock.now
+        self.target = trace.get("target") if self.operator_goal else None
+        self.goal_revision = int(self.target is not None)
+        self.goal_since_ns = trace["start_ns"]
+        self.session = None
         self.latest = None
         self.joint_record = None
         self.rows = {}
@@ -136,6 +144,19 @@ class TrackingReplay:
         self.replies = {}
         self.changed = asyncio.Event()
         self.awaiting_feedback = []
+
+    def set_target(self, target):
+        if not self.operator_goal:
+            raise ValueError("Select the operator-target tracking capability")
+        if target is not None and (not isinstance(target, str) or not target.strip()):
+            raise ValueError("Expected a named tracking target")
+        if target == self.target:
+            return
+        if self.session is not None:
+            self.session.cancel_pending()
+            self.goal_since_ns = self.now()
+        self.target = target
+        self.goal_revision += 1
 
     def position(self, packet):
         meta = packet.sample_metadata
@@ -197,6 +218,11 @@ class TrackingReplay:
             "next_measured_feedback": None,
         }
         self.rows[seq] = row
+        if self.operator_goal:
+            row.update(target=self.target, goal_revision=self.goal_revision)
+            if not self.target or row["frame"]["receipt_ns"] < self.goal_since_ns:
+                row.update(result_ns=self.now(), outcome="inactive")
+                return
         if not packet.sample_metadata.measurement_valid:
             row.update(result_ns=self.now(), outcome="invalid_evidence")
             return
@@ -206,13 +232,23 @@ class TrackingReplay:
             _rgb(packet.image),
             packet.sample_metadata.host_receipt_steady_ns,
         )
+        samples = (evidence,)
+        if self.operator_goal:
+            samples += (
+                EvidenceSample(
+                    "target",
+                    SampleId("operator", 0, seq),
+                    self.target,
+                    evidence.received_monotonic_ns,
+                ),
+            )
         self.pending[seq] = row
         session.submit(
             PolicyRequest(
                 self.settings.policy.requirements.version,
                 identity,
                 self.question.id,
-                (evidence,),
+                samples,
                 self.latest,
             )
         )
@@ -295,9 +331,14 @@ class TrackingReplay:
                     schedule_at=self.clock.schedule if scripted else None,
                 )
             )
+            self.session = session
+            stack.callback(setattr, self, "session", None)
+            sources = {self.input_name: (self.trace["camera_source"], 0)}
+            if self.operator_goal:
+                sources["target"] = ("operator", 0)
             generation = session.start(
                 trigger=self.input_name,
-                sources={self.input_name: (self.trace["camera_source"], 0)},
+                sources=sources,
                 feedback=(self.trace["joint_source"], 0),
             )
             playback_origin = time.monotonic_ns()
@@ -367,8 +408,24 @@ class TrackingReplay:
         return list(self.rows.values())
 
 
-async def run_demo(config, trace, live):
+def load_tracking_config(path):
+    root = repo_root()
+    subprocess.run(
+        [root / "config/joshua_validate_config", "--config", path],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    return text_format.Parse(path.read_text(), Config())
+
+
+async def run_demo(config, trace, live, target=None):
     replay = TrackingReplay(config, trace)
+    if target is not None:
+        replay.set_target(target)
+    if replay.operator_goal and not replay.target:
+        raise ValueError(
+            "Supply --target for this recording or set a tracking goal in chat"
+        )
     if live:
         async with AsyncOpenAI() as api:
             return await replay.run(api)
@@ -397,19 +454,17 @@ def main():
         action="store_true",
         help="Send recorded frames to the Decisions API during timed playback",
     )
+    parser.add_argument("--target", help="Operator target for a standalone replay")
     args = parser.parse_args()
-    subprocess.run(
-        [root / "config/joshua_validate_config", "--config", args.preset],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
-    config = text_format.Parse(args.preset.read_text(), Config())
+    config = load_tracking_config(args.preset)
     if args.bag and not args.live_decisions:
         parser.error("--bag requires --live-decisions to classify the recorded frames")
     trace = (
         bag_trace(config, args.bag) if args.bag else json.loads(args.trace.read_text())
     )
-    for result in asyncio.run(run_demo(config, trace, args.live_decisions)):
+    for result in asyncio.run(
+        run_demo(config, trace, args.live_decisions, args.target)
+    ):
         print(json.dumps(result, allow_nan=False))
 
 

@@ -493,6 +493,18 @@ unavailable status. The inspection entry point is documented under
 
 In a Docker dev shell, run `bazel test //tools/mcp:decisions_request_test`.
 
+### Chat-controlled tracking in a recording
+
+Prepare the server and configure the MCP chat client to launch
+`scripts/joshua_mcp.sh serve-decisions --tracking-bag /absolute/path/to/bag`
+with `OPENAI_API_KEY`. Use the [tracking replay packet topics](../AGENTS.md#camera-head-tracking-replay).
+The server mounts the bag read-only. The first “Track the red mug” starts playback.
+“Track the blue bottle” replaces the active goal at the current playback position.
+“Stop tracking” clears it locally. “Tracking status” returns the last frame result.
+Each goal change invalidates pending decisions. When a bag finishes, a new
+tracking request replays it from the beginning. Closing chat ends playback.
+Frames go to Decisions and accepted pan commands stay in memory.
+
 ### Camera-head replay
 
 Add `--head-replay` to the `serve-decisions` arguments to offer a synthetic

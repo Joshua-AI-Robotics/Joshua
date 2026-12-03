@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import copy
 import io
 import json
 import unittest
@@ -13,10 +14,12 @@ from openai import AsyncOpenAI
 from PIL import Image
 
 from ai.inference.manifest import repo_root
+from tools.decisions.head_replay import TrackingReplay, load_tracking_config
 from tools.mcp.decisions_request import DecisionsRequests
 from tools.mcp.decisions_server import make_server
 from tools.mcp.head_replay import HeadReplay
 from tools.mcp.snapshot_observer import SnapshotObserver
+from tools.mcp.tracking_chat import TrackingChat
 
 
 class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
@@ -129,6 +132,113 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 "answers": [ans],
                 "usage": {"total_tokens": 9},
             },
+        )
+
+    async def test_chat_retargets_and_stops_while_frames_are_in_flight(self):
+        root = repo_root()
+        config = load_tracking_config(
+            root / "config/config_preset/example/decisions_tracking_replay.pbtxt"
+        )
+        settings = config.ai.models.single_models[0].decisions_config
+        settings.deadline_ms = 3000
+        settings.max_receipt_age_ms = 3500
+        trace = json.loads((root / "tools/decisions/head_trace.json").read_text())
+        position, frame, _, reply = trace["events"][:4]
+        trace.pop("target")
+        trace["events"] = []
+        for sequence in range(1, 5):
+            for sample in (position, frame):
+                event = copy.deepcopy(sample)
+                stamp = event["at_ns"] + (sequence - 1) * 500_000_000
+                event["at_ns"] = stamp
+                event["packet"]["sample_metadata"].update(
+                    sequence=sequence, host_receipt_steady_ns=stamp
+                )
+                trace["events"].append(event)
+
+        entered = asyncio.Queue()
+        received = []
+
+        async def handle(request):
+            body = json.loads(request.content)
+            texts = [
+                s["text"]
+                for s in body["input"][0]["content"]
+                if s["type"] == "input_text"
+            ]
+            target = texts[texts.index("target") + 1]
+            self.assertNotIn(target, body["questions"][0]["instructions"])
+            received.append(target)
+            entered.put_nowait(target)
+            if len(received) != 2:
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    pass
+            return httpx2.Response(
+                200, json={"model": settings.model, "answers": [reply["answer"]]}
+            )
+
+        async with AsyncOpenAI(
+            api_key="test",
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle)),
+        ) as api:
+            tracking = TrackingChat(lambda: TrackingReplay(config, trace))
+            requests = DecisionsRequests(api, self.observer, tracking=tracking)
+            try:
+                async with create_connected_server_and_client_session(
+                    make_server(requests)
+                ) as client:
+
+                    async def turn(seq, text):
+                        result = await client.call_tool(
+                            "request_decision", {"sequence": seq, "text": text}
+                        )
+                        self.assertFalse(result.isError)
+                        return result.structuredContent
+
+                    self.assertEqual(
+                        (await turn(1, "Track the red mug"))["target"], "red mug"
+                    )
+                    self.assertEqual(
+                        await asyncio.wait_for(entered.get(), 2), "red mug"
+                    )
+                    self.assertEqual(
+                        (await turn(2, "Track the blue bottle"))["target"],
+                        "blue bottle",
+                    )
+                    self.assertEqual(
+                        (await turn(2, "Track the blue bottle"))["goal_revision"], 2
+                    )
+                    self.assertEqual(
+                        await asyncio.wait_for(entered.get(), 2), "blue bottle"
+                    )
+                    self.assertEqual(
+                        await asyncio.wait_for(entered.get(), 2), "blue bottle"
+                    )
+                    self.assertEqual(
+                        (await turn(3, "Stop tracking"))["route"], "stop_tracking"
+                    )
+                    rows = await asyncio.wait_for(tracking.task, 3)
+                    status = await turn(4, "Tracking status")
+                    self.assertEqual(status["reply"], "Playback finished.")
+                    self.assertEqual(status["last_result"]["outcome"], "inactive")
+            finally:
+                await tracking.close()
+
+        self.assertEqual(received, ["red mug", "blue bottle", "blue bottle"])
+        self.assertEqual(
+            [row["outcome"] for row in rows],
+            ["inactive", "command", "inactive", "inactive"],
+        )
+        self.assertEqual([row["goal_revision"] for row in rows], [1, 2, 2, 3])
+        self.assertEqual(
+            [row["target"] for row in rows],
+            ["red mug", "blue bottle", "blue bottle", None],
+        )
+        self.assertEqual(
+            [row["command_rad"] is not None for row in rows],
+            [False, True, False, False],
         )
 
     async def test_mcp_routes_whole_request_and_retries(self):

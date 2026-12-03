@@ -237,6 +237,12 @@ py_library(
     deps = ["//ai/models/decisions:client"] + model_requirement("decisions", "openai"),
 )
 
+py_library(
+    name = "tracking_chat",
+    srcs = ["tracking_chat.py"],
+    deps = [":head_replay"],
+)
+
 py_binary(
     name = "decisions_server",
     srcs = ["decisions_server.py"],
@@ -244,6 +250,10 @@ py_binary(
         ":config_validation_lib",
         ":decisions_request",
         ":head_replay",
+        ":tracking_chat",
+        "//ai/inference:manifest",
+        "//tools/decisions:bag",
+        "//tools/decisions:head_replay",
     ] + model_requirement("decisions", "openai") + mcp_requirement("mcp"),
 )
 
@@ -266,7 +276,9 @@ py_test(
         ":decisions_request",
         ":decisions_server",
         ":head_replay",
+        ":tracking_chat",
         "//ai/inference:manifest",
+        "//tools/decisions:head_replay",
     ] + requirement("pillow") + mcp_requirement("mcp") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )
 

@@ -5,6 +5,7 @@ load("//ai/models:requirements.bzl", "model_requirement")
 py_library(
     name = "bag",
     srcs = ["bag.py"],
+    visibility = ["//tools/mcp:__pkg__"],
     deps = [
         "//robot/perception/proto:perception_packet_py_proto",
         "//ros2/proto:ros2_data_type_py_proto",
@@ -21,6 +22,7 @@ py_binary(
         "//config:joshua_validate_config",
         "//config/config_preset:config_presets",
     ],
+    visibility = ["//tools/mcp:__pkg__"],
     deps = [
         ":bag",
         "//ai/inference:manifest",

@@ -36,8 +36,10 @@ bazel run //tools/decisions:head_replay
 ```
 
 The [tracking preset](../config/config_preset/example/decisions_tracking_replay.pbtxt)
-owns the target description, center band, five answers, pan increments, bounds,
-sample skew and displacement tolerance. Its timing and encoder calibration
+selects the operator-target location question and sets its motion mappings,
+bounds, sample skew and displacement tolerance. The tracking capability owns
+the center band and ambiguity instructions. The fixture supplies its example
+target. Chat or the standalone caller supplies the target for a recording. Its timing and encoder calibration
 values are illustrative. The [trace](decisions/head_trace.json) contains synthetic
 `PerceptionPacket` samples and scripted provider replies. Each camera delivery
 triggers a decision against the latest joint sample. The JSON Lines output
@@ -52,7 +54,7 @@ can be radians or the native unit named in the preset calibration. Supply
 the recording's measured zero and scale for native encoder input.
 
 ```bash
-bazel run //tools/decisions:head_replay -- --preset /path/to/tracking.pbtxt --bag /path/to/bag --live-decisions
+bazel run //tools/decisions:head_replay -- --preset /path/to/tracking.pbtxt --bag /path/to/bag --target "red mug" --live-decisions
 ```
 
 Live playback sends selected recorded frames to the API. It paces acquisition

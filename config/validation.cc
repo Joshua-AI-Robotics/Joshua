@@ -465,9 +465,9 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
   if (policy.questions().empty())
     return absl::InvalidArgumentError("ai.motor_policy.questions must contain a question");
 
-  std::set<std::string> evidence;
+  std::map<std::string, Policy::Evidence::Kind> evidence;
   for (const auto& input : policy.requirements().evidence()) {
-    if (input.name().empty() || !evidence.insert(input.name()).second)
+    if (input.name().empty() || !evidence.emplace(input.name(), input.kind()).second)
       return absl::InvalidArgumentError(
           absl::StrCat("Missing or duplicate evidence name: ", input.name()));
     if (!Policy::Evidence::Kind_IsValid(input.kind()) ||
@@ -493,9 +493,9 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
   std::set<std::string> questions;
   for (const auto& question : policy.questions()) {
     if (question.id().empty() || !questions.insert(question.id()).second ||
-        question.prompt().empty())
+        (!question.has_operator_target_location() && question.prompt().empty()))
       return absl::InvalidArgumentError(
-          absl::StrCat("Expected unique question ID and nonempty prompt for ", question.id()));
+          absl::StrCat("Expected unique question ID and instructions for ", question.id()));
     auto joint = joints.find(question.joint_name());
     if (joint == joints.end())
       return absl::InvalidArgumentError(
@@ -543,6 +543,24 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
               absl::StrCat("Nonfinite position_delta for ", choice.label()));
         default:
           return absl::InvalidArgumentError(absl::StrCat("Missing outcome for ", choice.label()));
+      }
+    }
+    if (question.has_operator_target_location()) {
+      if (!question.has_tracking() || inputs != std::set<std::string>{"frame", "target"} ||
+          evidence.at("frame") != Policy::Evidence::RGB8 ||
+          evidence.at("target") != Policy::Evidence::TEXT)
+        return absl::InvalidArgumentError(
+            "Operator tracking requires RGB8 frame and TEXT target inputs");
+      if (choices !=
+          std::set<std::string>{
+              "target_absent", "target_centered", "target_left", "target_right", "uncertain"})
+        return absl::InvalidArgumentError(
+            "Operator tracking requires the five target-location choices");
+      for (const auto& choice : question.choices()) {
+        if (choice.label() != "target_left" && choice.label() != "target_right" &&
+            !choice.has_no_command())
+          return absl::InvalidArgumentError(
+              "Only a directional tracking choice may produce motion");
       }
     }
   }

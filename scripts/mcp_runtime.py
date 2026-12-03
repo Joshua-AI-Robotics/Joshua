@@ -1002,6 +1002,7 @@ class Runtime:
         mode="serve",
         observation_dir=None,
         head_replay=False,
+        tracking_bag=None,
     ):
         selection = (ros_config, camera_id, runtime_container)
         camera_enabled = any(value is not None for value in selection)
@@ -1081,6 +1082,13 @@ class Runtime:
             command.append("/opt/joshua-mcp/" + binary)
             if head_replay:
                 command.append("--head-replay")
+            if tracking_bag is not None:
+                bag = tracking_bag.resolve(strict=True)
+                if not bag.is_dir() or ":" in str(bag):
+                    raise McpError("Expected a ROS 2 bag directory.")
+                at = command.index(service)
+                command[at:at] = ["--volume", f"{bag}:/tracking-bag:ro"]
+                command.extend(["--tracking-bag", "/tracking-bag"])
             if observation_dir is not None:
                 directory = observation_dir.resolve(strict=True)
                 if not directory.is_dir() or ":" in str(directory):
@@ -1177,14 +1185,24 @@ def main(argv=None):
     parser.add_argument(
         "--observation-dir", type=Path, help="Runtime snapshots for serve-decisions"
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--tracking-bag",
+        type=Path,
+        help="Replay a recorded bag with chat-controlled tracking",
+    )
+    mode.add_argument(
         "--head-replay",
         action="store_true",
         help="Enable the synthetic camera-head replay",
     )
     args = parser.parse_args(argv)
-    if (args.observation_dir or args.head_replay) and args.command != "serve-decisions":
-        parser.error("--observation-dir and --head-replay apply to serve-decisions")
+    if (
+        args.observation_dir or args.head_replay or args.tracking_bag
+    ) and args.command != "serve-decisions":
+        parser.error(
+            "Use serve-decisions for --observation-dir, --tracking-bag or --head-replay"
+        )
     if args.command != "serve" and any(
         value is not None
         for value in (args.ros_config, args.camera_id, args.runtime_container)
@@ -1205,6 +1223,7 @@ def main(argv=None):
             mode=args.command,
             observation_dir=args.observation_dir,
             head_replay=args.head_replay,
+            tracking_bag=args.tracking_bag,
         )
     if args.command == "prepare":
         result = runtime.prepare(rebuild_image=args.rebuild_image)

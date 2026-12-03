@@ -16,17 +16,19 @@ ai {
           requirements {
             version: 1
             evidence { name: "frame" kind: RGB8 }
+            evidence { name: "target" kind: TEXT }
             joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -0.5 maximum: 0.5 }
           }
           questions {
             id: "target_location"
-            prompt: "Locate the red marker. If multiple red markers are visible, select uncertain, even when they are on opposite sides. Use its center relative to the middle fifth of the image: target_left, target_centered, or target_right. Select target_absent if no marker is visible, or uncertain if its location is ambiguous."
+            operator_target_location {}
             tracking {
               max_sample_skew_ms: 30
               max_displacement_rad: 0.03
               calibration { native_unit: "sts3215_tick" zero: 2048 radians_per_unit: 0.0015339807878856412 }
             }
             inputs: "frame"
+            inputs: "target"
             joint_name: "pan"
             choices { label: "target_left" position_delta: -0.1 }
             choices { label: "target_right" position_delta: 0.1 }
