@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import re
 
 from tools.mcp.head_replay import NO_MOTION, target_words
@@ -10,13 +11,21 @@ class TrackingChat:
         self.replay = None
         self.task = None
 
-    def handle(self, text, report, api):
+    @staticmethod
+    def command(text):
         command = text.strip().rstrip(".!").casefold()
         if command.startswith("please "):
             command = command[7:]
+        return command
+
+    def stop(self):
+        if self.replay is not None:
+            self.replay.set_target(None)
+
+    async def handle(self, text, report, api, admissible):
+        command = self.command(text)
         if command == "stop tracking":
-            if self.replay is not None:
-                self.replay.set_target(None)
+            self.stop()
             report["route"] = "stop_tracking"
             return "Tracking stopped."
         if command == "tracking status":
@@ -34,7 +43,7 @@ class TrackingChat:
                 state = "Tracking stopped."
             report["last_result"] = next(
                 (
-                    row
+                    copy.deepcopy(row)
                     for row in reversed(self.replay.rows.values())
                     if "outcome" in row
                 ),
@@ -48,18 +57,22 @@ class TrackingChat:
         if not target or NO_MOTION.search(text):
             report.update(route="clarify", outcome="unbound_target")
             return "Which object should I track?"
-        if self.task is None or self.task.done():
+        start = self.task is None or self.task.done()
+        replay = self.replay
+        if start:
             if self.task is not None and not self.task.cancelled():
                 self.task.exception()
             try:
-                self.replay = self.open_replay()
+                replay = await asyncio.to_thread(self.open_replay)
             except (OSError, ValueError, RuntimeError) as exc:
                 report.update(route="track", outcome="failed")
                 return f"Could not open the tracking recording: {exc}"
-            self.replay.set_target(target)
-            self.task = asyncio.create_task(self.replay.run(api))
-        else:
-            self.replay.set_target(target)
+        if not admissible():
+            raise asyncio.TimeoutError()
+        replay.set_target(target)
+        if start:
+            self.replay = replay
+            self.task = asyncio.create_task(replay.run(api))
         report.update(
             route="track", target=target, goal_revision=self.replay.goal_revision
         )

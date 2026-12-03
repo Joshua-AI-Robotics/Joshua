@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
+#include "ai/inference/operator_target_location/validation.h"
 #include "robot/board/factory/board_resolver.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
 #include "robot/comm/factory/comm_config_validation.h"
@@ -464,24 +465,9 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
           return absl::InvalidArgumentError(absl::StrCat("Missing outcome for ", choice.label()));
       }
     }
-    if (question.has_operator_target_location()) {
-      if (!question.has_tracking() || inputs != std::set<std::string>{"frame", "target"} ||
-          evidence.at("frame") != Policy::Evidence::RGB8 ||
-          evidence.at("target") != Policy::Evidence::TEXT)
-        return absl::InvalidArgumentError(
-            "Operator tracking requires RGB8 frame and TEXT target inputs");
-      if (choices !=
-          std::set<std::string>{
-              "target_absent", "target_centered", "target_left", "target_right", "uncertain"})
-        return absl::InvalidArgumentError(
-            "Operator tracking requires the five target-location choices");
-      for (const auto& choice : question.choices()) {
-        if (choice.label() != "target_left" && choice.label() != "target_right" &&
-            !choice.has_no_command())
-          return absl::InvalidArgumentError(
-              "Only a directional tracking choice may produce motion");
-      }
-    }
+    if (question.has_operator_target_location())
+      ABSL_RETURN_IF_ERROR(
+          ai::inference::ValidateOperatorTargetLocation(question, evidence, inputs, choices));
   }
   return absl::OkStatus();
 }

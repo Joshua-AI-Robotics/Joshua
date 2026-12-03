@@ -93,7 +93,7 @@ steady-clock timeline. Real-time playback uses local monotonic elapsed time
 so cancellation and network deadlines continue if RobotTime pauses.
 
 An `operator_target_location` question uses RGB8 `frame` and TEXT `target`.
-The capability defines the visual classification instructions. Each frame
+The [operator target location capability](operator_target_location/) owns the visual instructions and validates its input and choice mappings. Each frame
 carries a snapshot of the active operator target. The tracking owner cancels
 pending work on its session event loop when a goal changes, preserving sensor
 sample ordering and timestamps across turns. Receipts retain the target and

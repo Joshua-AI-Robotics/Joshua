@@ -103,7 +103,8 @@ async def serve(args):
             tracking = None
             if args.tracking_bag:
                 config = load_tracking_config(
-                    repo_root()
+                    args.tracking_preset
+                    or repo_root()
                     / "config/config_preset/example/decisions_tracking_replay.pbtxt"
                 )
                 tracking = TrackingChat(
@@ -130,4 +131,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--head-replay", action="store_true")
     mode.add_argument("--tracking-bag", type=Path)
-    asyncio.run(serve(parser.parse_args()))
+    parser.add_argument("--tracking-preset", type=Path)
+    args = parser.parse_args()
+    if args.tracking_preset and not args.tracking_bag:
+        parser.error("--tracking-preset requires --tracking-bag")
+    asyncio.run(serve(args))

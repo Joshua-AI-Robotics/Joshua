@@ -889,7 +889,12 @@ class Runtime:
             yield report
 
     def serve(
-        self, mode="serve", observation_dir=None, head_replay=False, tracking_bag=None
+        self,
+        mode="serve",
+        observation_dir=None,
+        head_replay=False,
+        tracking_bag=None,
+        tracking_preset=None,
     ):
         require_host()
         state = self.checked_state()
@@ -917,6 +922,13 @@ class Runtime:
                 at = command.index(service)
                 command[at:at] = ["--volume", f"{bag}:/tracking-bag:ro"]
                 command.extend(["--tracking-bag", "/tracking-bag"])
+                if tracking_preset is not None:
+                    preset = tracking_preset.resolve(strict=True)
+                    if not preset.is_file() or ":" in str(preset):
+                        raise McpError("Expected a tracking preset file.")
+                    at = command.index(service)
+                    command[at:at] = ["--volume", f"{preset}:/tracking-preset.pbtxt:ro"]
+                    command.extend(["--tracking-preset", "/tracking-preset.pbtxt"])
             if observation_dir is not None:
                 directory = observation_dir.resolve(strict=True)
                 if not directory.is_dir() or ":" in str(directory):
@@ -1016,7 +1028,14 @@ def main(argv=None):
         action="store_true",
         help="Enable the synthetic camera-head replay",
     )
+    parser.add_argument(
+        "--tracking-preset",
+        type=Path,
+        help="Topic bindings and calibration for --tracking-bag",
+    )
     args = parser.parse_args(argv)
+    if args.tracking_preset and not args.tracking_bag:
+        parser.error("--tracking-preset requires --tracking-bag")
     if (
         args.observation_dir or args.head_replay or args.tracking_bag
     ) and args.command != "serve-decisions":
@@ -1026,7 +1045,11 @@ def main(argv=None):
     runtime = Runtime(args.root, args.stack, args.config_root)
     if args.command in ("serve", "serve-decisions", "demo-decisions"):
         return runtime.serve(
-            args.command, args.observation_dir, args.head_replay, args.tracking_bag
+            args.command,
+            args.observation_dir,
+            args.head_replay,
+            args.tracking_bag,
+            args.tracking_preset,
         )
     if args.command == "prepare":
         result = runtime.prepare(rebuild_image=args.rebuild_image)

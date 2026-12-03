@@ -24,6 +24,8 @@ class DecisionsRequests:
         self.sequence = 0
         self.last = None
         self.active = None
+        self.waiter = None
+        self.turn_finished = None
         self.replay = replay
         self.tracking = tracking
         self.stopped_through = 0
@@ -41,6 +43,7 @@ class DecisionsRequests:
         self.stopped_through = sequence
         if self.active:
             self.active.cancel()
+            self.waiter.cancel()
         return "stopped"
 
     def bind_replay(self, replay):
@@ -54,6 +57,15 @@ class DecisionsRequests:
         if type(sequence) is not int or sequence < 1:
             raise ValueError("Use a positive integer turn sequence.")
         text = text.strip()
+        if (
+            self.active
+            and sequence == self.sequence + 2
+            and self.tracking is not None
+            and self.tracking.command(text) == "stop tracking"
+        ):
+            self.tracking.stop()
+            self.stop(self.sequence + 1)
+            await self.turn_finished.wait()
         if sequence == self.sequence and self.last and self.last[0] == text:
             return self.last[1]
         if sequence != self.sequence + 1 or self.active:
@@ -77,15 +89,15 @@ class DecisionsRequests:
             )
 
         self.pending = report
+        self.turn_finished = asyncio.Event()
         try:
             if sequence <= self.stopped_through:
                 raise asyncio.CancelledError()
             self.active = asyncio.create_task(
                 self.dispatch(text, report, replay, admissible)
             )
-            report["reply"] = await asyncio.wait_for(
-                asyncio.shield(self.active), self.deadline
-            )
+            self.waiter = asyncio.shield(self.active)
+            report["reply"] = await asyncio.wait_for(self.waiter, self.deadline)
             if not admissible() and "replay_command" not in report:
                 raise asyncio.CancelledError()
         except (asyncio.TimeoutError, APITimeoutError):
@@ -102,6 +114,11 @@ class DecisionsRequests:
                 outcome="failed", reply="The provider returned no usable result."
             )
         finally:
+            if "goal_revision" in report and report["outcome"] in {
+                "timeout",
+                "cancelled",
+            }:
+                self.tracking.stop()
             if "replay_command" in report:
                 cmd = report["replay_command"]
                 report.update(
@@ -116,6 +133,8 @@ class DecisionsRequests:
             self.pending = None
             report["elapsed_ms"] = round((time.monotonic() - started) * 1000)
             self.active = None
+            self.waiter = None
+            self.turn_finished.set()
             self.sequence = sequence
             self.last = text, dict(report)
             turn = {"message": text, "route": report["route"]}
@@ -128,7 +147,7 @@ class DecisionsRequests:
 
     async def dispatch(self, text, report, replay, admissible):
         if self.tracking is not None:
-            reply = self.tracking.handle(text, report, self.api)
+            reply = await self.tracking.handle(text, report, self.api, admissible)
             if reply is not None:
                 return reply
         name = "operator_intent_" + report["turn_id"]

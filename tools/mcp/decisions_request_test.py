@@ -3,10 +3,11 @@ import base64
 import copy
 import io
 import json
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx2
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -240,6 +241,94 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             [row["command_rad"] is not None for row in rows],
             [False, True, False, False],
         )
+
+    async def test_stop_preempts_an_unrelated_busy_turn(self):
+        replay = Mock(goal_revision=1)
+
+        async def play(api):
+            await asyncio.Future()
+
+        replay.run = play
+        tracking = TrackingChat(lambda: replay)
+        self.addAsyncCleanup(tracking.close)
+        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
+        self.delay = True
+        async with create_connected_server_and_client_session(
+            make_server(requests)
+        ) as client:
+            await client.call_tool(
+                "request_decision", {"sequence": 1, "text": "Track the red mug"}
+            )
+            replay.set_target.assert_called_with("red mug")
+            pending = asyncio.create_task(
+                client.call_tool(
+                    "request_decision", {"sequence": 2, "text": "What is a servo?"}
+                )
+            )
+            await asyncio.wait_for(self.entered.wait(), 2)
+            args = {"sequence": 3, "text": "Please stop tracking!"}
+            result = await asyncio.wait_for(
+                client.call_tool("request_decision", args), 2
+            )
+            self.assertEqual(result.structuredContent["route"], "stop_tracking")
+            self.assertEqual((await pending).structuredContent["outcome"], "cancelled")
+            tracking.replay.set_target.assert_called_with(None)
+            retry = await client.call_tool("request_decision", args)
+            self.assertEqual(result.structuredContent, retry.structuredContent)
+        self.assertEqual(self.calls, ["decisions"])
+
+    async def test_timed_out_bag_open_never_activates_goal(self):
+        release = threading.Event()
+        finished = threading.Event()
+        replay = Mock()
+
+        def open_replay():
+            try:
+                release.wait(2)
+                return replay
+            finally:
+                finished.set()
+
+        tracking = TrackingChat(open_replay)
+        requests = DecisionsRequests(
+            self.api, self.observer, deadline=0.05, tracking=tracking
+        )
+        try:
+            result = await requests.request("Track a mug", 1)
+            self.assertEqual(result["outcome"], "timeout")
+        finally:
+            release.set()
+        self.assertTrue(await asyncio.to_thread(finished.wait, 2))
+        self.assertIsNone(tracking.task)
+        replay.set_target.assert_not_called()
+
+    async def test_cancelling_a_just_activated_goal_clears_it(self):
+        replay = Mock(goal_revision=1, run=AsyncMock())
+        tracking = TrackingChat(lambda: replay)
+        self.addAsyncCleanup(tracking.close)
+        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
+
+        def set_target(target):
+            if target is not None:
+                requests.stop(1)
+
+        replay.set_target.side_effect = set_target
+        result = await requests.request("Track a mug", 1)
+        self.assertEqual(result["outcome"], "cancelled")
+        replay.set_target.assert_called_with(None)
+
+    async def test_status_retry_keeps_original_feedback(self):
+        tracking = TrackingChat(None)
+        row = {"outcome": "command", "next_measured_feedback": None}
+        tracking.replay = Mock(rows={1: row})
+        tracking.task = asyncio.get_running_loop().create_future()
+        self.addCleanup(tracking.task.cancel)
+        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
+        first = await requests.request("Tracking status", 1)
+        row["next_measured_feedback"] = {"sequence": 8}
+        retry = await requests.request("Tracking status", 1)
+        self.assertEqual(retry["turn_id"], first["turn_id"])
+        self.assertIsNone(retry["last_result"]["next_measured_feedback"])
 
     async def test_mcp_routes_whole_request_and_retries(self):
         async with create_connected_server_and_client_session(self.server) as client:
