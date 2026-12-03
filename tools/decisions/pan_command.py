@@ -1,0 +1,99 @@
+import math
+from dataclasses import dataclass
+
+from robot.action.proto.action_pb2 import MOTOR_STS3215
+
+from ai.inference.motor_policy import (
+    ChoiceAnswer,
+    NoCommand,
+    RequestId,
+    SampleId,
+    bind_question,
+    map_answer,
+    sample_ids,
+)
+from ai.inference.proto.motor_policy_pb2 import MotorPolicy
+
+
+@dataclass(frozen=True)
+class TargetObservation:
+    request_id: RequestId
+    frame: SampleId
+    target: SampleId
+    centers_x: tuple[float, ...]
+
+
+def verified_pan_tick(
+    settings, actuator, request, result, observation, latest, now_ns
+) -> int | None:
+    if (
+        observation is None
+        or observation.request_id != request.id
+        or result.request_id != request.id
+        or result.samples != sample_ids(request)
+        or result.expires_monotonic_ns is None
+        or now_ns >= result.expires_monotonic_ns
+        or len(observation.centers_x) != 1
+        or isinstance(result.outcome, NoCommand)
+    ):
+        return None
+    question = bind_question(settings.policy, request)
+    if isinstance(question, NoCommand) or not question.HasField(
+        "operator_target_location"
+    ):
+        return None
+    inputs = {sample.name: sample.id for sample in request.evidence}
+    if (
+        inputs.get("frame") != observation.frame
+        or inputs.get("target") != observation.target
+    ):
+        return None
+    x = observation.centers_x[0]
+    if type(x) not in (float, int) or not 0 <= x <= 1 or 0.4 <= x <= 0.6:
+        return None
+    label = "target_left" if x < 0.4 else "target_right"
+    expected = map_answer(
+        settings.policy,
+        request,
+        question,
+        ChoiceAnswer(request.id, question.id, label),
+        latest=latest,
+        now_ns=now_ns,
+        max_age_ns=settings.max_receipt_age_ms * 1_000_000,
+    )
+    if isinstance(expected, NoCommand) or result.outcome != expected:
+        return None
+    joint = next(
+        j for j in settings.policy.requirements.joints if j.name == question.joint_name
+    )
+    cal = question.tracking.calibration
+    if (
+        actuator.motor_type != MOTOR_STS3215
+        or actuator.actuator_name != joint.name
+        or joint.mode != MotorPolicy.Joint.ABSOLUTE_POSITION
+        or joint.unit != MotorPolicy.Joint.RADIANS
+        or cal.native_unit != "sts3215_tick"
+        or not cal.HasField("zero")
+        or not math.isfinite(cal.radians_per_unit)
+        or cal.radians_per_unit == 0
+    ):
+        return None
+    native = cal.zero + expected.position / cal.radians_per_unit
+    if not 0 <= native <= 4095:
+        return None
+    tick = round(native)
+    if not actuator.operational_lower_limit <= tick <= actuator.operational_upper_limit:
+        return None
+    angle = (tick - cal.zero) * cal.radians_per_unit
+    if not joint.minimum <= angle <= joint.maximum:
+        return None
+    return tick
+
+
+async def stop_pan(session, stop_actuator):
+    try:
+        session.stop()
+    finally:
+        reply = await stop_actuator()
+        if not reply.success:
+            raise RuntimeError(f"Pan stop failed: {reply.message}")

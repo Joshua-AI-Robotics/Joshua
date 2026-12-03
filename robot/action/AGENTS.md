@@ -17,6 +17,13 @@ explicit field presence, normalized/native/SI position meaning, invalid-command
 rejection before writes, and runtime errors. Shared field validation must not
 claim support for a driver-specific command combination.
 
+For STS3215, `hold_position_on_enable: true` requests a measured-position
+hold on explicit enable. The driver supplies its operational limits to the
+channel. This setting requires a Feetech bus, single-turn limits and positive
+configured speed. Omitting it retains the existing torque-register enable.
+The [board contract](../board/AGENTS.md#feetech-write-recovery) describes
+the register checks and failure handling.
+
 ## Verification
 
 Use factory-backed mock channels and existing motor/factory tests. Check supported

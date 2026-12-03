@@ -76,6 +76,58 @@ goal resumes once fresh camera and joint samples are available. Commands are
 collected in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
 has a separate entry point.
 
+## Checking a recorded pan against a target reference
+
+The offline replay reads a session's `receipts.json` and `frame-NNN.jpg` files.
+The JPEG number is the **request sequence**. Select an earlier frame with the
+named target clearly visible, then crop a patterned area centered on the object.
+For the 63-frame blue-mug recording, the reference is on frame 5.
+
+```bash
+bazel run //tools/decisions:reference_pan_replay -- /absolute/path/to/recording \
+  --reference-sequence 5 --crop 314 106 419 405
+```
+
+Each output row gives the original outcome, normalized horizontal match centers
+and the tick admitted by the simulated pan-bus limits at the recorded result
+time. A null `centers_x` means the reference did not apply, and an empty list
+means the matcher found no target. The matcher compares texture and color at
+several scales in later frames of the same camera, session and goal revision.
+Only a recorded pan proposal with one matching location can produce a tick.
+The tool writes its results to stdout. Partial views, changes in orientation
+and lighting can hide a match, and look-alike objects can match the reference.
+
+The test includes generated scenes for CI. To run the original frame-41
+regression with the private capture mounted in the dev container, use:
+
+```bash
+bazel test //tools/decisions:reference_pan_replay_test --strategy=TestRunner=local \
+  --nocache_test_results --test_env=JOSHUA_BLUE_MUG_RECORDING=/absolute/path/to/recording
+```
+
+## Simulated pan bus
+
+Run `bazel test //tools/decisions:pan_bus_test` in a dev shell to exercise the
+Decisions adapter, ROS actuator subscriber and STS3215 driver through a fresh
+pseudo-terminal. The test supplies synthetic frames, independent scene labels
+and scripted API replies, including ten incorrect pan decisions from the
+tracking challenge. It uses a five-second model deadline for CI scheduling.
+Serial packets are checked on the simulated bus. A startup regression starts
+with torque off, 1,812 measured ticks, a stored goal of zero and servo limits
+of 655–3,269. The ROS enable must first hold at 1,812. A single jog commands
+1,820, then the ROS stop must disable torque. The fixture also exercises a
+servo that energizes on a goal write and one that rejects the hold.
+
+[Pan command admission](decisions/pan_command.py) binds the independent
+observation to the request, frame and operator goal. A single matching center
+outside the middle fifth must agree with the policy command for the latest
+encoder reading. Calibration, joint limits and the selected actuator's native
+limits govern the tick sent to the ROS position topic. The bench uses local
+monotonic time for policy freshness and bounded waits. Direct stop cancels
+the policy session and invokes the actuator's stop service. A rejected torque
+write propagates as a stop failure. Live tracking requires an independent
+source of target observations and calibration for the mounted axis.
+
 ## Contents
 
 - [hardware_catalog.py](hardware_catalog.py) — shared hardware record validation,

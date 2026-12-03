@@ -261,6 +261,38 @@ TEST_F(FeetechBusBoardTest, InvalidReturnLevelFailsBeforeAnyWrites) {
   EXPECT_EQ(transport_->write_calls_, 0);
 }
 
+TEST_F(FeetechBusBoardTest, FailedFeedbackPreservesPollingButBlocksPositionHold) {
+  QueueIdentifyAcks(5);
+  FeetechBusBoard board;
+  ASSERT_TRUE(board.Init(MakeArmBusBoard()).ok());
+  auto channel = board.OpenChannel(1);
+  ASSERT_TRUE(channel.ok());
+  ASSERT_TRUE((*channel)->SetTarget(TargetMode::kVelocity, 100).ok());
+  EXPECT_FALSE((*channel)->ReadFeedback().ok());
+  transport_->QueueResponse(MakeStatusResponse(5, 0, {0x14, 0x07}));
+  ASSERT_TRUE((*channel)->ReadFeedback().ok());
+  const auto calls = transport_->written_.size();
+  EXPECT_EQ((*channel)->EnableAtPresentPosition(1700, 2300).code(),
+            absl::StatusCode::kFailedPrecondition);
+  EXPECT_EQ(transport_->written_.size(), calls);
+}
+
+TEST_F(FeetechBusBoardTest, FailedPositionHoldReadRetiresBusAndAllowsBestEffortStop) {
+  QueueIdentifyAcks(5);
+  FeetechBusBoard board;
+  ASSERT_TRUE(board.Init(MakeArmBusBoard()).ok());
+  auto channel = board.OpenChannel(1);
+  ASSERT_TRUE(channel.ok());
+  ASSERT_TRUE((*channel)->SetTarget(TargetMode::kVelocity, 100).ok());
+  transport_->QueueResponse(MakeStatusResponse(6, 0, {9, 3}));
+  EXPECT_FALSE((*channel)->EnableAtPresentPosition(1700, 2300).ok());
+  const auto calls = transport_->written_.size();
+  EXPECT_FALSE((*channel)->SetTarget(TargetMode::kPosition, 1820).ok());
+  EXPECT_EQ(transport_->written_.size(), calls);
+  EXPECT_FALSE((*channel)->Disable().ok());
+  EXPECT_EQ(transport_->last_written_, feetech::BuildWritePacket(5, 40, {0}));
+}
+
 TEST_F(FeetechBusBoardTest, ReadFeedbackDecodesPresentPosition) {
   QueueIdentifyAcks(5);
   FeetechBusBoard board;
