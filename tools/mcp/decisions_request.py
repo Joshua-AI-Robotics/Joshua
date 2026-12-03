@@ -1,4 +1,6 @@
 import asyncio
+import json
+import re
 import secrets
 import time
 from collections import deque
@@ -175,13 +177,17 @@ class DecisionsRequests:
         routes = dict(ROUTES)
         instructions = (
             "Which capability best handles the current operator message? "
-            "Use history only to resolve a reference. Choose among the listed options."
+            "Choose by the operator's intended outcome, including politely worded "
+            "requests. Use history only to resolve a reference. Clarify when the "
+            "intended action or its required object is genuinely unclear."
         )
         context = {"previous_turns": list(self.history)}
         if self.tracking is not None:
             instructions += (
-                " The current directive takes precedence over earlier turns. "
-                "An operator may start tracking again immediately after stopping. "
+                " This camera follows objects in a recording. A request to follow "
+                "a named object selects track, even when a different object was "
+                "previously tracked. A question about current tracking selects "
+                "tracking_status. A request to end tracking selects stop_tracking. "
                 "Use answer for questions about how to operate tracking."
             )
             routes["stop_tracking"] = (
@@ -190,12 +196,14 @@ class DecisionsRequests:
                 "A request to remain still takes precedence over a new target. "
                 "Exclude questions about stopping and requests to continue."
             )
-            command = self.tracking.command(text)
-            if command == "track" or command.startswith("track "):
-                routes["track"] = (
-                    "The operator directs the camera to track a named object. "
-                    "Start, resume, or replace the previous target."
-                )
+            routes["track"] = (
+                "Follow a named object with the camera. Start, resume, or switch "
+                "the tracking goal."
+            )
+            routes["tracking_status"] = (
+                "Report the current tracking goal, whether tracking is active, "
+                "or the latest tracking result from playback."
+            )
             context["tracking_target"] = (
                 self.tracking.replay.target if self.tracking.replay else None
             )
@@ -204,16 +212,14 @@ class DecisionsRequests:
                 "Answer questions and requests for information about objects in the "
                 "current camera image, including their locations, without moving."
             )
-            offer_head, _ = replay.motion_target(text)
-            if offer_head:
-                routes["head"] = (
-                    "Point the robot camera at the object named by the user."
-                )
+            routes["head"] = (
+                "Turn the camera toward one named object on the operator's request."
+            )
             instructions += (
-                " The robot has a camera and a movable head. A request to look at a "
-                "named object asks for a head turn. A question about what or where "
-                "something is asks for a visual answer. An unnamed motion target "
-                "needs clarification. Grasping is unavailable."
+                " The camera is mounted on a movable head. Directing the camera "
+                "toward a named object selects head, including polite requests "
+                "phrased as questions. Asking about what the image shows selects "
+                "scene. Honor instructions to stay still. No grasping."
             )
         parts = [
             {"type": "input_json", "data": context},
@@ -256,12 +262,6 @@ class DecisionsRequests:
         return routes
 
     async def dispatch(self, text, report, replay, admissible):
-        if (
-            self.tracking is not None
-            and self.tracking.command(text) == "tracking status"
-        ):
-            report["route"] = "tracking_status"
-            return self.tracking.status(report)
         routes = await self.classify(text, report, replay)
         route = report["route"]
         if not admissible():
@@ -271,23 +271,24 @@ class DecisionsRequests:
         if route == "stop_tracking":
             self.tracking.stop()
             return "Tracking stopped."
-        if route == "track":
-            return await self.tracking.track(
-                self.tracking.command(text), report, self.api, admissible
-            )
+        if route == "tracking_status":
+            return self.tracking.status(report)
         if route == "clarify":
             return "What would you like Joshua to do, and which target do you mean?"
         if route == "unsupported":
             return "That capability is unavailable in this Joshua session."
-        if route == "head":
-            _, target = replay.motion_target(text)
-            if target is None:
-                target = await replay.extract_target(text, report, self.api)
+        if route in {"head", "track"}:
+            target = await self.bind_target(text, report)
             if not admissible():
                 raise asyncio.CancelledError()
             if target is None:
                 report["outcome"] = "unbound_target"
+                if route == "track":
+                    report["route"] = "clarify"
+                    return "Which object should I track?"
                 return "Which object should the replay head turn toward?"
+            if route == "track":
+                return await self.tracking.track(target, report, self.api, admissible)
             report["config_id"] = replay.config_id
             return await replay.step(target, report, self.api, admissible)
         if route == "status":
@@ -353,3 +354,48 @@ class DecisionsRequests:
             return "The answer provider could not complete this reply."
         reply = response.output_text.strip()
         return "Synthetic camera replay\n\n" + reply if route == "scene" else reply
+
+    async def bind_target(self, text, report):
+        started = time.monotonic()
+        binding = await self.api.responses.create(
+            model="gpt-4.1-mini-2025-04-14",
+            store=False,
+            max_output_tokens=96,
+            instructions=(
+                "Copy the named object's description verbatim from this operator "
+                "message, omitting the article. A polite request phrased as a "
+                "question can direct the camera to face or follow an object. "
+                "Extract the object when the operator wants that action performed. "
+                "Return null for an inquiry about capabilities or the scene, "
+                "a prohibition, a conditional action, multiple targets, a direction "
+                "alone, or an unresolved reference."
+            ),
+            input=text,
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "visual_target",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["target"],
+                        "properties": {"target": {"type": ["string", "null"]}},
+                    },
+                }
+            },
+        )
+        report["binding_ms"] = round((time.monotonic() - started) * 1000)
+        report["binding_id"] = binding._request_id
+        report["binding_tokens"] = getattr(binding.usage, "total_tokens", None)
+        if binding.status == "completed" and binding.output_text:
+            bound = json.loads(binding.output_text)
+            target = bound.get("target") if isinstance(bound, dict) else None
+            if isinstance(target, str) and re.fullmatch(
+                r"[\w]+(?:[ -][\w]+){0,5}", target
+            ):
+                if re.search(
+                    r"(?<!\w)" + re.escape(target) + r"(?!\w)", text, re.IGNORECASE
+                ):
+                    return target.casefold()
+        return None

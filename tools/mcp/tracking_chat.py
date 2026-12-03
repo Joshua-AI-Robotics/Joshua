@@ -1,8 +1,5 @@
 import asyncio
 import copy
-import re
-
-from tools.mcp.head_replay import target_words
 
 
 class TrackingChat:
@@ -12,10 +9,6 @@ class TrackingChat:
         self.task = None
         self.start_lock = asyncio.Lock()
         self.closing = False
-
-    @staticmethod
-    def command(text):
-        return " ".join(text.casefold().split()).rstrip(".!").removeprefix("please ")
 
     def stop(self):
         if self.replay is not None:
@@ -48,14 +41,7 @@ class TrackingChat:
         )
         return state
 
-    async def track(self, command, report, api, admissible):
-        description = re.sub(
-            r"^(?:the|a|an)(?:\s+|$)", "", command.removeprefix("track").strip()
-        )
-        target = target_words(description, command)
-        if not target:
-            report.update(route="clarify", outcome="unbound_target")
-            return "Which object should I track?"
+    async def track(self, target, report, api, admissible):
         async with self.start_lock:
             if self.closing:
                 await self.close()

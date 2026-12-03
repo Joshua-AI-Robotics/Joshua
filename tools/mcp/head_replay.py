@@ -2,8 +2,6 @@ import asyncio
 import base64
 import hashlib
 import io
-import json
-import re
 import subprocess
 import time
 from collections import deque
@@ -23,55 +21,6 @@ from ai.inference.motor_policy import (
 )
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
-
-HEAD_REQUEST = re.compile(
-    r"(?:please )?(?:look at|point (?:the|your) head at|turn (?:the|your) head toward) "
-    r"(?:(?:the|a|an) )?([a-z]+(?:[ -][a-z]+){0,5})[.!]?",
-    re.IGNORECASE | re.ASCII,
-)
-
-
-NO_MOTION = re.compile(
-    r"\b(?:do not|don['’]t|never|without|no|stop)\s+(?:(?:the|your|head)\s+)*"
-    r"(?:mov(?:e|ing|ement)|turn(?:ing)?|pan(?:ning)?|motion|"
-    r"look(?:ing)?|point(?:ing)?|track(?:ing)?)\b"
-    r"|\b(?:keep|hold|leave)\s+(?:(?:the|your)\s+)?(?:head|camera)\s+"
-    r"(?:still|stationary|fixed|in\s+place)\b"
-    r"|\b(?:stay|remain|hold|keep)\s+(?:still|stationary|in\s+place)\b",
-    re.IGNORECASE,
-)
-
-
-def target_words(value, text):
-    if not isinstance(value, str) or not re.fullmatch(
-        r"[\w]+(?:[ -][\w]+){0,5}", value
-    ):
-        return None
-    target = value.casefold()
-    if not re.search(r"(?<!\w)" + re.escape(target) + r"(?!\w)", text.casefold()):
-        return None
-    if set(target.replace("-", " ").split()) & {
-        "it",
-        "this",
-        "that",
-        "them",
-        "one",
-        "there",
-        "and",
-        "or",
-        "but",
-        "without",
-        "never",
-        "no",
-        "not",
-        "if",
-        "unless",
-        "before",
-        "after",
-        "instead",
-    } or target in {"left", "right", "me", "him", "her"}:
-        return None
-    return target
 
 
 class HeadReplay:
@@ -121,48 +70,6 @@ class HeadReplay:
             frame,
             0.0,
         )
-
-    @staticmethod
-    def motion_target(text):
-        explicit = HEAD_REQUEST.fullmatch(text)
-        target = target_words(explicit[1], text) if explicit else None
-        return not NO_MOTION.search(text) and (bool(target) or not explicit), target
-
-    @staticmethod
-    async def extract_target(text, trace, api):
-        started = time.monotonic()
-        binding = await api.responses.create(
-            model="gpt-4.1-mini-2025-04-14",
-            store=False,
-            max_output_tokens=96,
-            instructions=(
-                "Extract one named visual target from this turn. Copy its exact words. "
-                "Return null unless the user explicitly requests an unconditional "
-                "head movement. Return null for questions about capabilities, "
-                "prohibitions, directions without an object or unclear referents."
-            ),
-            input=text,
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "head_target",
-                    "strict": True,
-                    "schema": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": ["target"],
-                        "properties": {"target": {"type": ["string", "null"]}},
-                    },
-                }
-            },
-        )
-        trace["binding_ms"] = round((time.monotonic() - started) * 1000)
-        trace["binding_id"] = binding._request_id
-        trace["binding_tokens"] = getattr(binding.usage, "total_tokens", None)
-        if binding.status == "completed" and binding.output_text:
-            bound = json.loads(binding.output_text)
-            return target_words(bound.get("target"), text)
-        return None
 
     async def step(self, target, trace, api, admissible):
         if self.busy:

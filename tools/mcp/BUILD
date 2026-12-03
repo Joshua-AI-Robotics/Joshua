@@ -240,7 +240,6 @@ py_library(
 py_library(
     name = "tracking_chat",
     srcs = ["tracking_chat.py"],
-    deps = [":head_replay"],
 )
 
 py_binary(

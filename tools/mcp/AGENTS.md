@@ -505,8 +505,12 @@ Decisions receives the whole operator turn and the current tracking target. It c
 Joshua clears the goal and cancels pending frame decisions when that route meets
 the 0.80 confidence threshold. Tracking continues while the intent request is in flight.
 During a pending chat turn, the next sequence can interrupt it with a model-selected
-stop. Other overlapping requests are rejected. “Tracking status” reads the latest
-frame result or playback error locally.
+stop. Other overlapping requests are rejected. The router offers tracking, stopping,
+and tracking status for every turn with a recording configured. A tracking-status
+decision reads the current playback state and the latest completed frame locally.
+For a tracking or head-turn decision, a structured Responses call extracts one
+named object from the operator's current message. Joshua checks that the returned
+target is present as a whole span before it activates the goal or records a pan.
 Each goal change invalidates pending decisions. When a bag finishes, a new
 tracking request replays it from the beginning. Each playback owns one bag
 reader process. Cancelling a turn that is opening a recording terminates its
@@ -525,9 +529,8 @@ last 64 accepted commands. It has no device endpoint or ROS command publisher.
 
 “Look at the red mug” can record one bounded positive pan target. “Tell me
 where the mug is, don't move” can send the same image to Responses for a
-visual answer. Both Decisions calls require 0.80 confidence. A less familiar
-motion phrasing can use a structured Responses call to bind a target to a
-literal span of the operator's request. The tool result includes separate
+visual answer. Both Decisions calls require 0.80 confidence. The router offers the scene
+and head-turn capabilities whenever head replay is configured. The tool result includes separate
 routing, binding, visual-answer and motor timing/usage when each call occurs.
 
 During a pending turn call `stop_decision(sequence)` to invalidate it locally.
