@@ -10,7 +10,8 @@ def validate_sample(packet, expected, topic):
     meta = packet.sample_metadata
     if (
         not meta.source_instance_id
-        or not meta.sequence
+        or not meta.HasField("sequence")
+        or not meta.HasField("host_receipt_steady_ns")
         or not math.isfinite(packet.timestamp)
     ):
         raise ValueError(f"Invalid sample identity or timestamp on {topic}")

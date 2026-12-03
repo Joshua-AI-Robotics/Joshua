@@ -278,6 +278,7 @@ py_test(
         ":head_replay",
         ":tracking_chat",
         "//ai/inference:manifest",
+        "//ai/models/decisions:client",
         "//tools/decisions:head_replay",
     ] + requirement("pillow") + mcp_requirement("mcp") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )

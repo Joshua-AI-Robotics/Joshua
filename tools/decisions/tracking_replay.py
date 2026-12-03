@@ -393,11 +393,7 @@ class TrackingReplay:
                     ]
                     if meta.source_instance_id != source:
                         raise ValueError(f"Unexpected {kind} source")
-                    if (
-                        meta.discontinuity
-                        and kind in seen
-                        and seen[kind] != meta.sequence
-                    ):
+                    if meta.discontinuity and seen.get(kind) != meta.sequence:
                         session.cancel_pending()
                         self.segment_start_ns = max(
                             self.segment_start_ns, meta.host_receipt_steady_ns

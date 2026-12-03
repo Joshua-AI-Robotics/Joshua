@@ -248,6 +248,50 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fresh["input_feedback"]["sequence"], 2)
         self.assertAlmostEqual(fresh["command_rad"], 0.09)
 
+    async def test_first_camera_discontinuity_requires_fresh_feedback(self):
+        config, trace = self.inputs()
+        position, frame, newer, reply = trace["events"][:4]
+        frame["packet"]["sample_metadata"]["discontinuity"] = True
+        after = copy.deepcopy(frame)
+        after["at_ns"] = newer["at_ns"] + 1
+        after["packet"]["sample_metadata"].update(
+            sequence=2, discontinuity=False, host_receipt_steady_ns=after["at_ns"]
+        )
+        trace["events"] = [
+            position,
+            frame,
+            newer,
+            after,
+            dict(reply, request_sequence=2),
+        ]
+        unpaired, fresh = await TrackingReplay(config, trace).run()
+        self.assertIsNone(unpaired["command_rad"])
+        self.assertIsNone(unpaired["input_feedback"])
+        self.assertEqual(fresh["outcome"], "command")
+
+    async def test_explicit_zero_identity_and_receipt_survive_wire_round_trip(self):
+        config, trace = self.inputs()
+        position, frame, _, reply = trace["events"][:4]
+        trace.update(start_ns=0, events=[position, frame, reply])
+        for event in (position, frame):
+            event["at_ns"] = 0
+            meta = event["packet"]["sample_metadata"]
+            meta.update(sequence=0, host_receipt_steady_ns=0)
+            packet = json_format.ParseDict(event["packet"], PerceptionPacket())
+            event["packet"] = PerceptionPacket.FromString(packet.SerializeToString())
+        reply["at_ns"] = 1
+        (row,) = await TrackingReplay(config, trace).run()
+        self.assertEqual(row["outcome"], "command")
+        for event in (position, frame):
+            for field in ("sequence", "host_receipt_steady_ns"):
+                with self.subTest(kind=event["kind"], field=field):
+                    event["packet"].sample_metadata.ClearField(field)
+                    with self.assertRaisesRegex(
+                        ValueError, "Invalid sample identity or timestamp"
+                    ):
+                        await TrackingReplay(config, trace).run()
+                    setattr(event["packet"].sample_metadata, field, 0)
+
     async def test_unknown_clock_sentinel_cannot_align_recordings(self):
         config, trace = self.inputs()
         trace["host_clock_id"] = "unavailable"

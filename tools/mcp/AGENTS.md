@@ -505,7 +505,10 @@ Decisions receives the whole operator turn and the current tracking target. It c
 Joshua clears the goal and cancels pending frame decisions when that route meets
 the 0.80 confidence threshold. Tracking continues while the intent request is in flight.
 During a pending chat turn, the next sequence can interrupt it with a model-selected
-stop. Other overlapping requests are rejected. The router offers tracking, stopping,
+stop. Cancelling that interrupt before the stop is applied records a cancelled turn.
+After the stop is applied, its receipt records success even if the client cancels.
+Receipts enter the session history in sequence order. Other overlapping requests
+are rejected. The router offers tracking, stopping,
 and tracking status for every turn with a recording configured. A tracking-status
 decision reads the current playback state and the latest completed frame locally.
 For a tracking or head-turn decision, a structured Responses call extracts one

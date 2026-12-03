@@ -61,7 +61,10 @@ bazel run //tools/decisions:head_replay -- --preset /path/to/tracking.pbtxt --ba
 Live playback sends selected recorded frames to the API. It paces acquisition
 events by their original host receipt times on one boot clock. Bag storage
 timestamps do not establish camera/encoder alignment. Both packet streams must
-identify the same host clock. An empty ID or `unavailable` makes the recording
+identify the same host clock and explicitly encode a sample sequence and steady
+receipt timestamp. Zero is valid for either field. Older records with nonzero
+values remain readable. An older writer that omitted a zero value must encode
+it explicitly when creating a new recording. An empty clock ID or `unavailable` makes the recording
 ineligible for tracking. A separate process opens and reads rosbag2 so storage
 latency and cached camera records cannot block chat. It streams packets through
 a bounded pipe, with joint feedback first when receipt times match.
