@@ -254,6 +254,94 @@ class PolicySessionTest(unittest.IsolatedAsyncioTestCase):
                     ["submitted", "evaluated", "result"],
                 )
 
+    async def test_callback_failure_stops_session_and_settles_each_request(self):
+        loop = asyncio.get_running_loop()
+        self.addCleanup(loop.set_exception_handler, loop.get_exception_handler())
+        diagnostics = []
+        loop.set_exception_handler(
+            lambda _, context: diagnostics.append(context["exception"])
+        )
+
+        for phase, expected in (
+            ("submitted", NoCommand.RECORDER_FAILED),
+            ("evaluated", NoCommand.RECORDER_FAILED),
+            ("sink", NoCommand.DISPATCH_FAILED),
+            ("dispatched", None),
+        ):
+            with self.subTest(phase=phase):
+                error = RuntimeError(phase)
+                first = self.req(1)
+
+                def record(event):
+                    if event.phase == phase and event.request_id == first.id:
+                        raise error
+                    self.record(event)
+
+                def sink(command):
+                    self.sink.append(command)
+                    if phase == "sink":
+                        raise error
+
+                self.session._record = record
+                self.session._sink = sink
+                rejected = self.session.submit(first)
+                if phase == "submitted":
+                    self.assertEqual(rejected, expected)
+                else:
+                    _, gate = await self.take(self.entered)
+                    self.session.submit(self.req(2))
+                    gate.set_result(first.id)
+                    await self.take(self.admitted)
+                await self.take(self.admitted)
+                results = {
+                    e.request_id.sequence: e.evaluation.result.outcome
+                    for e in self.events
+                    if e.request_id.generation == self.gen and e.phase == "result"
+                }
+                if expected is None:
+                    self.assertIsInstance(results[1], JointCommand)
+                else:
+                    self.assertEqual(results[1], expected)
+                if phase != "submitted":
+                    self.assertEqual(results[2], NoCommand.INACTIVE)
+                self.assertEqual(len(self.sink), int(phase in {"sink", "dispatched"}))
+                self.assertEqual(diagnostics, [error])
+                self.assertTrue(self.admitted.empty())
+                self.assertEqual(self.session.submit(self.req(3)), NoCommand.INACTIVE)
+                await self.take(self.admitted)
+                self.sink.clear()
+                diagnostics.clear()
+                self.gen = self.start(0)
+
+    async def test_stop_settles_pending_when_recording_current_result_fails(self):
+        loop = asyncio.get_running_loop()
+        self.addCleanup(loop.set_exception_handler, loop.get_exception_handler())
+        diagnostics = []
+        loop.set_exception_handler(
+            lambda _, context: diagnostics.append(context["exception"])
+        )
+        first = self.req(1)
+        pending = self.req(2)
+        error = RuntimeError("terminal recorder failed")
+        attempts = []
+
+        def record(event):
+            if event.phase == "result":
+                attempts.append(event.request_id)
+                if event.request_id == first.id:
+                    raise error
+            self.record(event)
+
+        self.session._record = record
+        self.session.submit(first)
+        await self.take(self.entered)
+        self.session.submit(pending)
+        self.session.stop()
+        self.assertEqual(attempts, [first.id, pending.id])
+        self.assertEqual(await self.take(self.admitted), NoCommand.INACTIVE)
+        self.assertEqual(diagnostics, [error])
+        self.assertFalse(self.sink)
+
     async def test_mismatched_completion(self):
         first = self.req(1)
         self.session.submit(first)

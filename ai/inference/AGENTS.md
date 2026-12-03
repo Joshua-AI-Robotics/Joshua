@@ -79,7 +79,12 @@ The recorder receives one terminal `result` per submission. For a candidate
 command, `evaluated` precedes the final checks for cancellation and expiry.
 A recorder that needs to stop before admission acts on `evaluated`. A completed
 sink call emits `dispatched`, followed by the terminal `result`. An expiry or
-stop before admission emits its reason in the terminal result.
+stop before admission emits its reason in the terminal result. Callback exceptions
+stop the session and reach the event loop's exception handler. A recorder failure
+before admission yields `recorder_failed`. A throwing sink yields `dispatch_failed`
+with unknown command delivery. Once the sink returns, a dispatched-event recorder
+failure preserves the accepted command in the terminal result. A recorder that
+throws on the terminal result itself may lose that receipt.
 
 The [Decisions adapter test](../models/decisions/tests/adapter_test.py) shows
 registry construction, an explicit session start, request submission and result

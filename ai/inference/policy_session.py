@@ -98,16 +98,26 @@ class PolicySession:
 
     def _event(self, phase, item, evaluation=None):
         req = item.request
-        self._record(
-            PolicyEvent(
-                phase,
-                req.id,
-                req.question_id,
-                sample_ids(req),
-                self._clock(),
-                item.expires_ns,
-                copy.deepcopy(evaluation),
-            )
+        event = PolicyEvent(
+            phase,
+            req.id,
+            req.question_id,
+            sample_ids(req),
+            self._clock(),
+            item.expires_ns,
+            copy.deepcopy(evaluation),
+        )
+        try:
+            self._record(event)
+        except (Exception, asyncio.CancelledError) as error:
+            self._callback_error(error)
+            return False
+        return True
+
+    def _callback_error(self, error):
+        self.stop()
+        self._loop.call_exception_handler(
+            {"message": "Policy callback failed", "exception": error}
         )
 
     def _reject(self, item, reason, details=None):
@@ -181,7 +191,8 @@ class PolicySession:
             return self._reject(item, NoCommand.EXPIRED)
         self._last_sample.update(submitted_samples)
         self._last_request = identity.sequence
-        self._event("submitted", item)
+        if not self._event("submitted", item):
+            return self._reject(item, NoCommand.RECORDER_FAILED)
         if not self._active or identity.generation != self._generation:
             return self._reject(item, NoCommand.INACTIVE)
         if self._last_request != identity.sequence:
@@ -250,14 +261,21 @@ class PolicySession:
         result = replace(result, expires_monotonic_ns=item.expires_ns)
         evaluation = replace(evaluation, result=result)
         if not isinstance(result.outcome, NoCommand):
-            self._event("evaluated", item, evaluation)
+            if not self._event("evaluated", item, evaluation):
+                self._reject(item, NoCommand.RECORDER_FAILED, evaluation.details)
+                return
             if not self._active or self._generation != result.request_id.generation:
                 self._reject(item, NoCommand.INACTIVE, evaluation.details)
                 return
             if self._clock() >= item.expires_ns:
                 self._reject(item, NoCommand.EXPIRED, evaluation.details)
                 return
-            self._sink(result)
+            try:
+                self._sink(result)
+            except (Exception, asyncio.CancelledError) as error:
+                self._callback_error(error)
+                self._reject(item, NoCommand.DISPATCH_FAILED, evaluation.details)
+                return
             self._event("dispatched", item, evaluation)
         self._event("result", item, evaluation)
 
@@ -265,10 +283,7 @@ class PolicySession:
         self._current = None
         self._task = None
         if not task.cancelled() and task.exception() is not None:
-            self.stop()
-            self._loop.call_exception_handler(
-                {"message": "Policy callback failed", "exception": task.exception()}
-            )
+            self._callback_error(task.exception())
         if self._active and self._pending:
             item, self._pending = self._pending, None
             self._launch(item)

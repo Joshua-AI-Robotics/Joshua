@@ -81,6 +81,8 @@ class NoCommand(str, Enum):
     LOW_CONFIDENCE = "low_confidence"
     MALFORMED_RESPONSE = "malformed_response"
     PROVIDER_FAILED = "provider_failed"
+    RECORDER_FAILED = "recorder_failed"
+    DISPATCH_FAILED = "dispatch_failed"
     RATE_LIMITED = "rate_limited"
     EXPIRED = "expired"
     DUPLICATE = "duplicate"
