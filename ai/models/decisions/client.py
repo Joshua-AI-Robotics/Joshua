@@ -56,9 +56,13 @@ async def ask_choice(api, *, model, name, instructions, choices, content):
     except APITimeoutError as exc:
         raise DecisionError("expired") from exc
     except RateLimitError as exc:
-        raise DecisionError("rate_limited", http_status=exc.status_code) from exc
+        raise DecisionError(
+            "rate_limited", exc.request_id, http_status=exc.status_code
+        ) from exc
     except APIStatusError as exc:
-        raise DecisionError("provider_failed", http_status=exc.status_code) from exc
+        raise DecisionError(
+            "provider_failed", exc.request_id, http_status=exc.status_code
+        ) from exc
     except APIConnectionError as exc:
         raise DecisionError("provider_failed") from exc
     request_id = raw.headers.get("x-request-id")

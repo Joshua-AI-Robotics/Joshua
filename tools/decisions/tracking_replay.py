@@ -143,6 +143,7 @@ class TrackingReplay:
         self.segment_start_ns = trace["start_ns"]
         self.latest = None
         self.joint_record = None
+        self.previous_position = None
         self.rows = {}
         self.pending = {}
         self.replies = {}
@@ -183,8 +184,8 @@ class TrackingReplay:
             "position_rad": measured.value if math.isfinite(measured.value) else None,
             "valid": meta.measurement_valid and math.isfinite(measured.value),
         }
-        if self.joint_record is not None:
-            previous = self.joint_record
+        if self.previous_position is not None:
+            previous = self.previous_position
             if reference == previous:
                 return
             if (
@@ -192,7 +193,7 @@ class TrackingReplay:
                 or reference["receipt_ns"] < previous["receipt_ns"]
             ):
                 raise ValueError("Inconsistent feedback sequence or receipt time")
-        self.joint_record = reference
+        self.previous_position = self.joint_record = reference
         self.latest = (
             measured
             if meta.measurement_valid and math.isfinite(measured.value)

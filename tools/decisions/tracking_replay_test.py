@@ -269,6 +269,38 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(unpaired["input_feedback"])
         self.assertEqual(fresh["outcome"], "command")
 
+    async def test_cached_encoder_at_discontinuity_cannot_reestablish_feedback(self):
+        config, trace = self.inputs()
+        position, gap, fresh, reply = trace["events"][:4]
+        stamp = position["at_ns"]
+        gap["at_ns"] = stamp
+        gap["packet"]["sample_metadata"].update(
+            host_receipt_steady_ns=stamp, discontinuity=True
+        )
+        after = copy.deepcopy(gap)
+        after["at_ns"] = stamp + 2
+        after["packet"]["sample_metadata"].update(
+            sequence=2, discontinuity=False, host_receipt_steady_ns=stamp + 2
+        )
+        final = copy.deepcopy(after)
+        final["at_ns"] = fresh["at_ns"] + 1
+        final["packet"]["sample_metadata"].update(
+            sequence=3, host_receipt_steady_ns=final["at_ns"]
+        )
+        trace["events"] = [
+            position,
+            gap,
+            dict(position, at_ns=stamp + 1),
+            after,
+            fresh,
+            final,
+            dict(reply, request_sequence=3),
+        ]
+        _, unpaired, recovered = await TrackingReplay(config, trace).run()
+        self.assertIsNone(unpaired["input_feedback"])
+        self.assertEqual(unpaired["outcome"], "missing_measured_position")
+        self.assertEqual(recovered["outcome"], "command")
+
     async def test_explicit_zero_identity_and_receipt_survive_wire_round_trip(self):
         config, trace = self.inputs()
         position, frame, _, reply = trace["events"][:4]

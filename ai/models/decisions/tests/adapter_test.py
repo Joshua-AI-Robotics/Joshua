@@ -241,7 +241,10 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
             (503, NoCommand.PROVIDER_FAILED),
         ):
             self.calls.clear()
-            self.assertEqual((await self.replay()).result.outcome, reason)
+            result = await self.replay()
+            self.assertEqual(result.result.outcome, reason)
+            self.assertEqual(result.details["api_request_id"], "req-test")
+            self.assertEqual(result.details["http_status"], self.status)
             self.assertEqual(len(self.calls), 1)
         self.settings.max_attempts = 2
         self.calls.clear()
