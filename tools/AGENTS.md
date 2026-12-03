@@ -76,6 +76,35 @@ goal resumes once fresh camera and joint samples are available. Commands are
 collected in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
 has a separate entry point.
 
+## Checking a recorded pan against a target reference
+
+The offline replay reads a session's `receipts.json` and `frame-NNN.jpg` files.
+The JPEG number is the **request sequence**. Select an earlier frame with the
+named target clearly visible, then crop a patterned area centered on the object.
+For the 63-frame blue-mug recording, the reference is on frame 5.
+
+```bash
+bazel run //tools/decisions:reference_pan_replay -- /absolute/path/to/recording \
+  --reference-sequence 5 --crop 314 106 419 405
+```
+
+Each output row gives the original outcome, normalized horizontal match centers
+and the tick admitted by the simulated pan-bus limits at the recorded result
+time. A null `centers_x` means the reference did not apply, and an empty list
+means the matcher found no target. The matcher compares texture and color at
+several scales in later frames of the same camera, session and goal revision.
+Only a recorded pan proposal with one matching location can produce a tick.
+The tool writes its results to stdout. Partial views, changes in orientation
+and lighting can hide a match, and look-alike objects can match the reference.
+
+The test includes generated scenes for CI. To run the original frame-41
+regression with the private capture mounted in the dev container, use:
+
+```bash
+bazel test //tools/decisions:reference_pan_replay_test --strategy=TestRunner=local \
+  --nocache_test_results --test_env=JOSHUA_BLUE_MUG_RECORDING=/absolute/path/to/recording
+```
+
 ## Simulated pan bus
 
 Run `bazel test //tools/decisions:pan_bus_test` in a dev shell to exercise the

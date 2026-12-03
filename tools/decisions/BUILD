@@ -99,3 +99,41 @@ py_test(
         "//ros2/utils:ros_python_paths_py",
     ] + requirement("numpy") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )
+
+py_library(
+    name = "reference_target",
+    srcs = ["reference_target.py"],
+    deps = [
+        "//ai/inference:motor_policy",
+    ] + requirement("numpy") + requirement("opencv-python"),
+)
+
+py_binary(
+    name = "reference_pan_replay",
+    srcs = ["reference_pan_replay.py"],
+    data = [
+        "testdata/pan_bus.pbtxt",
+        "//config/config_preset:config_presets",
+    ],
+    deps = [
+        ":pan_command",
+        ":reference_target",
+        "//ai/inference:manifest",
+        "//ai/inference:motor_policy",
+        "//ai/inference/proto:motor_policy_py_proto",
+        "//config/proto:config_py_proto",
+        "//robot/action/proto:action_packet_py_proto",
+    ] + requirement("pillow") + requirement("protobuf"),
+)
+
+py_test(
+    name = "reference_pan_replay_test",
+    srcs = ["reference_pan_replay_test.py"],
+    deps = [
+        ":reference_pan_replay",
+        ":reference_target",
+        "//ai/inference:manifest",
+        "//ai/inference:motor_policy",
+        "//config/proto:config_py_proto",
+    ] + requirement("numpy") + requirement("pillow") + requirement("protobuf"),
+)
