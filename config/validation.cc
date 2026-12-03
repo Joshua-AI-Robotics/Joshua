@@ -606,6 +606,28 @@ absl::Status ValidateConfig(const config::Config& config) {
           "Legacy am243_config is retired; endpoint fields belong in comm.ethercat_config");
   }
   for (const auto& action : robot.actions().single_actions()) {
+    const auto& actuator = action.actuator();
+    const auto& sts = actuator.sts3215_config();
+    if (sts.hold_position_on_enable()) {
+      ABSL_ASSIGN_OR_RETURN(
+          auto channel,
+          robot::board::ResolveChannelConfig(
+              robot.boards(), actuator.actuator_name(), actuator.board_name(), actuator.channel()));
+      if (action.action_type() != robot::action::ACTUATOR ||
+          actuator.motor_type() != robot::action::MOTOR_STS3215 ||
+          channel.board->board_type() != robot::board::FEETECH_BUS ||
+          channel.channel->drive() != robot::board::SERVO_BUS_UART ||
+          !channel.channel->has_servo_bus() ||
+          (sts.servo_id() && sts.servo_id() != channel.channel->servo_bus().servo_id()))
+        return absl::InvalidArgumentError(
+            "Position hold requires a matching Feetech STS3215 channel");
+      if (!(0 <= actuator.operational_lower_limit() &&
+            actuator.operational_lower_limit() < actuator.operational_upper_limit() &&
+            actuator.operational_upper_limit() <= 4095) ||
+          !sts.move_speed() || sts.move_speed() > 32767)
+        return absl::InvalidArgumentError(
+            "STS3215 position hold requires single-turn limits and positive speed");
+    }
     if (action.node().node_type() == ros2::node::BOARD_PUBSUB &&
         (!action.has_actuator() || action.action_type() != robot::action::ACTUATOR ||
          (action.actuator().motor_type() != robot::action::MOTOR_STS3215 &&

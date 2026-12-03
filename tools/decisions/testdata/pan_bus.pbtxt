@@ -33,7 +33,7 @@ robot {
         operational_lower_limit: 1722
         operational_upper_limit: 2374
         control_policy { command_timeout_ms: 10000 }
-        sts3215_config { servo_id: 1 move_speed: 100 idle_position: 2048 }
+        sts3215_config { servo_id: 1 move_speed: 100 hold_position_on_enable: true idle_position: 2048 }
       }
     }
   }

@@ -11,6 +11,15 @@ class SimulatedSts:
         self.port = os.ttyname(self.slave)
         self.torque = False
         self.position = 2048
+        self.goal = 0
+        self.goal_speed = 0
+        self.limits = (655, 3269)
+        self.mode = 0
+        self.velocity = 0
+        self.goal_engages_torque = False
+        self.ignore_goal = False
+        self.reset_goal_on_enable = False
+        self.energized_goals = []
         self.goals = []
         self.torque_writes = []
         self.reject_disable = False
@@ -20,8 +29,8 @@ class SimulatedSts:
         self.thread.start()
 
     def advance(self, max_ticks):
-        if self.torque and self.goals:
-            distance = self.goals[-1] - self.position
+        if self.torque:
+            distance = self.goal - self.position
             self.position += max(-max_ticks, min(max_ticks, distance))
         return self.position
 
@@ -62,7 +71,16 @@ class SimulatedSts:
             registers = {
                 3: bytes([9, 3]),
                 8: bytes([1]),
-                56: self.position.to_bytes(2, "little"),
+                9: b"".join(limit.to_bytes(2, "little") for limit in self.limits),
+                33: bytes([self.mode]),
+                40: bytes([int(self.torque)]),
+                42: self.goal.to_bytes(2, "little")
+                + bytes(2)
+                + self.goal_speed.to_bytes(2, "little"),
+                56: (
+                    self.position.to_bytes(2, "little")
+                    + self.velocity.to_bytes(2, "little")
+                )[: args[1]],
             }
             value = registers[args[0]]
             assert len(value) == args[1]
@@ -72,10 +90,20 @@ class SimulatedSts:
             assert args[1:] in (b"\x00", b"\x01")
             if args[1] == 0 and self.reject_disable:
                 return 1, b""
+            if args[1] and not self.torque:
+                if self.reset_goal_on_enable:
+                    self.goal = 0
+                self.energized_goals.append(self.goal)
             self.torque = bool(args[1])
             self.torque_writes.append(self.torque)
         else:
             assert args[0] == 42 and len(args) == 7
-            assert self.torque
-            self.goals.append(int.from_bytes(args[1:3], "little"))
+            target = int.from_bytes(args[1:3], "little")
+            self.goals.append(target)
+            if not self.ignore_goal:
+                self.goal = target
+                self.goal_speed = int.from_bytes(args[5:7], "little")
+                if self.goal_engages_torque and not self.torque:
+                    self.torque = True
+                    self.energized_goals.append(target)
         return 0, b""

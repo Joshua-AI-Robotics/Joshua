@@ -83,7 +83,11 @@ Decisions adapter, ROS actuator subscriber and STS3215 driver through a fresh
 pseudo-terminal. The test supplies synthetic frames, independent scene labels
 and scripted API replies, including ten incorrect pan decisions from the
 tracking challenge. It uses a five-second model deadline for CI scheduling.
-Serial packets are checked on the simulated bus.
+Serial packets are checked on the simulated bus. A startup regression starts
+with torque off, 1,812 measured ticks, a stored goal of zero and servo limits
+of 655–3,269. The ROS enable must first hold at 1,812. A single jog commands
+1,820, then the ROS stop must disable torque. The fixture also exercises a
+servo that energizes on a goal write and one that rejects the hold.
 
 [Pan command admission](decisions/pan_command.py) binds the independent
 observation to the request, frame and operator goal. A single matching center

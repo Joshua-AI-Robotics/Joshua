@@ -44,7 +44,18 @@ writes must consume and validate the acknowledgment before releasing the bus.
 Level 0 writes are send-only. Preserve the configured reply policy and never
 retry a write automatically.
 
-An uncertain write faults the whole board. Reject motion, enable and feedback
+An explicit STS3215 position-hold enable serializes the entire operation on the
+shared bus. It checks the servo model, position mode, native limits, torque,
+velocity and position. The first goal write uses the measured tick and may
+itself energize the servo. Read back the goal and stationary position before
+explicit torque enable, then verify again if an enable write was needed. On
+failure after a goal write, attempt torque disable. A register discrepancy
+can be detected only after the device responds. These checks bound the host
+command, while physical displacement depends on firmware, telemetry and load.
+
+A failed ordinary feedback read blocks a subsequent position-hold enable until
+the runtime restarts. Ordinary feedback can still be retried. An uncertain
+write or failed read during position-hold enable faults the whole board. Reject motion, enable and feedback
 so a late reply cannot confirm a later command. Torque disable may still send
 best-effort bytes and must report the outcome as unconfirmed. To recover, secure
 the mechanism, inspect the link, close all consumers and restart the runtime.

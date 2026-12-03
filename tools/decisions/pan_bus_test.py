@@ -285,7 +285,7 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
                 result = await asyncio.wait_for(self.result.get(), 2)
                 self.assertEqual(self.checked[-1], tick)
                 await self.until(lambda: self.bus.goals and self.bus.goals[-1] == tick)
-            self.assertEqual(self.bus.goals, [1983, 2113])
+            self.assertEqual(self.bus.goals, [2048, 1983, 2113])
             self.check_admission(result)
             self.assertEqual(self.bus.advance(8), 2056)
             self.submit(session, 12, None, (0.9,))
@@ -296,8 +296,69 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stopped.outcome, NoCommand.INACTIVE)
             self.assertEqual(self.bus.advance(100), 2056)
             self.assertEqual(self.bus.torque_writes, [False, True, False])
-        self.assertEqual(self.bus.goals, [1983, 2113])
+        self.assertEqual(self.bus.goals, [2048, 1983, 2113])
         self.assertEqual(len(self.checked), 12)
+
+    async def test_single_jog_from_stale_goal(self):
+        self.bus.position = 1812
+        self.assertEqual(self.bus.goal, 0)
+        self.assertEqual(self.bus.goal_speed, 0)
+        enabled = await self.service(self.enable)
+        self.assertTrue(enabled.success, enabled.message)
+        self.assertEqual(self.bus.energized_goals, [1812])
+        self.assertEqual(self.bus.advance(100), 1812)
+        self.assertEqual(self.bus.goal_speed, self.actuator.sts3215_config.move_speed)
+        self.pub.publish(self.message(data=1820.0))
+        await self.until(lambda: self.bus.goal == 1820)
+        self.assertEqual(self.bus.advance(100), 1820)
+        stopped = await self.service(self.stop)
+        self.assertTrue(stopped.success, stopped.message)
+        self.assertFalse(self.bus.torque)
+        self.assertEqual(self.bus.advance(100), 1820)
+        self.assertEqual(self.bus.goals, [1812, 1820])
+
+    async def test_goal_write_can_engage_torque(self):
+        self.bus.position = 1812
+        self.bus.goal_engages_torque = True
+        enabled = await self.service(self.enable)
+        self.assertTrue(enabled.success, enabled.message)
+        self.assertEqual(self.bus.energized_goals, [1812])
+        self.assertEqual(self.bus.torque_writes, [False])
+        self.assertEqual(self.bus.advance(100), 1812)
+        self.assertTrue((await self.service(self.stop)).success)
+
+    async def test_goal_change_on_enable_triggers_disable(self):
+        self.bus.reset_goal_on_enable = True
+        self.assertFalse((await self.service(self.enable)).success)
+        self.assertIn(True, self.bus.torque_writes)
+        self.assertFalse(self.bus.torque)
+        self.assertEqual(self.bus.goals, [2048])
+
+    async def test_unconfirmed_goal_rejects_enable(self):
+        self.bus.ignore_goal = True
+        enabled = await self.service(self.enable)
+        self.assertFalse(enabled.success)
+        self.assertEqual(self.bus.goals, [2048])
+        self.assertEqual(self.bus.energized_goals, [])
+        self.assertFalse(self.bus.torque)
+
+    async def test_outside_servo_limits_rejects_hold(self):
+        self.bus.limits = (2100, 3269)
+        self.assertFalse((await self.service(self.enable)).success)
+        self.assertEqual(self.bus.goals, [])
+        self.assertEqual(self.bus.energized_goals, [])
+
+    async def test_moving_servo_rejects_hold(self):
+        self.bus.velocity = 1
+        self.assertFalse((await self.service(self.enable)).success)
+        self.assertEqual(self.bus.goals, [])
+        self.assertEqual(self.bus.energized_goals, [])
+
+    async def test_relative_mode_rejects_hold(self):
+        self.bus.mode = 3
+        self.assertFalse((await self.service(self.enable)).success)
+        self.assertEqual(self.bus.goals, [])
+        self.assertEqual(self.bus.energized_goals, [])
 
     async def test_bus_reports_failed_stop(self):
         async with self.tracking_session() as session:
@@ -310,7 +371,7 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stopped.outcome, NoCommand.INACTIVE)
         self.assertTrue(self.bus.torque)
         self.assertEqual(self.checked, [])
-        self.assertEqual(self.bus.goals, [])
+        self.assertEqual(self.bus.goals, [2048])
 
     def check_admission(self, result):
         now = self.feedback.received_monotonic_ns

@@ -81,6 +81,8 @@ message Sts3215Config {
   uint64 servo_id = 1;
   uint32 move_speed = 3;
   float idle_position = 4;
+  // On explicit enable, hold the measured tick within the configured position limits.
+  bool hold_position_on_enable = 5;
 }
 
 enum Am243PdoMapping {

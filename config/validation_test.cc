@@ -46,6 +46,35 @@ config::Config MakeConfig() {
   return config;
 }
 
+TEST(ValidationTest, StsPositionHoldRequiresBoundedSpeedLimitsAndMatchingChannel) {
+  auto config = MakeConfig();
+  config.mutable_robot()->clear_perceptions();
+  auto* action = config.mutable_robot()->mutable_actions()->add_single_actions();
+  action->set_action_type(robot::action::ACTUATOR);
+  action->mutable_node()->set_node_type(ros2::node::ACTUATOR_SUBSCRIBER);
+  auto* actuator = action->mutable_actuator();
+  actuator->set_motor_type(robot::action::MOTOR_STS3215);
+  actuator->set_board_name("bus");
+  actuator->set_channel(1);
+  actuator->set_operational_upper_limit(4095);
+  auto* sts = actuator->mutable_sts3215_config();
+  sts->set_hold_position_on_enable(true);
+  sts->set_move_speed(100);
+  ASSERT_TRUE(ValidateConfig(config).ok()) << ValidateConfig(config);
+  for (auto speed : {0, 32768}) {
+    sts->set_move_speed(speed);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+  }
+  sts->set_move_speed(100);
+  sts->set_servo_id(2);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  sts->set_servo_id(1);
+  actuator->set_operational_upper_limit(4096);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  sts->set_hold_position_on_enable(false);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+}
+
 TEST(ValidationTest, ValidatesMotorPolicyBindingsAndLimits) {
   Config config;
   auto* policy = config.mutable_ai()->mutable_motor_policy();
