@@ -20,7 +20,7 @@ ai {
           }
           questions {
             id: "target_location"
-            prompt: "Locate the red marker. Use its center relative to the middle fifth of the image: target_left, target_centered, or target_right. Select target_absent if no marker is visible, or uncertain if its location is ambiguous."
+            prompt: "Locate the red marker. If multiple red markers are visible, select uncertain, even when they are on opposite sides. Use its center relative to the middle fifth of the image: target_left, target_centered, or target_right. Select target_absent if no marker is visible, or uncertain if its location is ambiguous."
             tracking {
               max_sample_skew_ms: 30
               max_displacement_rad: 0.03
