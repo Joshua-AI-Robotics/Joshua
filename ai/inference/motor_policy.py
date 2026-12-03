@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass
@@ -84,6 +85,8 @@ class NoCommand(str, Enum):
     LOW_CONFIDENCE = "low_confidence"
     MALFORMED_RESPONSE = "malformed_response"
     PROVIDER_FAILED = "provider_failed"
+    RECORDER_FAILED = "recorder_failed"
+    DISPATCH_FAILED = "dispatch_failed"
     RATE_LIMITED = "rate_limited"
     EXPIRED = "expired"
     DUPLICATE = "duplicate"
@@ -289,6 +292,8 @@ def evaluate_choice(
     outcome = (
         question
         if isinstance(question, NoCommand)
-        else map_answer(policy, request, question, provider(question, request))
+        else map_answer(
+            policy, request, question, provider(copy.deepcopy(question), request)
+        )
     )
     return PolicyResult(request.id, sample_ids(request), outcome)

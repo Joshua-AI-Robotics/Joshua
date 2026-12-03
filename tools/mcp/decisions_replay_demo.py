@@ -44,8 +44,20 @@ async def run_turns(client):
         }
         if report.get("outcome") == "no_command" and route == "head":
             motor = report.get("motor")
-            matched["missing_target"] = isinstance(motor, dict) and (
-                motor.get("choice") == "missing"
+            matched["missing_target"] = (
+                isinstance(motor, dict)
+                and motor.get("choice") == "missing"
+                and type(motor.get("confidence")) in (int, float)
+                and 0.8 <= motor["confidence"] <= 1
+            )
+        if report.get("outcome") == "low_confidence" and route == "head":
+            motor = report.get("motor")
+            matched["motor_abstained"] = (
+                isinstance(motor, dict)
+                and motor.get("choice")
+                in ("target_left", "target_right", "centered", "missing")
+                and type(motor.get("confidence")) in (int, float)
+                and 0 <= motor["confidence"] < 0.8
             )
         reply = (
             reported_reply

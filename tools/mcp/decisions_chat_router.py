@@ -46,6 +46,8 @@ class DecisionsRequests:
         if self.pending and sequence == self.pending["sequence"]:
             if "replay_command" in self.pending or self.pending.get("tracking_stopped"):
                 return "completed"
+            if sequence <= self.stopped_through:
+                return "stopped"
             if self.active:
                 self.active.cancel()
                 self.waiter.cancel()
@@ -109,6 +111,8 @@ class DecisionsRequests:
             )
             self.waiter = asyncio.shield(self.active)
             report["reply"] = await wait_for_result(self.waiter, self.deadline)
+            if time.monotonic() >= deadline:
+                raise asyncio.TimeoutError()
             if not admissible() and "replay_command" not in report:
                 raise asyncio.CancelledError()
         except (asyncio.TimeoutError, APITimeoutError):
@@ -120,7 +124,14 @@ class DecisionsRequests:
             report.update(outcome="cancelled", reply="The request was cancelled.")
             if not stopped:
                 raise
-        except (APIError, ValueError, TypeError, KeyError, AttributeError):
+        except (
+            APIError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            RecursionError,
+        ):
             report.update(
                 outcome="failed", reply="The provider returned no usable result."
             )
@@ -137,7 +148,7 @@ class DecisionsRequests:
                     reply=f"Replay recorded one {cmd['joint']} target at "
                     f"{cmd['radians']:+.3f} rad. No hardware moved.",
                 )
-            if self.active and not self.active.done():
+            if self.active:
                 self.active.add_done_callback(
                     lambda t: None if t.cancelled() else t.exception()
                 )
@@ -163,7 +174,8 @@ class DecisionsRequests:
             self.last = text, receipt
         turn = {"message": text, "route": report["route"]}
         if report["route"] in {"answer", "clarify", "unsupported"} or (
-            report["route"] == "status" and report["outcome"] == "completed"
+            report["route"] in {"status", "scene", "head", "tracking_status"}
+            and report["outcome"] == "completed"
         ):
             turn["reply"] = report.get("reply", "")[:1000]
         self.completed_turns[sequence] = turn
@@ -318,7 +330,7 @@ class DecisionsRequests:
         routes = await self.classify(text, report, replay, history)
         route = report["route"]
         if not admissible():
-            raise asyncio.CancelledError()
+            return None
         if route is None:
             return "The routing request was refused."
         if route == "stop_tracking":
@@ -332,7 +344,7 @@ class DecisionsRequests:
         if route in {"head", "track"}:
             target = await self.bind_target(text, report)
             if not admissible():
-                raise asyncio.CancelledError()
+                return None
             if target is None:
                 report["outcome"] = "unbound_target"
                 if route == "track":

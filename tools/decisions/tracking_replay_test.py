@@ -184,6 +184,23 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(rows), 16)
         self.assertEqual(rows[3]["outcome"], "command")
 
+    async def test_record_becoming_due_after_evaluation_suppresses_the_command(self):
+        config, trace = self.inputs()
+        trace["events"] = trace["events"][:4]
+        tracker = TrackingReplay(config, trace)
+        record = tracker.record
+
+        def record_with_due_feedback(event):
+            if event.phase == "evaluated":
+                tracker.next_event_ns = tracker.now()
+            record(event)
+
+        tracker.record = record_with_due_feedback
+        (row,) = await tracker.run()
+        self.assertEqual(row["outcome"], "replay_behind")
+        self.assertIsNone(row["command_rad"])
+        self.assertIsNone(row["result_feedback"])
+
     async def test_late_reader_withholds_command_until_feedback_is_current(self):
         config, trace = self.inputs()
         position, frame, newer, reply = trace["events"][:4]

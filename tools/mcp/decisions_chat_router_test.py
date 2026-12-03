@@ -7,7 +7,7 @@ import unittest
 from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx2
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -707,6 +707,98 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("responses", self.calls)
 
+    async def test_expired_routing_result_returns_timeout_without_motion(self):
+        self.route = "head"
+        with patch(f"{DecisionsRequests.__module__}.time") as clock:
+            clock.monotonic.return_value = 0
+
+            async def late_route(request):
+                response = await self.handle(request)
+                clock.monotonic.return_value = 20
+                return response
+
+            async with AsyncOpenAI(
+                api_key="test",
+                max_retries=0,
+                http_client=httpx2.AsyncClient(
+                    transport=httpx2.MockTransport(late_route)
+                ),
+            ) as api:
+                replay = HeadReplay.load()
+                requests = DecisionsRequests(api, self.observer, replay=replay)
+                text = "Look at the red mug."
+                receipt = await requests.request(text, 1)
+                self.assertEqual(receipt["outcome"], "timeout")
+                self.assertEqual(await requests.request(text, 1), receipt)
+                self.assertFalse(replay.commands)
+                self.assertEqual(self.calls, ["decisions"])
+
+    async def test_tracking_followup_retains_only_the_displayed_status(self):
+        tracking = TrackingChat(None)
+        tracking.task = asyncio.get_running_loop().create_future()
+        tracking.task.set_result(None)
+        tracking.replay = Mock(
+            target=None, rows={1: {"outcome": "inactive", "private": "row-id"}}
+        )
+        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
+        self.route = "tracking_status"
+        status = await requests.request("How is tracking going?", 1)
+        self.assertEqual(status["reply"], "Playback finished.")
+        self.route = "answer"
+        await requests.request("What did you just say had finished?", 2)
+        self.assertIn(
+            {"role": "assistant", "content": status["reply"]}, self.answer_input
+        )
+        self.assertNotIn("row-id", json.dumps(self.answer_input))
+
+    async def test_replay_followup_retains_displayed_reply(self):
+        self.requests.bind_replay(HeadReplay.load())
+        self.route = "scene"
+        first = await self.requests.request("What do you see?", 1)
+        self.route = "answer"
+        await self.requests.request("What color did you just mention?", 2)
+        self.assertIn(
+            {"role": "assistant", "content": first["reply"]}, self.answer_input
+        )
+
+    async def test_stop_settles_before_cancelled_provider_drains(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        cleanup_interrupted = asyncio.Event()
+
+        async def slow_route(request):
+            entered.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    cleanup_interrupted.set()
+                    raise
+            return await self.handle(request)
+
+        async with AsyncOpenAI(
+            api_key="test",
+            max_retries=0,
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(slow_route)),
+        ) as api:
+            requests = DecisionsRequests(api, self.observer, replay=HeadReplay.load())
+            task = asyncio.create_task(requests.request("Where is the mug?", 1))
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                worker = requests.active
+                self.assertEqual(requests.stop(1), "stopped")
+                result = await asyncio.wait_for(asyncio.shield(task), 1)
+                self.assertEqual(result["outcome"], "cancelled")
+                self.assertIsNone(requests.active)
+                self.assertFalse(cleanup_interrupted.is_set())
+                self.assertFalse(worker.done())
+            finally:
+                release.set()
+                await task
+                await asyncio.gather(worker, return_exceptions=True)
+
     async def test_status_followup_uses_the_displayed_processes(self):
         observed = await self.observer.get_runtime_status()
         observed.update(
@@ -736,6 +828,53 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         sent = json.dumps([history, self.answer_input])
         self.assertNotIn("private-instance", sent)
         self.assertNotIn("987654", sent)
+
+    async def test_unparseable_provider_json_keeps_failed_receipt_on_retry(self):
+        async def malformed(request):
+            return httpx2.Response(
+                200,
+                content=b"[" * 3000 + b"]" * 3000,
+                headers={"content-type": "application/json"},
+            )
+
+        async with AsyncOpenAI(
+            api_key="test",
+            max_retries=0,
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(malformed)),
+        ) as api:
+            requests = DecisionsRequests(api, self.observer)
+            result = await requests.request("What is a servo?", 1)
+            self.assertEqual(result["outcome"], "failed")
+            self.assertTrue(result["reply"])
+            self.assertEqual(await requests.request("What is a servo?", 1), result)
+
+    async def test_status_finishing_at_deadline_times_out(self):
+        self.route = "status"
+        observed = await self.observer.get_runtime_status()
+        with patch(f"{DecisionsRequests.__module__}.time") as clock:
+            clock.monotonic.return_value = 0
+
+            async def delayed_status():
+                clock.monotonic.return_value = self.requests.deadline
+                return observed
+
+            self.observer.get_runtime_status = delayed_status
+            result = await self.requests.request("Status?", 1)
+        self.assertEqual(result["outcome"], "timeout")
+        self.assertEqual(await self.requests.request("Status?", 1), result)
+
+    async def test_caller_cancelled_in_completion_tick_consumes_cancelled_turn(self):
+        async def finish(*args):
+            asyncio.get_running_loop().call_soon(task.cancel)
+            return "answer"
+
+        self.requests.dispatch = finish
+        task = asyncio.create_task(self.requests.request("Question", 1))
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(
+            (await self.requests.request("Question", 1))["outcome"], "cancelled"
+        )
 
     async def test_timeout_settles_before_routing_provider_drains(self):
         entered = asyncio.Event()
@@ -852,6 +991,42 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 repeat = await client.call_tool("request_decision", args)
                 self.assertEqual(repeat.structuredContent, result)
                 self.assertEqual(self.calls, [])
+
+    async def test_replay_reports_admission_failures(self):
+        loop = asyncio.get_running_loop()
+        diagnostics = []
+        self.addCleanup(loop.set_exception_handler, loop.get_exception_handler())
+        loop.set_exception_handler(lambda loop, context: diagnostics.append(context))
+        for stage, outcome, reply in (
+            ("evaluated", "recorder_failed", "recording failed before dispatch"),
+            ("sink", "dispatch_failed", "Command delivery is unknown"),
+        ):
+            with self.subTest(stage=stage):
+                replay = HeadReplay.load()
+                session = replay.adapter.session
+
+                def failing_session(*, record, sink, **options):
+                    def observe(event):
+                        if stage == event.phase:
+                            raise RuntimeError("recorder unavailable")
+                        record(event)
+
+                    def dispatch(result):
+                        if stage == "sink":
+                            raise RuntimeError("sink unavailable")
+                        sink(result)
+
+                    return session(record=observe, sink=dispatch, **options)
+
+                replay.adapter.session = failing_session
+                trace = {"turn_id": "demo", "sequence": 1}
+                message = await asyncio.wait_for(
+                    replay.step("red mug", trace, self.api, lambda: True), 2
+                )
+                self.assertEqual(trace["outcome"], outcome)
+                self.assertIn(reply, message)
+                self.assertNotIn("replay_command", trace)
+        self.assertEqual(len(diagnostics), 2)
 
     async def test_replay_guards_and_freeform_target(self):
         replay = HeadReplay.load()

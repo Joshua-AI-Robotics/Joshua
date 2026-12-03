@@ -277,7 +277,7 @@ class TrackingReplay:
                 result_feedback=self.joint_record,
                 outcome=outcome.value if isinstance(outcome, NoCommand) else "command",
             )
-            if (
+            if (not isinstance(outcome, NoCommand) and row["command_rad"] is None) or (
                 outcome == NoCommand.MISSING_MEASURED_POSITION
                 and self.now() >= self.next_event_ns
             ):
@@ -290,7 +290,6 @@ class TrackingReplay:
     def dispatch(self, result):
         row = self.rows[result.request_id.sequence]
         if self.now() >= self.next_event_ns:
-            row.update(outcome="replay_behind", result_feedback=None)
             return
         row["command_rad"] = result.outcome.position
         self.awaiting_feedback.append(row)
