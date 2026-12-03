@@ -65,6 +65,7 @@ class PolicySession:
         self._evaluate = evaluate
         self._record = record
         self._sink = sink
+        self._last_sample = {}
         self._generation = 0
         self._active = False
         self._closed = False
@@ -92,7 +93,6 @@ class PolicySession:
         self._sources = dict(sources)
         self._feedback = feedback
         self._last_request = -1
-        self._last_sample = {}
         self._started_ns = self._clock()
         return self._generation
 
@@ -141,7 +141,7 @@ class PolicySession:
         ):
             return self._reject(item, NoCommand.DUPLICATE)
 
-        sequences = {}
+        submitted_samples = {}
         if type(request.evidence) is not tuple:
             return self._reject(item, NoCommand.INVALID_INPUTS)
         samples = (
@@ -155,32 +155,37 @@ class PolicySession:
             expected = self._feedback if is_feedback else self._sources.get(sample.name)
             if expected != (sample.id.source, sample.id.generation):
                 return self._reject(item, NoCommand.WRONG_SOURCE)
-            if key in sequences:
+            if key in submitted_samples:
                 return self._reject(item, NoCommand.INVALID_INPUTS)
             seq = sample.id.sequence
-            previous = self._last_sample.get(key, -1)
+            previous = self._last_sample.get(key)
+            previous_seq = previous.id.sequence if previous is not None else -1
             if (
                 type(seq) is not int
                 or seq < 0
-                or seq < previous
-                or (key == (False, self._trigger) and seq == previous)
+                or seq < previous_seq
+                or (key == (False, self._trigger) and seq == previous_seq)
             ):
                 return self._reject(item, NoCommand.DUPLICATE)
+            if previous is not None and sample.id == previous.id and sample != previous:
+                return self._reject(item, NoCommand.INVALID_SAMPLE_IDENTITY)
             received = sample.received_monotonic_ns
             if type(received) is not int or not self._started_ns <= received <= now:
                 return self._reject(item, NoCommand.EXPIRED)
             deadline = min(deadline, received + self._age_ns)
-            sequences[key] = seq
+            submitted_samples[key] = sample
         item = _Submission(request, deadline)
-        if (False, self._trigger) not in sequences:
+        if (False, self._trigger) not in submitted_samples:
             return self._reject(item, NoCommand.INVALID_INPUTS)
         if now >= deadline:
             return self._reject(item, NoCommand.EXPIRED)
-        self._last_sample.update(sequences)
+        self._last_sample.update(submitted_samples)
         self._last_request = identity.sequence
         self._event("submitted", item)
         if not self._active or identity.generation != self._generation:
             return self._reject(item, NoCommand.INACTIVE)
+        if self._last_request != identity.sequence:
+            return self._reject(item, NoCommand.SUPERSEDED)
         item.timer = self._loop.call_later(
             (deadline - self._clock()) / 1e9, self._expire, item
         )
@@ -214,6 +219,11 @@ class PolicySession:
             return
         try:
             evaluation = await self._evaluate(item.request)
+        except asyncio.CancelledError:
+            if self._current is item:
+                self._current = None
+                self._reject(item, NoCommand.PROVIDER_FAILED)
+            raise
         except asyncio.TimeoutError:
             if self._current is item:
                 self._current = None
@@ -267,6 +277,7 @@ class PolicySession:
     def stop(self):
         self._check_loop()
         self._active = False
+        self._last_sample.clear()
         pending, current = self._pending, self._current
         self._pending = self._current = None
         if self._task and current:

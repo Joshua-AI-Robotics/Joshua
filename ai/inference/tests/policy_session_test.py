@@ -6,6 +6,7 @@ from robot.action.proto.action_packet_pb2 import JointCommand
 
 from ai.inference.motor_policy import (
     EvidenceSample,
+    MeasuredPosition,
     NoCommand,
     PolicyRequest,
     PolicyResult,
@@ -158,6 +159,75 @@ class PolicySessionTest(unittest.IsolatedAsyncioTestCase):
         gate.set_result(first.id)
         self.assertEqual(await self.take(self.admitted), NoCommand.EXPIRED)
         self.assertFalse(self.sink)
+
+    async def test_repeated_auxiliary_samples_preserve_their_value_and_receipt(self):
+        self.session.stop()
+        self.gen = self.session.start(
+            trigger="view",
+            sources={"view": ("cam", 0), "instruction": ("operator", 0)},
+            feedback=("joint", 0),
+        )
+        instruction = EvidenceSample(
+            "instruction", SampleId("operator", 0, 1), "red", self.now
+        )
+        measured = MeasuredPosition("axis", SampleId("joint", 0, 1), 1.0, 1, self.now)
+
+        def request(n, evidence, feedback):
+            req = self.req(n)
+            return replace(req, evidence=(*req.evidence, evidence), measured=feedback)
+
+        first = request(1, instruction, measured)
+        self.session.submit(first)
+        _, gate = await self.take(self.entered)
+        self.now += 1
+        for evidence, feedback in (
+            (replace(instruction, payload="blue"), measured),
+            (replace(instruction, received_monotonic_ns=self.now), measured),
+            (instruction, replace(measured, value=0.0)),
+            (instruction, replace(measured, received_monotonic_ns=self.now)),
+        ):
+            self.assertEqual(
+                self.session.submit(request(2, evidence, feedback)),
+                NoCommand.INVALID_SAMPLE_IDENTITY,
+            )
+        self.assertIsNone(self.session.submit(request(2, instruction, measured)))
+        gate.set_result(first.id)
+        seq, _ = await self.take(self.entered)
+        self.assertEqual(seq, 2)
+
+    async def test_provider_cancellation_records_one_terminal_result(self):
+        first = self.req(1)
+        self.session.submit(first)
+        _, gate = await self.take(self.entered)
+        self.session.submit(self.req(2))
+        gate.cancel()
+        self.assertEqual(await self.take(self.admitted), NoCommand.PROVIDER_FAILED)
+        seq, _ = await self.take(self.entered)
+        self.assertEqual(seq, 2)
+        self.assertFalse(self.sink)
+        self.assertEqual(
+            [e.phase for e in self.events if e.request_id == first.id],
+            ["submitted", "result"],
+        )
+
+    async def test_submission_from_a_record_callback_never_runs_an_older_request_last(
+        self,
+    ):
+        original = self.session._record
+
+        def record(event):
+            original(event)
+            if event.phase == "submitted" and event.request_id.sequence == 1:
+                self.session.submit(self.req(2))
+
+        self.session._record = record
+        self.assertEqual(self.session.submit(self.req(1)), NoCommand.SUPERSEDED)
+        seq, gate = await self.take(self.entered)
+        self.assertEqual(seq, 2)
+        gate.set_result(self.req(2).id)
+        await self.take(self.admitted)
+        await self.take(self.admitted)
+        self.assertEqual([r.request_id.sequence for r in self.sink], [2])
 
     async def test_mismatched_completion(self):
         first = self.req(1)
