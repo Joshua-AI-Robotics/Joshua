@@ -29,6 +29,7 @@ from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 from tools.decisions.bag import bag_trace, require_same_clock
+from tools.decisions.samples import require_position_unit, validate_sample
 
 
 def _packet(record, kind, clock_id):
@@ -37,15 +38,8 @@ def _packet(record, kind, clock_id):
         if isinstance(record, PerceptionPacket)
         else json_format.ParseDict(record, PerceptionPacket())
     )
-    metadata = packet.sample_metadata
-    require_same_clock(clock_id, metadata.host_clock_id)
-    if (
-        packet.WhichOneof("data_type") != kind
-        or not math.isfinite(packet.timestamp)
-        or not metadata.source_instance_id
-        or not metadata.sequence
-    ):
-        raise ValueError(f"Invalid {kind} sample identity, clock or payload")
+    validate_sample(packet, kind, kind)
+    require_same_clock(clock_id, packet.sample_metadata.host_clock_id)
     return packet
 
 
@@ -173,10 +167,9 @@ class TrackingReplay:
         angle = packet.position.position
         if meta.native_unit != "rad":
             calibration = self.question.tracking.calibration
-            if not meta.native_unit or meta.native_unit != calibration.native_unit:
-                raise ValueError(
-                    "Joint feedback requires a matching preset calibration"
-                )
+            require_position_unit(
+                meta.native_unit, calibration.native_unit, meta.source_instance_id
+            )
             angle = (angle - calibration.zero) * calibration.radians_per_unit
         measured = MeasuredPosition(
             self.question.joint_name,

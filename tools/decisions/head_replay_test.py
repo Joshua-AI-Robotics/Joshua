@@ -2,6 +2,7 @@ import asyncio
 import copy
 import json
 import os
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -108,6 +109,21 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 msg = UInt8MultiArray(data=packet.SerializeToString())
                 writer.write(topic, serialize_message(msg), 1_000_000_000 + number)
             del writer
+            swapped = copy.deepcopy(config)
+            frame, position = swapped.ai.models.single_models[0].node.subscriptions
+            frame.topic, position.topic = position.topic, frame.topic
+            with self.assertRaisesRegex(
+                ValueError, "Expected position on /tracking/frame, got image"
+            ):
+                async with bag_trace(swapped, path):
+                    self.fail("Swapped topics were accepted")
+            uncalibrated = copy.deepcopy(config)
+            uncalibrated.ai.models.single_models[0].decisions_config.policy.questions[
+                0
+            ].tracking.ClearField("calibration")
+            with self.assertRaisesRegex(ValueError, "sts3215_tick.*on /tracking/pan"):
+                async with bag_trace(uncalibrated, path):
+                    self.fail("An uncalibrated encoder was accepted")
             async with bag_trace(config, path) as trace:
                 tracker = TrackingReplay(config, trace)
                 tracker.set_target("red marker")
@@ -139,6 +155,23 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         config, trace = self.inputs()
         with self.assertRaisesRegex(ValueError, "target recorded"):
             await run_demo(config, trace, False, "blue bottle")
+
+    async def test_reader_exiting_mid_header_payload_fails_open(self):
+        config, _ = self.inputs()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            helper = root / "tools/decisions/bag_reader"
+            helper.parent.mkdir(parents=True)
+            helper.write_text('#!/bin/sh\ncat "$1"\n')
+            helper.chmod(0o755)
+            partial = root / "partial"
+            partial.write_bytes(struct.pack("!cI", b"H", 50) + b"{")
+            with patch("tools.decisions.bag.repo_root", return_value=root):
+                with self.assertRaisesRegex(
+                    ValueError, "Incomplete bag reader payload"
+                ):
+                    async with bag_trace(config, partial):
+                        self.fail("Opened an incomplete stream")
 
     async def test_bad_frame_has_a_receipt_and_playback_continues(self):
         config, trace = self.inputs()

@@ -24,7 +24,10 @@ async def _read_message(stream):
             raise ValueError("Incomplete bag reader header") from exc
         return None
     tag, size = struct.unpack("!cI", header)
-    data = await stream.readexactly(size)
+    try:
+        data = await stream.readexactly(size)
+    except asyncio.IncompleteReadError as exc:
+        raise ValueError("Incomplete bag reader payload") from exc
     if tag == b"E":
         raise ValueError(data.decode())
     return tag, data
@@ -33,6 +36,7 @@ async def _read_message(stream):
 @asynccontextmanager
 async def bag_trace(config, path):
     (model,) = config.ai.models.single_models
+    (question,) = model.decisions_config.policy.questions
     bindings = model.node.subscriptions
     if (
         len(bindings) != 2
@@ -50,6 +54,7 @@ async def bag_trace(config, path):
         path,
         bindings[0].topic,
         bindings[1].topic,
+        question.tracking.calibration.native_unit,
         env={**os.environ, "RCUTILS_LOGGING_USE_STDOUT": "0"},
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
