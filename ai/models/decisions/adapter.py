@@ -5,16 +5,11 @@ import base64
 import copy
 import io
 import json
+import time
 from contextlib import asynccontextmanager
 from functools import partial
 
-from openai import (
-    APIConnectionError,
-    APIStatusError,
-    APITimeoutError,
-    AsyncOpenAI,
-    RateLimitError,
-)
+from openai import AsyncOpenAI
 from PIL import Image
 
 from ai.inference.adapter import InferenceAdapter
@@ -24,15 +19,16 @@ from ai.inference.motor_policy import (
     PolicyResult,
     bind_question,
     map_answer,
+    question_instructions,
     sample_ids,
 )
 from ai.inference.policy_session import Evaluation, PolicySession
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.inference.types import AdapterSpec
-from ai.models.decisions.choice import decode_choice
+from ai.models.decisions.client import DecisionError, ask_choice
 
 
-def _request_body(settings, request):
+def _request_content(settings, request):
     policy = settings.policy
     question = bind_question(policy, request)
     if isinstance(question, NoCommand):
@@ -78,21 +74,12 @@ def _request_body(settings, request):
                 },
             }
         )
-    return question, {
-        "model": settings.model,
-        "input": [{"role": "user", "content": content}],
-        "questions": [
-            {
-                "type": "choice",
-                "name": question.id,
-                "instructions": question.prompt,
-                "choices": [{"value": c.label} for c in question.choices],
-            }
-        ],
-    }
+    return question, content
 
 
-async def _evaluate(settings, api, request):
+async def _evaluate(
+    settings, api, request, *, latest_feedback=None, clock=time.monotonic_ns
+):
     details = {"model": settings.model}
 
     def finish(outcome):
@@ -100,7 +87,9 @@ async def _evaluate(settings, api, request):
             PolicyResult(request.id, sample_ids(request), outcome), details
         )
 
-    encoding = asyncio.create_task(asyncio.to_thread(_request_body, settings, request))
+    encoding = asyncio.create_task(
+        asyncio.to_thread(_request_content, settings, request)
+    )
     try:
         question, body = await asyncio.shield(encoding)
     except asyncio.CancelledError:
@@ -109,54 +98,39 @@ async def _evaluate(settings, api, request):
     if body is None:
         return finish(question)
     try:
-        raw = await api.decisions.with_raw_response.create(**body)
-    except APITimeoutError:
-        return finish(NoCommand.EXPIRED)
-    except RateLimitError as exc:
-        details["http_status"] = exc.status_code
-        return finish(NoCommand.RATE_LIMITED)
-    except APIStatusError as exc:
-        details["http_status"] = exc.status_code
-        return finish(NoCommand.PROVIDER_FAILED)
-    except APIConnectionError:
-        return finish(NoCommand.PROVIDER_FAILED)
-    details["api_request_id"] = raw.headers.get("x-request-id")
-    try:
-        response = raw.http_response.json()
-    except (ValueError, RecursionError):
-        return finish(NoCommand.MALFORMED_RESPONSE)
-    if not isinstance(response, dict) or response.get("model") != settings.model:
-        return finish(NoCommand.MALFORMED_RESPONSE)
-    answers = response.get("answers")
-    if not isinstance(answers, list) or len(answers) != 1:
-        return finish(NoCommand.MALFORMED_RESPONSE)
-    usage = response.get("usage")
-    if isinstance(usage, dict):
-        details["tokens"] = {
-            k: usage[k]
-            for k in ("input_tokens", "output_tokens", "total_tokens")
-            if type(usage.get(k)) is int
-        }
-    answer = answers[0]
-    try:
-        choice = decode_choice(
-            question.id,
-            (c.label for c in question.choices),
-            answer,
-            settings.min_confidence,
+        decision = await ask_choice(
+            api,
+            model=settings.model,
+            name=question.id,
+            instructions=question_instructions(question),
+            choices=[choice.label for choice in question.choices],
+            content=body,
         )
-    except ValueError as exc:
-        choice = NoCommand(str(exc))
-    if not isinstance(choice, NoCommand) or choice is NoCommand.LOW_CONFIDENCE:
-        details.update(choice=answer["choice"], confidence=answer["confidence"])
-    if isinstance(choice, NoCommand):
-        return finish(choice)
+    except DecisionError as exc:
+        details.update(api_request_id=exc.request_id, tokens=exc.tokens)
+        if exc.http_status is not None:
+            details["http_status"] = exc.http_status
+        return finish(NoCommand(exc.reason))
+    details.update(
+        choice=decision.choice,
+        confidence=decision.confidence,
+        api_request_id=decision.request_id,
+        tokens=decision.tokens,
+    )
+    if decision.confidence < settings.min_confidence:
+        return finish(NoCommand.LOW_CONFIDENCE)
+    latest = (
+        latest_feedback() if question.HasField("tracking") and latest_feedback else None
+    )
     return finish(
         map_answer(
             settings.policy,
             request,
             question,
-            ChoiceAnswer(request.id, question.id, choice),
+            ChoiceAnswer(request.id, question.id, decision.choice),
+            latest=latest,
+            now_ns=clock(),
+            max_age_ns=settings.max_receipt_age_ms * 1_000_000,
         )
     )
 
@@ -171,7 +145,18 @@ class DecisionsAdapter(InferenceAdapter):
         raise ValueError("Decisions requires a named motor-policy session")
 
     @asynccontextmanager
-    async def session(self, *, run, config_id, record, sink, client=None):
+    async def session(
+        self,
+        *,
+        run,
+        config_id,
+        record,
+        sink,
+        client=None,
+        clock=time.monotonic_ns,
+        latest_feedback=None,
+        schedule_at=None,
+    ):
         settings = copy.deepcopy(self._single_model.decisions_config)
         options = dict(
             max_retries=settings.max_attempts - 1, timeout=settings.deadline_ms / 1000
@@ -185,9 +170,13 @@ class DecisionsAdapter(InferenceAdapter):
             config=config_id,
             deadline_ms=settings.deadline_ms,
             max_receipt_age_ms=settings.max_receipt_age_ms,
-            evaluate=partial(_evaluate, settings, api),
+            evaluate=partial(
+                _evaluate, settings, api, latest_feedback=latest_feedback, clock=clock
+            ),
             record=record,
             sink=sink,
+            clock=clock,
+            schedule_at=schedule_at,
         )
         try:
             yield session

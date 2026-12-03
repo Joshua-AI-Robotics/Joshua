@@ -43,11 +43,32 @@ message MotorPolicy {
 
   message Question {
     string id = 1;
-    string prompt = 2;
+    oneof instructions {
+      string prompt = 2;
+      OperatorTargetLocation operator_target_location = 7;
+    }
     // Names from evidence. All listed inputs are required for this question.
     repeated string inputs = 3;
     string joint_name = 4;
     repeated Choice choices = 5;
+    TrackingLimits tracking = 6;
+  }
+
+  message OperatorTargetLocation {}
+
+  message TrackingLimits {
+    // Maximum skew between evidence and joint receipt times in the same clock domain.
+    uint32 max_sample_skew_ms = 1;
+    // Inclusive displacement limit from the original measured position, in radians.
+    optional double max_displacement_rad = 2;
+    PositionCalibration calibration = 3;
+  }
+
+  message PositionCalibration {
+    string native_unit = 1;
+    // Radians = (native position - zero) * radians_per_unit.
+    optional double zero = 2;
+    double radians_per_unit = 3;
   }
 
   message NoCommand {}

@@ -20,6 +20,7 @@ cc_library(
     hdrs = ["validation.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//ai/inference/operator_target_location:validation",
         "//config/proto:config_cc_proto",
         "//robot/board/factory:board_resolver",
         "//robot/board/joshua_wire:coordinator_policy",
@@ -33,6 +34,7 @@ cc_library(
         "@abseil-cpp//absl/status:status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
+        "@re2",
     ],
 )
 

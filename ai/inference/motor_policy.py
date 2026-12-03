@@ -9,6 +9,9 @@ from typing import Callable
 
 from robot.action.proto.action_packet_pb2 import JointCommand
 
+from ai.inference.operator_target_location.instructions import (
+    TARGET_LOCATION_INSTRUCTIONS,
+)
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 
 
@@ -92,6 +95,8 @@ class NoCommand(str, Enum):
     WRONG_SOURCE = "wrong_source"
     SUPERSEDED = "superseded"
     NO_COMMAND = "no_command"
+    MISALIGNED = "misaligned"
+    FEEDBACK_MOVED = "feedback_moved"
     TARGET_OUT_OF_BOUNDS = "target_out_of_bounds"
 
 
@@ -153,6 +158,12 @@ def sample_ids(request: PolicyRequest) -> tuple[SampleId, ...]:
     return ids if request.measured is None else (*ids, request.measured.id)
 
 
+def question_instructions(question):
+    if question.HasField("operator_target_location"):
+        return TARGET_LOCATION_INSTRUCTIONS
+    return question.prompt
+
+
 def bind_question(
     policy: MotorPolicy, request: PolicyRequest
 ) -> MotorPolicy.Question | NoCommand:
@@ -196,6 +207,14 @@ def bind_question(
     if measured is None and any(c.HasField("position_delta") for c in question.choices):
         return NoCommand.MISSING_MEASURED_POSITION
 
+    if question.HasField("tracking"):
+        if measured is None:
+            return NoCommand.MISSING_MEASURED_POSITION
+        stamps = [s.received_monotonic_ns for s in (*request.evidence, measured)]
+        if not all(_counter(stamp) for stamp in stamps):
+            return NoCommand.INVALID_EVIDENCE
+        if max(stamps) - min(stamps) > question.tracking.max_sample_skew_ms * 1_000_000:
+            return NoCommand.MISALIGNED
     return question
 
 
@@ -204,6 +223,10 @@ def map_answer(
     request: PolicyRequest,
     question: MotorPolicy.Question,
     answer: ChoiceAnswer,
+    *,
+    latest: MeasuredPosition | None = None,
+    now_ns: int | None = None,
+    max_age_ns: int | None = None,
 ) -> JointCommand | NoCommand:
     if (
         not isinstance(answer, ChoiceAnswer)
@@ -217,8 +240,38 @@ def map_answer(
     if choice.HasField("no_command"):
         return NoCommand.NO_COMMAND
     joint = next(j for j in policy.requirements.joints if j.name == question.joint_name)
+    measured = request.measured
+    if question.HasField("tracking"):
+        if measured is None or latest is None:
+            return NoCommand.MISSING_MEASURED_POSITION
+        if (
+            latest.joint_name != joint.name
+            or latest.unit != joint.unit
+            or latest.id.source != measured.id.source
+            or latest.id.generation != measured.id.generation
+        ):
+            return NoCommand.WRONG_SOURCE
+        if (
+            not _valid_sample_id(latest.id)
+            or latest.id.sequence < measured.id.sequence
+            or (latest.id == measured.id and latest != measured)
+            or not _counter(latest.received_monotonic_ns)
+            or latest.received_monotonic_ns < measured.received_monotonic_ns
+            or type(latest.value) not in (int, float)
+            or not joint.minimum <= latest.value <= joint.maximum
+        ):
+            return NoCommand.INVALID_MEASURED_POSITION
+        if (
+            now_ns is None
+            or max_age_ns is None
+            or not 0 <= now_ns - latest.received_monotonic_ns < max_age_ns
+        ):
+            return NoCommand.EXPIRED
+        if abs(latest.value - measured.value) > question.tracking.max_displacement_rad:
+            return NoCommand.FEEDBACK_MOVED
+        measured = latest
     if choice.HasField("position_delta"):
-        target = request.measured.value + choice.position_delta
+        target = measured.value + choice.position_delta
     else:
         target = choice.position
     if not joint.minimum <= target <= joint.maximum:

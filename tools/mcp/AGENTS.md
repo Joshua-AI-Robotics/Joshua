@@ -469,7 +469,7 @@ evidence; configured components do not imply a verified composed task.
 ## Operator requests through Decisions
 
 An MCP client sends each whole Joshua turn to `request_decision(text, sequence)`.
-Decisions chooses a capability. Joshua validates the choice and confidence,
+The [chat router](decisions_chat_router.py) offers the session’s capabilities to Decisions, validates the choice and confidence,
 reads runtime status locally or asks Responses to write a general answer, and
 returns the route, outcome, reply and per-call usage. The transcript belongs
 to the client. Each stdio connection starts at sequence 1, retains four recent
@@ -493,6 +493,33 @@ unavailable status. The inspection entry point is documented under
 
 In a Docker dev shell, run `bazel test //tools/mcp:decisions_request_test`.
 
+### Chat-controlled tracking in a recording
+
+Prepare the server and configure the MCP chat client to launch
+`scripts/joshua_mcp.sh serve-decisions --tracking-bag /absolute/path/to/bag`
+with `OPENAI_API_KEY`. Pass `--tracking-preset /absolute/path/to/preset.pbtxt` to use the recording’s topic bindings and encoder calibration. The default is the packaged example preset. Use the [tracking replay packet topics](../AGENTS.md#camera-head-tracking-replay).
+The server mounts the bag and any selected preset read-only. The first “Track the red mug” starts playback.
+“Track the blue bottle” replaces the active goal at the current playback position.
+Decisions receives the whole operator turn and the current tracking target. It can select
+`stop_tracking` for a request to stop following the object or hold the camera still.
+Joshua clears the goal and cancels pending frame decisions when that route meets
+the 0.80 confidence threshold. Tracking continues while the intent request is in flight.
+During a pending chat turn, the next sequence can interrupt it with a model-selected
+stop. Cancelling that interrupt before the stop is applied records a cancelled turn.
+After the stop is applied, its receipt records success even if the client cancels.
+Receipts enter the session history in sequence order. Other overlapping requests
+are rejected. The router offers tracking, stopping,
+and tracking status for every turn with a recording configured. A tracking-status
+decision reads the current playback state and the latest completed frame locally.
+For a tracking or head-turn decision, a structured Responses call extracts one
+named object from the operator's current message. Joshua checks that the returned
+target is present as a whole span before it activates the goal or records a pan.
+Each goal change invalidates pending decisions. When a bag finishes, a new
+tracking request replays it from the beginning. Each playback owns one bag
+reader process. Cancelling a turn that is opening a recording terminates its
+reader before a retry opens another. Closing chat ends playback and reaps the reader.
+Frames go to Decisions and accepted pan commands stay in memory.
+
 ### Camera-head replay
 
 Add `--head-replay` to the `serve-decisions` arguments to offer a synthetic
@@ -505,9 +532,8 @@ last 64 accepted commands. It has no device endpoint or ROS command publisher.
 
 “Look at the red mug” can record one bounded positive pan target. “Tell me
 where the mug is, don't move” can send the same image to Responses for a
-visual answer. Both Decisions calls require 0.80 confidence. A less familiar
-motion phrasing can use a structured Responses call to bind a target to a
-literal span of the operator's request. The tool result includes separate
+visual answer. Both Decisions calls require 0.80 confidence. The router offers the scene
+and head-turn capabilities whenever head replay is configured. The tool result includes separate
 routing, binding, visual-answer and motor timing/usage when each call occurs.
 
 During a pending turn call `stop_decision(sequence)` to invalidate it locally.

@@ -27,6 +27,55 @@ for automated verification.
 Standalone developer utilities. Nothing here is on the runtime path — the
 launcher and ROS 2 nodes never invoke these.
 
+## Camera-head tracking replay
+
+Run the deterministic fixture in a Docker dev shell:
+
+```bash
+bazel run //tools/decisions:head_replay
+```
+
+The [tracking preset](../config/config_preset/example/decisions_tracking_replay.pbtxt)
+selects the operator-target location question and sets its motion mappings,
+bounds, sample skew and displacement tolerance. The tracking capability owns
+the center band and ambiguity instructions. The fixture supplies its example
+target. Scripted answers are bound to that target. Malformed image payloads receive an invalid-evidence receipt and playback continues. Chat or the standalone caller supplies the target for a recording. Its timing and encoder calibration
+values are illustrative. The [trace](decisions/tracking_trace.json) contains synthetic
+`PerceptionPacket` samples and scripted provider replies. Each camera delivery
+triggers a decision against the latest joint sample. The JSON Lines output
+identifies the frame, input and completion feedback, outcome, in-memory pan
+command, and next observed feedback when available.
+
+To evaluate a recorded bag with live Decisions, supply `OPENAI_API_KEY` in the
+dev shell and select the two packet topics in a copy of the preset. The first
+subscription is the camera and the second is joint feedback. Replay checks the
+first packet from each topic and the encoder unit before accepting the goal. Both topics carry
+serialized `PerceptionPacket` in `std_msgs/msg/UInt8MultiArray`. Input positions
+can be radians or the native unit named in the preset calibration. Supply
+the recording's measured zero and scale for native encoder input.
+
+```bash
+bazel run //tools/decisions:head_replay -- --preset /path/to/tracking.pbtxt --bag /path/to/bag --target "red mug" --live-decisions
+```
+
+Live playback sends selected recorded frames to the API. It paces acquisition
+events by their original host receipt times on one boot clock. Bag storage
+timestamps do not establish camera/encoder alignment. Both packet streams must
+identify the same host clock and explicitly encode a sample sequence and steady
+receipt timestamp. Zero is valid for either field. Older records with nonzero
+values remain readable. An older writer that omitted a zero value must encode
+it explicitly when creating a new recording. An empty clock ID or `unavailable` makes the recording
+ineligible for tracking. A separate process opens and reads rosbag2 so storage
+latency and cached camera records cannot block chat. It streams packets through
+a bounded pipe, with joint feedback first when receipt times match.
+
+If a provider reply arrives while due events may still be unread, the receipt
+records `replay_behind` and playback suppresses the command. A sensor
+discontinuity invalidates pending decisions and clears old feedback. The same
+goal resumes once fresh camera and joint samples are available. Commands are
+collected in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
+has a separate entry point.
+
 ## Contents
 
 - [hardware_catalog.py](hardware_catalog.py) — shared hardware record validation,

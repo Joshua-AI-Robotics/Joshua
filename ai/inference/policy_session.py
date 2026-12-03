@@ -38,7 +38,7 @@ class PolicyEvent:
 class _Submission:
     request: PolicyRequest
     expires_ns: int
-    timer: asyncio.TimerHandle | None = None
+    timer: asyncio.TimerHandle | asyncio.Future | None = None
 
 
 class PolicySession:
@@ -55,9 +55,11 @@ class PolicySession:
         record: Callable[[PolicyEvent], None],
         sink: Callable[[PolicyResult], None],
         clock=time.monotonic_ns,
+        schedule_at=None,
     ):
         self._loop = asyncio.get_running_loop()
         self._clock = clock
+        self._schedule_at = schedule_at or self._schedule_deadline
         self._run = run
         self._config = config
         self._deadline_ns = deadline_ms * 1_000_000
@@ -67,11 +69,15 @@ class PolicySession:
         self._sink = sink
         self._last_sample = {}
         self._generation = 0
+        self._cancellations = 0
         self._active = False
         self._closed = False
         self._task = None
         self._current = None
         self._pending = None
+
+    def _schedule_deadline(self, deadline, callback, item):
+        return self._loop.call_later((deadline - self._clock()) / 1e9, callback, item)
 
     def _check_loop(self):
         if asyncio.get_running_loop() is not self._loop:
@@ -191,15 +197,14 @@ class PolicySession:
             return self._reject(item, NoCommand.EXPIRED)
         self._last_sample.update(submitted_samples)
         self._last_request = identity.sequence
+        cancellations = self._cancellations
         if not self._event("submitted", item):
             return self._reject(item, NoCommand.RECORDER_FAILED)
-        if not self._active or identity.generation != self._generation:
+        if self._cancellations != cancellations:
             return self._reject(item, NoCommand.INACTIVE)
         if self._last_request != identity.sequence:
             return self._reject(item, NoCommand.SUPERSEDED)
-        item.timer = self._loop.call_later(
-            (deadline - self._clock()) / 1e9, self._expire, item
-        )
+        item.timer = self._schedule_at(deadline, self._expire, item)
         if self._task is None:
             self._launch(item)
         else:
@@ -261,10 +266,11 @@ class PolicySession:
         result = replace(result, expires_monotonic_ns=item.expires_ns)
         evaluation = replace(evaluation, result=result)
         if not isinstance(result.outcome, NoCommand):
+            cancellations = self._cancellations
             if not self._event("evaluated", item, evaluation):
                 self._reject(item, NoCommand.RECORDER_FAILED, evaluation.details)
                 return
-            if not self._active or self._generation != result.request_id.generation:
+            if self._cancellations != cancellations:
                 self._reject(item, NoCommand.INACTIVE, evaluation.details)
                 return
             if self._clock() >= item.expires_ns:
@@ -292,6 +298,11 @@ class PolicySession:
         self._check_loop()
         self._active = False
         self._last_sample.clear()
+        self.cancel_pending()
+
+    def cancel_pending(self):
+        self._check_loop()
+        self._cancellations += 1
         pending, current = self._pending, self._current
         self._pending = self._current = None
         if self._task and current:

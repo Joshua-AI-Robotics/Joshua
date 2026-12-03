@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
+#include "ai/inference/operator_target_location/validation.h"
+#include "re2/re2.h"
 #include "robot/board/factory/board_resolver.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
 #include "robot/comm/factory/comm_config_validation.h"
@@ -465,9 +467,9 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
   if (policy.questions().empty())
     return absl::InvalidArgumentError("ai.motor_policy.questions must contain a question");
 
-  std::set<std::string> evidence;
+  std::map<std::string, Policy::Evidence::Kind> evidence;
   for (const auto& input : policy.requirements().evidence()) {
-    if (input.name().empty() || !evidence.insert(input.name()).second)
+    if (input.name().empty() || !evidence.emplace(input.name(), input.kind()).second)
       return absl::InvalidArgumentError(
           absl::StrCat("Missing or duplicate evidence name: ", input.name()));
     if (!Policy::Evidence::Kind_IsValid(input.kind()) ||
@@ -493,9 +495,9 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
   std::set<std::string> questions;
   for (const auto& question : policy.questions()) {
     if (question.id().empty() || !questions.insert(question.id()).second ||
-        question.prompt().empty())
+        (!question.has_operator_target_location() && question.prompt().empty()))
       return absl::InvalidArgumentError(
-          absl::StrCat("Expected unique question ID and nonempty prompt for ", question.id()));
+          absl::StrCat("Expected unique question ID and instructions for ", question.id()));
     auto joint = joints.find(question.joint_name());
     if (joint == joints.end())
       return absl::InvalidArgumentError(
@@ -503,6 +505,20 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
     if (question.inputs().empty() || question.choices().empty())
       return absl::InvalidArgumentError(
           absl::StrCat("Missing inputs or choices for ", question.id()));
+    if (question.has_tracking()) {
+      const auto& tracking = question.tracking();
+      if (tracking.has_calibration()) {
+        const auto& cal = tracking.calibration();
+        if (cal.native_unit().empty() || cal.native_unit() == "rad" || !cal.has_zero() ||
+            !std::isfinite(cal.zero()) || !std::isfinite(cal.radians_per_unit()) ||
+            cal.radians_per_unit() == 0)
+          return absl::InvalidArgumentError("Invalid tracking encoder calibration");
+      }
+      if (!tracking.max_sample_skew_ms() || !tracking.has_max_displacement_rad() ||
+          !std::isfinite(tracking.max_displacement_rad()) || tracking.max_displacement_rad() < 0)
+        return absl::InvalidArgumentError(
+            "Tracking requires positive sample skew and a finite nonnegative displacement limit");
+    }
     std::set<std::string> inputs;
     for (const auto& input : question.inputs()) {
       if (!evidence.count(input) || !inputs.insert(input).second)
@@ -531,6 +547,9 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
           return absl::InvalidArgumentError(absl::StrCat("Missing outcome for ", choice.label()));
       }
     }
+    if (question.has_operator_target_location())
+      ABSL_RETURN_IF_ERROR(
+          ai::inference::ValidateOperatorTargetLocation(question, evidence, inputs, choices));
   }
   return absl::OkStatus();
 }
@@ -561,6 +580,11 @@ absl::Status ValidateConfig(const config::Config& config) {
     for (const auto& question : settings.policy().questions()) {
       if (question.choices_size() < 2 || question.choices_size() > 255)
         return absl::InvalidArgumentError("A Decisions question requires 2..255 choices");
+      static const RE2 non_whitespace(R"([^\p{Z}\x09-\x0D\x1C-\x1F\x{85}])");
+      for (const auto& choice : question.choices()) {
+        if (!RE2::PartialMatch(choice.label(), non_whitespace))
+          return absl::InvalidArgumentError("A Decisions choice requires a nonblank label");
+      }
     }
   }
   const auto& robot = config.robot();
