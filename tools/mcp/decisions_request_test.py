@@ -5,7 +5,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -207,6 +207,80 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             (await self.requests.request("Again.", 4))["outcome"], "failed"
         )
         self.assertNotIn("responses", self.calls)
+
+    async def test_expired_routing_result_returns_timeout_without_motion(self):
+        self.route = "head"
+        with patch(f"{DecisionsRequests.__module__}.time") as clock:
+            clock.monotonic.return_value = 0
+
+            async def late_route(request):
+                response = await self.handle(request)
+                clock.monotonic.return_value = 20
+                return response
+
+            async with AsyncOpenAI(
+                api_key="test",
+                max_retries=0,
+                http_client=httpx2.AsyncClient(
+                    transport=httpx2.MockTransport(late_route)
+                ),
+            ) as api:
+                replay = HeadReplay.load()
+                requests = DecisionsRequests(api, self.observer, replay=replay)
+                text = "Look at the red mug."
+                receipt = await requests.request(text, 1)
+                self.assertEqual(receipt["outcome"], "timeout")
+                self.assertEqual(await requests.request(text, 1), receipt)
+                self.assertFalse(replay.commands)
+                self.assertEqual(self.calls, ["decisions"])
+
+    async def test_replay_followup_retains_displayed_reply(self):
+        self.requests.bind_replay(HeadReplay.load())
+        self.route = "scene"
+        first = await self.requests.request("What do you see?", 1)
+        self.route = "answer"
+        await self.requests.request("What color did you just mention?", 2)
+        self.assertIn(
+            {"role": "assistant", "content": first["reply"]}, self.answer_input
+        )
+
+    async def test_stop_settles_before_cancelled_provider_drains(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        cleanup_interrupted = asyncio.Event()
+
+        async def slow_route(request):
+            entered.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    cleanup_interrupted.set()
+                    raise
+            return await self.handle(request)
+
+        async with AsyncOpenAI(
+            api_key="test",
+            max_retries=0,
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(slow_route)),
+        ) as api:
+            requests = DecisionsRequests(api, self.observer, replay=HeadReplay.load())
+            task = asyncio.create_task(requests.request("Where is the mug?", 1))
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                worker = requests.active
+                self.assertEqual(requests.stop(1), "stopped")
+                result = await asyncio.wait_for(asyncio.shield(task), 1)
+                self.assertEqual(result["outcome"], "cancelled")
+                self.assertIsNone(requests.active)
+                self.assertFalse(cleanup_interrupted.is_set())
+                self.assertFalse(worker.done())
+            finally:
+                release.set()
+                await task
+                await asyncio.gather(worker, return_exceptions=True)
 
     async def test_status_followup_uses_the_displayed_processes(self):
         observed = await self.observer.get_runtime_status()

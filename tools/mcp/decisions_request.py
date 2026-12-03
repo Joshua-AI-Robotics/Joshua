@@ -15,6 +15,13 @@ ROUTES = {
 }
 
 
+async def wait_for_result(future, timeout):
+    done, _ = await asyncio.wait({future}, timeout=timeout)
+    if not done:
+        raise asyncio.TimeoutError()
+    return future.result()
+
+
 class DecisionsRequests:
     def __init__(self, api, observer, deadline=20, replay=None):
         self.api = api
@@ -24,6 +31,7 @@ class DecisionsRequests:
         self.sequence = 0
         self.last = None
         self.active = None
+        self.waiter = None
         self.replay = replay
         self.stopped_through = 0
         self.pending = None
@@ -37,9 +45,12 @@ class DecisionsRequests:
             raise ValueError("Unknown turn.")
         if self.pending and "replay_command" in self.pending:
             return "completed"
+        if sequence <= self.stopped_through:
+            return "stopped"
         self.stopped_through = sequence
         if self.active:
             self.active.cancel()
+            self.waiter.cancel()
         return "stopped"
 
     def bind_replay(self, replay):
@@ -82,9 +93,10 @@ class DecisionsRequests:
             self.active = asyncio.create_task(
                 self.dispatch(text, report, replay, admissible)
             )
-            report["reply"] = await asyncio.wait_for(
-                asyncio.shield(self.active), self.deadline
-            )
+            self.waiter = asyncio.shield(self.active)
+            report["reply"] = await wait_for_result(self.waiter, self.deadline)
+            if time.monotonic() >= deadline:
+                raise asyncio.TimeoutError()
             if not admissible() and "replay_command" not in report:
                 raise asyncio.CancelledError()
         except (asyncio.TimeoutError, APITimeoutError):
@@ -96,7 +108,14 @@ class DecisionsRequests:
             report.update(outcome="cancelled", reply="The request was cancelled.")
             if not stopped:
                 raise
-        except (APIError, ValueError, TypeError, KeyError, AttributeError):
+        except (
+            APIError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            RecursionError,
+        ):
             report.update(
                 outcome="failed", reply="The provider returned no usable result."
             )
@@ -108,18 +127,20 @@ class DecisionsRequests:
                     reply=f"Replay recorded one {cmd['joint']} target at "
                     f"{cmd['radians']:+.3f} rad. No hardware moved.",
                 )
-            if self.active and not self.active.done():
+            if self.active:
                 self.active.add_done_callback(
                     lambda t: None if t.cancelled() else t.exception()
                 )
             self.pending = None
+            self.waiter = None
             report["elapsed_ms"] = round((time.monotonic() - started) * 1000)
             self.active = None
             self.sequence = sequence
             self.last = text, dict(report)
             turn = {"message": text, "route": report["route"]}
             if report["route"] in {"answer", "clarify", "unsupported"} or (
-                report["route"] == "status" and report["outcome"] == "completed"
+                report["route"] in {"status", "scene", "head"}
+                and report["outcome"] == "completed"
             ):
                 turn["reply"] = report.get("reply", "")[:1000]
             self.history.append(turn)
@@ -168,7 +189,7 @@ class DecisionsRequests:
             ],
         )
         if not admissible():
-            raise asyncio.CancelledError()
+            return None
         decision = raw.http_response.json()
         route_info = {
             "ms": round((time.monotonic() - started) * 1000),
@@ -199,7 +220,7 @@ class DecisionsRequests:
             if target is None:
                 target = await replay.extract_target(text, report, self.api)
             if not admissible():
-                raise asyncio.CancelledError()
+                return None
             if target is None:
                 report["outcome"] = "unbound_target"
                 return "Which object should the replay head turn toward?"

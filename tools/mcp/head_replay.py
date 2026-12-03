@@ -225,7 +225,7 @@ class HeadReplay:
                 if "replay_command" in trace:
                     return None
                 if not admissible():
-                    raise asyncio.CancelledError()
+                    return None
                 reason = evaluation.result.outcome
                 trace["outcome"] = (
                     reason.value if isinstance(reason, NoCommand) else "cancelled"
