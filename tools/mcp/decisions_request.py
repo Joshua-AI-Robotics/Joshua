@@ -15,6 +15,13 @@ ROUTES = {
 }
 
 
+async def wait_for_result(future, timeout):
+    done, _ = await asyncio.wait({future}, timeout=timeout)
+    if not done:
+        raise asyncio.TimeoutError()
+    return future.result()
+
+
 class DecisionsRequests:
     def __init__(self, api, observer, deadline=20):
         self.api = api
@@ -42,13 +49,12 @@ class DecisionsRequests:
             "outcome": "completed",
         }
         started = time.monotonic()
-        self.active = asyncio.create_task(
-            self.dispatch(text, report, started + self.deadline)
-        )
+        deadline = started + self.deadline
+        self.active = asyncio.create_task(self.dispatch(text, report, deadline))
         try:
-            report["reply"] = await asyncio.wait_for(
-                asyncio.shield(self.active), self.deadline
-            )
+            report["reply"] = await wait_for_result(self.active, self.deadline)
+            if time.monotonic() >= deadline:
+                raise asyncio.TimeoutError()
         except (asyncio.TimeoutError, APITimeoutError):
             self.active.cancel()
             report.update(outcome="timeout", reply="The request timed out.")
@@ -56,15 +62,21 @@ class DecisionsRequests:
             self.active.cancel()
             report.update(outcome="cancelled", reply="The request was cancelled.")
             raise
-        except (APIError, ValueError, TypeError, KeyError, AttributeError):
+        except (
+            APIError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            RecursionError,
+        ):
             report.update(
                 outcome="failed", reply="The provider returned no usable result."
             )
         finally:
-            if not self.active.done():
-                self.active.add_done_callback(
-                    lambda t: None if t.cancelled() else t.exception()
-                )
+            self.active.add_done_callback(
+                lambda t: None if t.cancelled() else t.exception()
+            )
             report["elapsed_ms"] = round((time.monotonic() - started) * 1000)
             self.active = None
             self.sequence = sequence

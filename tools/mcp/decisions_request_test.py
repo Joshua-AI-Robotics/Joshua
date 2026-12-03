@@ -1,7 +1,7 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -190,6 +190,53 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         sent = json.dumps([history, self.answer_input])
         self.assertNotIn("private-instance", sent)
         self.assertNotIn("987654", sent)
+
+    async def test_unparseable_provider_json_keeps_failed_receipt_on_retry(self):
+        async def malformed(request):
+            return httpx2.Response(
+                200,
+                content=b"[" * 3000 + b"]" * 3000,
+                headers={"content-type": "application/json"},
+            )
+
+        async with AsyncOpenAI(
+            api_key="test",
+            max_retries=0,
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(malformed)),
+        ) as api:
+            requests = DecisionsRequests(api, self.observer)
+            result = await requests.request("What is a servo?", 1)
+            self.assertEqual(result["outcome"], "failed")
+            self.assertTrue(result["reply"])
+            self.assertEqual(await requests.request("What is a servo?", 1), result)
+
+    async def test_status_finishing_at_deadline_times_out(self):
+        self.route = "status"
+        observed = await self.observer.get_runtime_status()
+        with patch(f"{DecisionsRequests.__module__}.time") as clock:
+            clock.monotonic.return_value = 0
+
+            async def delayed_status():
+                clock.monotonic.return_value = self.requests.deadline
+                return observed
+
+            self.observer.get_runtime_status = delayed_status
+            result = await self.requests.request("Status?", 1)
+        self.assertEqual(result["outcome"], "timeout")
+        self.assertEqual(await self.requests.request("Status?", 1), result)
+
+    async def test_caller_cancelled_in_completion_tick_consumes_cancelled_turn(self):
+        async def finish(*args):
+            asyncio.get_running_loop().call_soon(task.cancel)
+            return "answer"
+
+        self.requests.dispatch = finish
+        task = asyncio.create_task(self.requests.request("Question", 1))
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(
+            (await self.requests.request("Question", 1))["outcome"], "cancelled"
+        )
 
     async def test_timeout_settles_before_routing_provider_drains(self):
         entered = asyncio.Event()
