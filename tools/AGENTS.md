@@ -40,7 +40,7 @@ selects the operator-target location question and sets its motion mappings,
 bounds, sample skew and displacement tolerance. The tracking capability owns
 the center band and ambiguity instructions. The fixture supplies its example
 target. Scripted answers are bound to that target. Malformed image payloads receive an invalid-evidence receipt and playback continues. Chat or the standalone caller supplies the target for a recording. Its timing and encoder calibration
-values are illustrative. The [trace](decisions/head_trace.json) contains synthetic
+values are illustrative. The [trace](decisions/tracking_trace.json) contains synthetic
 `PerceptionPacket` samples and scripted provider replies. Each camera delivery
 triggers a decision against the latest joint sample. The JSON Lines output
 identifies the frame, input and completion feedback, outcome, in-memory pan

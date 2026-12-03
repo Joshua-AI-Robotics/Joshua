@@ -29,7 +29,7 @@ from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 from tools.decisions.bag import bag_trace, require_same_clock
-from tools.decisions.samples import require_position_unit, validate_sample
+from tools.decisions.sample_validation import require_position_unit, validate_sample
 
 
 def _packet(record, kind, clock_id):
@@ -485,7 +485,7 @@ def main():
     )
     source = parser.add_mutually_exclusive_group()
     source.add_argument(
-        "--trace", type=Path, default=root / "tools/decisions/head_trace.json"
+        "--trace", type=Path, default=root / "tools/decisions/tracking_trace.json"
     )
     source.add_argument(
         "--bag",

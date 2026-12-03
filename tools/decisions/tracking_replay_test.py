@@ -17,7 +17,7 @@ from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
 from tools.decisions.bag import bag_trace
-from tools.decisions.head_replay import TrackingReplay, run_demo
+from tools.decisions.tracking_replay import TrackingReplay, run_demo
 
 
 class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
@@ -32,7 +32,9 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             ).read_text(),
             Config(),
         )
-        trace = json.loads((self.root / "tools/decisions/head_trace.json").read_text())
+        trace = json.loads(
+            (self.root / "tools/decisions/tracking_trace.json").read_text()
+        )
         return config, trace
 
     async def test_timed_playback_uses_provider_answer_and_newest_feedback(self):

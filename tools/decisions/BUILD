@@ -4,7 +4,7 @@ load("//ai/models:requirements.bzl", "model_requirement")
 
 py_library(
     name = "samples",
-    srcs = ["samples.py"],
+    srcs = ["sample_validation.py"],
 )
 
 py_binary(
@@ -31,13 +31,14 @@ py_library(
 
 py_binary(
     name = "head_replay",
-    srcs = ["head_replay.py"],
+    srcs = ["tracking_replay.py"],
     data = [
-        "head_trace.json",
+        "tracking_trace.json",
         "//ai/models/decisions:model.textproto",
         "//config:joshua_validate_config",
         "//config/config_preset:config_presets",
     ],
+    main = "tracking_replay.py",
     visibility = ["//tools/mcp:__pkg__"],
     deps = [
         ":bag",
@@ -54,8 +55,9 @@ py_binary(
 
 py_test(
     name = "head_replay_test",
-    srcs = ["head_replay_test.py"],
+    srcs = ["tracking_replay_test.py"],
     data = [":head_replay"],
+    main = "tracking_replay_test.py",
     deps = [
         ":bag",
         ":head_replay",

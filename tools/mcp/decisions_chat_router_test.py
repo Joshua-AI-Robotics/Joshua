@@ -15,7 +15,7 @@ from openai import AsyncOpenAI
 from PIL import Image
 
 from ai.inference.manifest import repo_root
-from tools.decisions.head_replay import TrackingReplay, load_tracking_config
+from tools.decisions.tracking_replay import TrackingReplay, load_tracking_config
 from tools.mcp.decisions_chat_router import DecisionsRequests
 from tools.mcp.decisions_server import make_server
 from tools.mcp.head_replay import HeadReplay
@@ -143,7 +143,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         settings = config.ai.models.single_models[0].decisions_config
         settings.deadline_ms = 3000
         settings.max_receipt_age_ms = 3500
-        trace = json.loads((root / "tools/decisions/head_trace.json").read_text())
+        trace = json.loads((root / "tools/decisions/tracking_trace.json").read_text())
         position, frame, _, reply = trace["events"][:4]
         trace.pop("target")
         trace["events"] = []

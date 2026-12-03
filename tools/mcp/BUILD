@@ -270,7 +270,8 @@ py_test(
 
 py_test(
     name = "decisions_request_test",
-    srcs = ["decisions_request_test.py"],
+    srcs = ["decisions_chat_router_test.py"],
+    main = "decisions_chat_router_test.py",
     deps = [
         ":decisions_request",
         ":decisions_server",

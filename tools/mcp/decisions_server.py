@@ -11,7 +11,7 @@ from openai import AsyncOpenAI
 
 from ai.inference.manifest import repo_root
 from tools.decisions.bag import bag_trace
-from tools.decisions.head_replay import TrackingReplay, load_tracking_config
+from tools.decisions.tracking_replay import TrackingReplay, load_tracking_config
 from tools.mcp.decisions_chat_router import DecisionsRequests
 from tools.mcp.snapshot_observer import SnapshotObserver
 from tools.mcp.tracking_chat import TrackingChat

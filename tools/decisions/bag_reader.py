@@ -7,7 +7,7 @@ from itertools import chain
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ros2.utils.ros_python_paths import setup_import_paths
-from tools.decisions.samples import require_position_unit, validate_sample
+from tools.decisions.sample_validation import require_position_unit, validate_sample
 
 
 def _events(path, topic, kind, calibrated_unit=""):
