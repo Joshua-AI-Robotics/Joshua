@@ -289,7 +289,8 @@ class DecisionsRequests:
                 "toward a named object selects head, including polite requests "
                 "phrased as questions. An imperative to look at an object directs "
                 "the head. Asking for a description or location selects "
-                "scene. Honor instructions to stay still. No grasping."
+                "scene. A request for visual information with a direction to hold "
+                "the camera still selects scene. No grasping."
             )
         parts = [
             {"type": "input_json", "data": context},
