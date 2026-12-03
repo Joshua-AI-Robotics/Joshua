@@ -73,6 +73,37 @@ goal resumes once fresh camera and joint samples are available. Commands are
 collected in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
 has a separate entry point.
 
+### Track a named object with detector boxes
+
+Select the [detected-object replay preset](../config/config_preset/example/decisions_detected_object_replay.pbtxt)
+with the same camera and encoder topic bindings as the recording. In a Docker dev shell:
+
+```bash
+bazel run //tools/decisions:head_replay -- --preset config/config_preset/example/decisions_detected_object_replay.pbtxt --bag /path/to/bag --target "red mug" --live-decisions
+```
+
+Each replay owns one CPU YOLOX detector. Bazel supplies the pinned OpenCV Zoo
+weights. The first eligible request loads them on the policy's preparation worker.
+A COCO object name, optionally preceded by a color, filters the detections by
+class. “Mug” and “coffee cup” select cups, and “water bottle” selects bottles.
+Other descriptions consider all detected boxes. For a recognized object with
+an explicit color, at least 6% of the sampled central two-thirds of the box must
+fall in that color’s HSV range. This veto can reject valid targets under unusual
+lighting. If several boxes still match that simple description, playback records ambiguity
+and holds. A unique candidate still requires a confident identity decision.
+For one to eight eligible boxes, Decisions receives the frame, target, encoder sample
+and labeled crops in one request. It selects a crop, absence or uncertainty.
+Joshua uses the selected box's horizontal center to map the selection to the
+preset's pan choice. The middle fifth is centered. Zero eligible boxes or more than
+eight suppress the command locally. Detector coverage limits which objects
+the operator can track, even when they are visible in the full frame.
+
+Frame receipts record pixel boxes as left, top, right, bottom with exclusive
+right and bottom edges, the selected region when present, and the mapped choice.
+Goal changes, deadlines, confidence and feedback checks apply to the full
+operation including detection. The preset's two-second deadline and three-second
+receipt-age limit are illustrative for recorded playback.
+
 ## Contents
 
 - [hardware_catalog.py](hardware_catalog.py) — shared hardware record validation,

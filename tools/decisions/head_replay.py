@@ -341,6 +341,13 @@ class TrackingReplay:
                 )
             else:
                 self.now = playback_now
+            prepare_query = None
+            if self.question.operator_target_location.verify_detected_object:
+                from tools.decisions.localization import DetectedObjectQuery
+
+                prepare_query = DetectedObjectQuery(
+                    repo_root() / "tools/decisions/yolox.onnx"
+                )
             session = await stack.enter_async_context(
                 self.adapter.session(
                     run=self.trace["run"],
@@ -349,6 +356,7 @@ class TrackingReplay:
                     sink=self.dispatch,
                     client=api,
                     latest_feedback=self.completion_feedback,
+                    prepare_query=prepare_query,
                     clock=self.now,
                     schedule_at=self.clock.schedule if scripted else None,
                 )

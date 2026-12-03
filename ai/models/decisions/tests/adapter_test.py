@@ -215,12 +215,12 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
         release = threading.Event()
 
-        def encode(settings, request):
+        def encode(settings, request, prepare_query):
             loop.call_soon_threadsafe(started.set)
             release.wait(3)
             return None, {}
 
-        with patch.object(decisions, "_request_content", encode):
+        with patch.object(decisions, "_prepare", encode):
             task = asyncio.create_task(
                 decisions._evaluate(self.settings, self.client, self.request(1))
             )

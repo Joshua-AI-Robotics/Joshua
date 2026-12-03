@@ -157,6 +157,8 @@ def sample_ids(request: PolicyRequest) -> tuple[SampleId, ...]:
 
 def question_instructions(question):
     if question.HasField("operator_target_location"):
+        if question.operator_target_location.verify_detected_object:
+            raise ValueError("Detected-object tracking requires a candidate query")
         return TARGET_LOCATION_INSTRUCTIONS
     return question.prompt
 

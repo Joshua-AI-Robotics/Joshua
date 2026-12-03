@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx2
@@ -14,10 +15,12 @@ from google.protobuf import json_format, text_format
 from openai import AsyncOpenAI
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
+from ai.inference.motor_policy import Rgb8
 from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
 from tools.decisions.bag import bag_trace
 from tools.decisions.head_replay import TrackingReplay, run_demo
+from tools.decisions.localization import DetectedObjectQuery
 
 
 class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
@@ -34,6 +37,35 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         )
         trace = json.loads((self.root / "tools/decisions/head_trace.json").read_text())
         return config, trace
+
+    def test_bottle_crop_and_crowded_frame_query(self):
+        frame = Rgb8(20, 10, bytes((0, 0, 255)) * 200)
+        target = SimpleNamespace(name="target", payload="blue water bottle")
+        request = SimpleNamespace(
+            evidence=(SimpleNamespace(name="frame", payload=frame), target)
+        )
+        prepare = DetectedObjectQuery(None)
+        regions = [((0, 0, 9, 10), "cup"), ((15, 1, 20, 10), "bottle")]
+        with patch.object(prepare, "detect", return_value=regions):
+            query = prepare(request, [])
+            self.assertEqual(query.outcomes["region_1"], "target_right")
+            self.assertEqual(
+                query.receipt["localization"]["boxes"], {"region_1": regions[1][0]}
+            )
+            target.payload = "red bottle"
+            rejected = prepare(request, [])
+            self.assertEqual(
+                rejected.receipt["localization"]["status"], "color_mismatch"
+            )
+            self.assertFalse(rejected.outcomes)
+        target.payload = "vessel beside the cup"
+        with patch.object(prepare, "detect", return_value=regions * 5):
+            crowded = prepare(request, [])
+            self.assertIsNone(crowded.receipt["localization"]["target_category"])
+            self.assertEqual(
+                crowded.receipt["localization"]["status"], "too_many_candidates"
+            )
+            self.assertFalse(crowded.outcomes)
 
     async def test_timed_playback_uses_provider_answer_and_newest_feedback(self):
         config, trace = self.inputs()

@@ -430,6 +430,15 @@ reader process. Cancelling a turn that is opening a recording terminates its
 reader before a retry opens another. Closing chat ends playback and reaps the reader.
 Frames go to Decisions and accepted pan commands stay in memory.
 
+For detector-based tracking of a named object, start the server with the detected-object preset:
+
+```bash
+scripts/joshua_mcp.sh serve-decisions --tracking-bag /absolute/path/to/bag --tracking-preset config/config_preset/example/decisions_detected_object_replay.pbtxt
+```
+
+“Track the red mug” supplies the target. “Tracking status” includes the most recent
+candidate boxes and identity decision. [Recorded localization workflow](../AGENTS.md#track-a-named-object-with-detector-boxes).
+
 ### Camera-head replay
 
 Add `--head-replay` to the `serve-decisions` arguments to offer a synthetic

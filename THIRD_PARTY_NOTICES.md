@@ -27,6 +27,15 @@ texts.
 - libevdev: MIT — https://www.freedesktop.org/wiki/Software/libevdev/
 - SOEM (Simple Open EtherCAT Master) v2.0.0: GPLv3 or commercial license — https://github.com/OpenEtherCATsociety/SOEM/tree/v2.0.0
 
+## Recorded object localization
+
+The detected-object replay uses the OpenCV Zoo YOLOX ONNX weights, copyright
+(c) 2021–2022 Megvii Inc. Bazel verifies the model digest and includes its
+license with the replay. [Upstream model](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/object_detection_yolox) · [Apache 2.0 license and attribution](tools/decisions/YOLOX_LICENSE).
+
+The resized test photograph of a coffee cup is by Rachel Michetti, courtesy of
+Pikolo Espresso Bar, under CC0. [scikit-image sample credit](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.coffee).
+
 ## SOEM
 
 Joshua uses the SOEM C library for EtherCAT communication through the `@soem`

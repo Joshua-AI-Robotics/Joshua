@@ -93,6 +93,15 @@ ros2_libs = use_repo_rule("//:ros2_deps_from_system.bzl", "ros2_libs_repo")
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "opencv_yolox",
+    downloaded_file_path = "yolox.onnx",
+    sha256 = "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+    urls = ["https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/object_detection_yolox/object_detection_yolox_2022nov.onnx"],
+)
+
 system_libs(name = "local_deps")
 
 ros2_libs(name = "ros2_deps")

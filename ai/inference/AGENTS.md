@@ -97,4 +97,6 @@ The [operator target location capability](operator_target_location/) owns the vi
 carries a snapshot of the active operator target. The tracking owner cancels
 pending work on its session event loop when a goal changes, preserving sensor
 sample ordering and timestamps across turns. Receipts retain the target and
-goal revision used for that frame. Custom questions still provide `prompt`.
+goal revision used for that frame. Setting `verify_detected_object` selects the
+[recorded detector and crop identity check](../../tools/AGENTS.md#track-a-named-object-with-detector-boxes).
+This mode requires a candidate query from its owner. Custom questions still provide `prompt`.

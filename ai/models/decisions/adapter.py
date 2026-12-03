@@ -7,6 +7,7 @@ import io
 import json
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from functools import partial
 
 from openai import AsyncOpenAI
@@ -28,7 +29,22 @@ from ai.inference.types import AdapterSpec
 from ai.models.decisions.client import DecisionError, ask_choice
 
 
-def _request_content(settings, request):
+@dataclass
+class ChoiceQuery:
+    instructions: str
+    outcomes: dict[str, str]
+    content: list
+    receipt: dict
+
+
+def png_input(image):
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return {"type": "input_image", "image_url": "data:image/png;base64," + encoded}
+
+
+def _prepare(settings, request, prepare_query):
     policy = settings.policy
     question = bind_question(policy, request)
     if isinstance(question, NoCommand):
@@ -40,15 +56,10 @@ def _request_content(settings, request):
         value = samples[name].payload
         content.append({"type": "input_text", "text": name})
         if kinds[name] == MotorPolicy.Evidence.RGB8:
-            buffer = io.BytesIO()
             with Image.frombytes(
                 "RGB", (value.width, value.height), value.pixels
             ) as image:
-                image.save(buffer, format="PNG")
-            encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-            content.append(
-                {"type": "input_image", "image_url": "data:image/png;base64," + encoded}
-            )
+                content.append(png_input(image))
         elif kinds[name] == MotorPolicy.Evidence.JSON:
             data = json.loads(value)
             if not (
@@ -74,11 +85,24 @@ def _request_content(settings, request):
                 },
             }
         )
-    return question, content
+    if prepare_query is not None:
+        return question, prepare_query(request, content)
+    return question, ChoiceQuery(
+        question_instructions(question),
+        {c.label: c.label for c in question.choices},
+        content,
+        {},
+    )
 
 
 async def _evaluate(
-    settings, api, request, *, latest_feedback=None, clock=time.monotonic_ns
+    settings,
+    api,
+    request,
+    *,
+    latest_feedback=None,
+    clock=time.monotonic_ns,
+    prepare_query=None,
 ):
     details = {"model": settings.model}
 
@@ -88,31 +112,37 @@ async def _evaluate(
         )
 
     encoding = asyncio.create_task(
-        asyncio.to_thread(_request_content, settings, request)
+        asyncio.to_thread(_prepare, settings, request, prepare_query)
     )
     try:
-        question, body = await asyncio.shield(encoding)
+        question, query = await asyncio.shield(encoding)
     except asyncio.CancelledError:
-        await encoding
+        await asyncio.gather(encoding, return_exceptions=True)
         raise
-    if body is None:
+    if query is None:
         return finish(question)
+    details.update(query.receipt)
+    if not query.outcomes:
+        return finish(NoCommand.NO_COMMAND)
     try:
         decision = await ask_choice(
             api,
             model=settings.model,
             name=question.id,
-            instructions=question_instructions(question),
-            choices=[choice.label for choice in question.choices],
-            content=body,
+            instructions=query.instructions,
+            choices=list(query.outcomes),
+            content=query.content,
         )
     except DecisionError as exc:
         details.update(api_request_id=exc.request_id, tokens=exc.tokens)
         if exc.http_status is not None:
             details["http_status"] = exc.http_status
         return finish(NoCommand(exc.reason))
+    label = query.outcomes[decision.choice]
+    if label != decision.choice:
+        details["selected_option"] = decision.choice
     details.update(
-        choice=decision.choice,
+        choice=label,
         confidence=decision.confidence,
         api_request_id=decision.request_id,
         tokens=decision.tokens,
@@ -127,7 +157,7 @@ async def _evaluate(
             settings.policy,
             request,
             question,
-            ChoiceAnswer(request.id, question.id, decision.choice),
+            ChoiceAnswer(request.id, question.id, label),
             latest=latest,
             now_ns=clock(),
             max_age_ns=settings.max_receipt_age_ms * 1_000_000,
@@ -156,6 +186,7 @@ class DecisionsAdapter(InferenceAdapter):
         clock=time.monotonic_ns,
         latest_feedback=None,
         schedule_at=None,
+        prepare_query=None,
     ):
         settings = copy.deepcopy(self._single_model.decisions_config)
         options = dict(
@@ -171,7 +202,12 @@ class DecisionsAdapter(InferenceAdapter):
             deadline_ms=settings.deadline_ms,
             max_receipt_age_ms=settings.max_receipt_age_ms,
             evaluate=partial(
-                _evaluate, settings, api, latest_feedback=latest_feedback, clock=clock
+                _evaluate,
+                settings,
+                api,
+                latest_feedback=latest_feedback,
+                clock=clock,
+                prepare_query=prepare_query,
             ),
             record=record,
             sink=sink,

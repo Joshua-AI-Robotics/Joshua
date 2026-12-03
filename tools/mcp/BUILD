@@ -143,6 +143,7 @@ py_test(
 py_test(
     name = "decisions_request_test",
     srcs = ["decisions_request_test.py"],
+    data = ["//tools/decisions:testdata/coffee.jpg"],
     deps = [
         ":decisions_request",
         ":decisions_server",

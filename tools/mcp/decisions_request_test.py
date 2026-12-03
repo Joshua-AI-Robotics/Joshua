@@ -245,6 +245,141 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             [False, True, False, False],
         )
 
+    async def test_named_object_localization_uses_verified_crop_and_survives_stop(self):
+        root = repo_root()
+        config = load_tracking_config(
+            root / "config/config_preset/example/decisions_detected_object_replay.pbtxt"
+        )
+        settings = config.ai.models.single_models[0].decisions_config
+        settings.deadline_ms = settings.max_receipt_age_ms = 10000
+        trace = json.loads((root / "tools/decisions/head_trace.json").read_text())
+        trace.pop("target")
+        trace["events"] = trace["events"][:2]
+        frame = trace["events"][1]["packet"]["image"]
+        canvas = Image.new("RGB", (600, 200), "gray")
+        entered = asyncio.Event()
+        hold_answer = False
+        targets = []
+        selected = None
+
+        async def verify(request):
+            nonlocal selected
+            body = json.loads(request.content)
+            (question,) = body["questions"]
+            parts = body["input"][0]["content"]
+            target = next(
+                parts[i + 1]["text"]
+                for i, part in enumerate(parts)
+                if part.get("text") == "target"
+            )
+            targets.append(target)
+            labels = [entry["value"] for entry in question["choices"]]
+            selected = "target_absent"
+            if target == "red mug":
+                for i, part in enumerate(parts):
+                    if part.get("text", "").startswith("region_"):
+                        png = base64.b64decode(parts[i + 1]["image_url"].split(",")[1])
+                        with Image.open(io.BytesIO(png)) as crop:
+                            if 115 < crop.width < 140 and 130 < crop.height < 160:
+                                selected = part["text"]
+                self.assertTrue(selected.startswith("region_"))
+            if hold_answer:
+                entered.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    pass
+            answer = {
+                "name": question["name"],
+                "type": "choice",
+                "choice": selected,
+                "confidence": 1.0,
+                "probabilities": [
+                    {"value": name, "probability": float(name == selected)}
+                    for name in labels
+                ],
+            }
+            return httpx2.Response(
+                200, json={"model": settings.model, "answers": [answer]}
+            )
+
+        async with AsyncOpenAI(
+            api_key="test",
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(verify)),
+        ) as api:
+            tracking = TrackingChat(lambda: nullcontext(TrackingReplay(config, trace)))
+            self.addAsyncCleanup(tracking.close)
+            chat = DecisionsRequests(api, self.observer, tracking=tracking)
+            with Image.open(root / "tools/decisions/testdata/coffee.jpg") as photo:
+                for sequence, offset in enumerate((0, 150, 300), 1):
+                    canvas.paste("gray", (0, 0, *canvas.size))
+                    canvas.paste(photo, (offset, 0))
+                    frame.update(
+                        width=canvas.width,
+                        height=canvas.height,
+                        data=base64.b64encode(canvas.tobytes()).decode(),
+                    )
+                    self.assertEqual(
+                        (await chat.request("Track the red mug", sequence))["target"],
+                        "red mug",
+                    )
+                    (row,) = await asyncio.wait_for(tracking.task, 15)
+                    decision = row["decision"]
+                    self.assertEqual(
+                        decision["choice"],
+                        ("target_left", "target_centered", "target_right")[
+                            sequence - 1
+                        ],
+                    )
+                    self.assertEqual(decision["selected_option"], selected)
+                    left, top, right, bottom = decision["localization"]["boxes"][
+                        selected
+                    ]
+                    self.assertTrue(left <= offset + 144 < right and top <= 65 < bottom)
+                    if sequence == 2:
+                        self.assertIsNone(row["command_rad"])
+                    else:
+                        self.assertAlmostEqual(
+                            row["command_rad"], 0.1 if sequence == 1 else 0.3
+                        )
+            await chat.request("Track the blue mug", 4)
+            (row,) = await asyncio.wait_for(tracking.task, 15)
+            self.assertEqual(
+                row["decision"]["localization"]["status"], "color_mismatch"
+            )
+            self.assertIsNone(row["command_rad"])
+            hold_answer = True
+            await chat.request("Track the red mug", 5)
+            await asyncio.wait_for(entered.wait(), 10)
+            self.assertEqual(
+                (await chat.request("Stop tracking", 6))["route"], "stop_tracking"
+            )
+            (row,) = await asyncio.wait_for(tracking.task, 15)
+            self.assertEqual(row["outcome"], "inactive")
+            self.assertIsNone(row["command_rad"])
+            frame["data"] = base64.b64encode(
+                bytes(canvas.width * canvas.height * 3)
+            ).decode()
+            await chat.request("Track the red mug", 7)
+            (row,) = await asyncio.wait_for(tracking.task, 15)
+            self.assertEqual(row["decision"]["localization"]["status"], "no_candidates")
+            self.assertIsNone(row["command_rad"])
+            hold_answer = False
+            with Image.open(root / "tools/decisions/testdata/coffee.jpg") as photo:
+                canvas.paste(photo, (0, 0))
+            frame["data"] = base64.b64encode(canvas.tobytes()).decode()
+            await chat.request("Track the red mug", 8)
+            (row,) = await asyncio.wait_for(tracking.task, 15)
+            self.assertEqual(
+                row["decision"]["localization"]["status"], "ambiguous_candidates"
+            )
+            self.assertIsNone(row["command_rad"])
+            await chat.request("Track the striped vessel", 9)
+            (row,) = await asyncio.wait_for(tracking.task, 15)
+            self.assertEqual(row["decision"]["choice"], "target_absent")
+            self.assertIsNone(row["command_rad"])
+        self.assertEqual(targets, ["red mug"] * 4 + ["striped vessel"])
+
     async def test_stop_preempts_an_unrelated_busy_turn(self):
         replay = Mock(goal_revision=1)
 

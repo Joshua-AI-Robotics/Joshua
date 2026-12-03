@@ -54,7 +54,9 @@ message MotorPolicy {
     TrackingLimits tracking = 6;
   }
 
-  message OperatorTargetLocation {}
+  message OperatorTargetLocation {
+    bool verify_detected_object = 1;
+  }
 
   message TrackingLimits {
     // Maximum skew between evidence and joint receipt times in the same clock domain.

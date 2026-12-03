@@ -20,6 +20,12 @@ confidence threshold and interprets the answer. See the
 [tracking replay](../../tools/AGENTS.md#camera-head-tracking-replay) for the
 camera preset and recorded input format.
 
+A session may supply a synchronous `prepare_query` callback. It runs on the
+existing encoding worker and can supply labeled evidence, fixed choices and a
+mapping from each provider choice to a configured policy label. An empty mapping
+suppresses the request. The adapter owns provider validation, confidence, feedback
+checks and cancellation. The replay owns its detector and candidate geometry.
+
 Select `DECISIONS` and set the per-instance `decisions_config` in `SingleModel`.
 Its [schema](decisions/decisions_config.proto) owns the fixed-choice policy,
 model ID, confidence threshold, freshness, total deadline and attempt budget.

@@ -29,6 +29,28 @@ py_library(
     ],
 )
 
+exports_files(
+    ["testdata/coffee.jpg"],
+    visibility = ["//tools/mcp:__pkg__"],
+)
+
+genrule(
+    name = "yolox_weights",
+    srcs = ["@opencv_yolox//file"],
+    outs = ["yolox.onnx"],
+    cmd = "cp $< $@",
+)
+
+py_library(
+    name = "localization",
+    srcs = ["localization.py"],
+    data = [
+        "YOLOX_LICENSE",
+        ":yolox_weights",
+    ],
+    deps = ["//ai/models/decisions:adapter"] + requirement("numpy") + requirement("opencv-python") + requirement("pillow"),
+)
+
 py_binary(
     name = "head_replay",
     srcs = ["head_replay.py"],
@@ -41,6 +63,7 @@ py_binary(
     visibility = ["//tools/mcp:__pkg__"],
     deps = [
         ":bag",
+        ":localization",
         ":samples",
         "//ai/inference:manifest",
         "//ai/inference:motor_policy",
@@ -59,6 +82,8 @@ py_test(
     deps = [
         ":bag",
         ":head_replay",
+        ":localization",
+        "//ai/inference:motor_policy",
         "//config/proto:config_py_proto",
         "//robot/perception/proto:perception_packet_py_proto",
         "//ros2/utils:ros_python_paths_py",
