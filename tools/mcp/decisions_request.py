@@ -16,7 +16,7 @@ ROUTES = {
 
 
 class DecisionsRequests:
-    def __init__(self, api, observer, deadline=20, replay=None):
+    def __init__(self, api, observer, deadline=20, replay=None, tracking=None):
         self.api = api
         self.observer = observer
         self.deadline = deadline
@@ -25,6 +25,7 @@ class DecisionsRequests:
         self.last = None
         self.active = None
         self.replay = replay
+        self.tracking = tracking
         self.stopped_through = 0
         self.pending = None
 
@@ -126,6 +127,10 @@ class DecisionsRequests:
         return self.last[1]
 
     async def dispatch(self, text, report, replay, admissible):
+        if self.tracking is not None:
+            reply = self.tracking.handle(text, report, self.api)
+            if reply is not None:
+                return reply
         name = "operator_intent_" + report["turn_id"]
         routes = dict(ROUTES)
         instructions = (

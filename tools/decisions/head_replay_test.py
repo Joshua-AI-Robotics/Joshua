@@ -107,6 +107,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 writer.write(topic, serialize_message(msg), 1_000_000_000 + number)
             del writer
             tracker = TrackingReplay(config, bag_trace(config, path))
+            tracker.set_target("red marker")
 
             async def handle(request):
                 while tracker.latest.id.sequence < 2:

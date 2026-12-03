@@ -888,7 +888,9 @@ class Runtime:
             print(json.dumps(header), file=report, flush=True)
             yield report
 
-    def serve(self, mode="serve", observation_dir=None, head_replay=False):
+    def serve(
+        self, mode="serve", observation_dir=None, head_replay=False, tracking_bag=None
+    ):
         require_host()
         state = self.checked_state()
         if state["source"] != source_manifest(self.root):
@@ -908,6 +910,13 @@ class Runtime:
             command.append("/opt/joshua-mcp/" + binary)
             if head_replay:
                 command.append("--head-replay")
+            if tracking_bag is not None:
+                bag = tracking_bag.resolve(strict=True)
+                if not bag.is_dir() or ":" in str(bag):
+                    raise McpError("Expected a ROS 2 bag directory.")
+                at = command.index(service)
+                command[at:at] = ["--volume", f"{bag}:/tracking-bag:ro"]
+                command.extend(["--tracking-bag", "/tracking-bag"])
             if observation_dir is not None:
                 directory = observation_dir.resolve(strict=True)
                 if not directory.is_dir() or ":" in str(directory):
@@ -996,17 +1005,29 @@ def main(argv=None):
     parser.add_argument(
         "--observation-dir", type=Path, help="Runtime snapshots for serve-decisions"
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--tracking-bag",
+        type=Path,
+        help="Replay a recorded bag with chat-controlled tracking",
+    )
+    mode.add_argument(
         "--head-replay",
         action="store_true",
         help="Enable the synthetic camera-head replay",
     )
     args = parser.parse_args(argv)
-    if (args.observation_dir or args.head_replay) and args.command != "serve-decisions":
-        parser.error("--observation-dir and --head-replay apply to serve-decisions")
+    if (
+        args.observation_dir or args.head_replay or args.tracking_bag
+    ) and args.command != "serve-decisions":
+        parser.error(
+            "Use serve-decisions for --observation-dir, --tracking-bag or --head-replay"
+        )
     runtime = Runtime(args.root, args.stack, args.config_root)
     if args.command in ("serve", "serve-decisions", "demo-decisions"):
-        return runtime.serve(args.command, args.observation_dir, args.head_replay)
+        return runtime.serve(
+            args.command, args.observation_dir, args.head_replay, args.tracking_bag
+        )
     if args.command == "prepare":
         result = runtime.prepare(rebuild_image=args.rebuild_image)
     elif args.command == "check":

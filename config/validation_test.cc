@@ -117,6 +117,57 @@ TEST(ValidationTest, ValidatesMotorPolicyBindingsAndLimits) {
   });
 }
 
+TEST(ValidationTest, ValidatesOperatorTargetLocationContract) {
+  Config config;
+  auto* policy = config.mutable_ai()->mutable_motor_policy();
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        requirements {
+          version: 1
+          evidence { name: "target" kind: TEXT }
+          evidence { name: "frame" kind: RGB8 }
+          joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -1 maximum: 1 }
+        }
+        questions {
+          id: "locate"
+          operator_target_location {}
+          tracking { max_sample_skew_ms: 20 max_displacement_rad: 0.1 }
+          inputs: "target"
+          inputs: "frame"
+          joint_name: "pan"
+          choices { label: "target_left" position_delta: -0.1 }
+          choices { label: "target_right" position_delta: 0.1 }
+          choices {
+            label: "target_absent"
+            no_command {}
+          }
+          choices {
+            label: "target_centered"
+            no_command {}
+          }
+          choices {
+            label: "uncertain"
+            no_command {}
+          }
+        }
+      )pb",
+      policy));
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  auto invalid = [&](auto change) {
+    Config candidate = config;
+    change(*candidate.mutable_ai()->mutable_motor_policy());
+    EXPECT_FALSE(ValidateConfig(candidate).ok());
+  };
+  invalid([](auto& p) { p.mutable_questions(0)->clear_tracking(); });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_inputs()->RemoveLast(); });
+  invalid([](auto& p) {
+    p.mutable_requirements()->mutable_evidence(0)->set_kind(
+        ai::inference::MotorPolicy::Evidence::JSON);
+  });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_label("left"); });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(4)->set_position_delta(0.1); });
+}
+
 TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
   Config config;
   auto* model = config.mutable_ai()->mutable_models()->add_single_models();

@@ -270,6 +270,10 @@ class PolicySession:
     def stop(self):
         self._check_loop()
         self._active = False
+        self.cancel_pending()
+
+    def cancel_pending(self):
+        self._check_loop()
         pending, current = self._pending, self._current
         self._pending = self._current = None
         if self._task and current:

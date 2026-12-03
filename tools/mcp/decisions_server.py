@@ -1,14 +1,19 @@
 import argparse
 import asyncio
 import os
+from pathlib import Path
 
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from openai import AsyncOpenAI
 
+from ai.inference.manifest import repo_root
+from tools.decisions.bag import bag_trace
+from tools.decisions.head_replay import TrackingReplay, load_tracking_config
 from tools.mcp.decisions_request import DecisionsRequests
 from tools.mcp.snapshot_observer import SnapshotObserver
+from tools.mcp.tracking_chat import TrackingChat
 
 
 def make_server(requests):
@@ -30,12 +35,15 @@ def make_server(requests):
             "additionalProperties": False,
         },
         annotations=types.ToolAnnotations(
-            readOnlyHint=requests.replay is None,
+            readOnlyHint=requests.replay is None and requests.tracking is None,
             destructiveHint=False,
             openWorldHint=True,
             idempotentHint=True,
         ),
     )
+
+    if requests.tracking is not None:
+        tool.description += " Use Track <object>, Stop tracking, or Tracking status."
 
     stop = types.Tool(
         name="stop_decision",
@@ -92,13 +100,26 @@ async def serve(args):
                 from tools.mcp.head_replay import HeadReplay
 
                 replay = HeadReplay.load()
-            requests = DecisionsRequests(api, observer, replay=replay)
+            tracking = None
+            if args.tracking_bag:
+                config = load_tracking_config(
+                    repo_root()
+                    / "config/config_preset/example/decisions_tracking_replay.pbtxt"
+                )
+                tracking = TrackingChat(
+                    lambda: TrackingReplay(config, bag_trace(config, args.tracking_bag))
+                )
+            requests = DecisionsRequests(
+                api, observer, replay=replay, tracking=tracking
+            )
             app = make_server(requests)
             async with stdio_server() as (reader, writer):
                 try:
                     await app.run(reader, writer, app.create_initialization_options())
                 finally:
                     requests.bind_replay(None)
+                    if tracking is not None:
+                        await tracking.close()
     finally:
         await observer.aclose()
 
@@ -106,5 +127,7 @@ async def serve(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--observation-dir")
-    parser.add_argument("--head-replay", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--head-replay", action="store_true")
+    mode.add_argument("--tracking-bag", type=Path)
     asyncio.run(serve(parser.parse_args()))

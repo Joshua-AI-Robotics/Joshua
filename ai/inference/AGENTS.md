@@ -91,3 +91,10 @@ and resulting joint target satisfy the preset. Missing feedback suppresses
 motion. Recorded playback drives elapsed deadlines on the recorded host's
 steady-clock timeline. Real-time playback uses local monotonic elapsed time
 so cancellation and network deadlines continue if RobotTime pauses.
+
+An `operator_target_location` question uses RGB8 `frame` and TEXT `target`.
+The capability defines the visual classification instructions. Each frame
+carries a snapshot of the active operator target. The tracking owner cancels
+pending work on its session event loop when a goal changes, preserving sensor
+sample ordering and timestamps across turns. Receipts retain the target and
+goal revision used for that frame. Custom questions still provide `prompt`.

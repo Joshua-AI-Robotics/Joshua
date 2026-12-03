@@ -1,5 +1,6 @@
 {
   "start_ns": 100000000,
+  "target": "red marker",
   "run": "marker-tracking-01",
   "host_clock_id": "fixture-boot",
   "camera_source": "camera-A",
