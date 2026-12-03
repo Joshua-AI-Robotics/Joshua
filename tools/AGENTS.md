@@ -76,6 +76,21 @@ goal resumes once fresh camera and joint samples are available. Commands are
 collected in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
 has a separate entry point.
 
+## Live camera sampling
+
+For a chat tracking goal, the live camera bridge calls
+[`LivePanTracking.sample_frame`](decisions/live_pan_tracking.py) with fresh camera
+and pan feedback. The first eligible frame goes directly to Decisions. Subsequent
+requests start at least 500 ms apart, with one outstanding request. The bridge
+samples the latest frame after a reply, so moving the mug or bringing it into
+view can trigger a new classification. The rate limit uses local monotonic time
+in the same domain as policy submission and expiry.
+
+Centered, absent and uncertain answers keep tracking active. Only a directional
+proposal reaches the motor check. `pan_tick` looks for the named target in the
+original request's frame and checks the proposed command against fresh feedback
+and its deadline. A goal change discards the previous request and resets sampling.
+
 ## Checking a recorded pan against a target reference
 
 The offline replay reads a session's `receipts.json` and `frame-NNN.jpg` files.

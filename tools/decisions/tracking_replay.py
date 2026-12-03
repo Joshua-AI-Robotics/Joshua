@@ -255,15 +255,15 @@ class TrackingReplay:
                 ),
             )
         self.pending[seq] = row
-        session.submit(
-            PolicyRequest(
-                self.settings.policy.requirements.version,
-                identity,
-                self.question.id,
-                samples,
-                self.latest,
-            )
+        request = PolicyRequest(
+            self.settings.policy.requirements.version,
+            identity,
+            self.question.id,
+            samples,
+            self.latest,
         )
+        session.submit(request)
+        return request
 
     def record(self, event):
         if event.phase == "result":

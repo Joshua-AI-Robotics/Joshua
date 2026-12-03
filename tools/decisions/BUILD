@@ -137,3 +137,25 @@ py_test(
         "//config/proto:config_py_proto",
     ] + requirement("numpy") + requirement("pillow") + requirement("protobuf"),
 )
+
+py_library(
+    name = "live_pan_tracking",
+    srcs = ["live_pan_tracking.py"],
+    deps = [
+        ":head_replay",
+        ":pan_command",
+        "//ai/inference:motor_policy",
+    ],
+)
+
+py_test(
+    name = "live_pan_tracking_test",
+    srcs = ["live_pan_tracking_test.py"],
+    data = ["testdata/pan_bus.pbtxt"],
+    deps = [
+        ":live_pan_tracking",
+        "//ai/inference:manifest",
+        "//config/proto:config_py_proto",
+        "//robot/perception/proto:perception_packet_py_proto",
+    ] + requirement("pillow") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+)
