@@ -186,6 +186,16 @@ class MotorPolicyTest(unittest.TestCase):
                 self.assertEqual(result.outcome, "mismatched_answer")
         self.assertEqual(self.replay("unexpected").outcome, "unknown_choice")
 
+    def test_provider_edits_do_not_change_the_configured_choice(self):
+        def provider(question, request):
+            next(c for c in question.choices if c.label == "close").position = 1.0
+            return ChoiceAnswer(request.id, question.id, "close")
+
+        original = self.policy.SerializeToString()
+        result = evaluate_choice(self.policy, self.request, provider)
+        self.assertEqual(result.outcome.position, 0.375)
+        self.assertEqual(self.policy.SerializeToString(), original)
+
     def test_position_mapping(self):
         self.assert_rejected(
             replace(self.request, measured=None), "missing_measured_position"
