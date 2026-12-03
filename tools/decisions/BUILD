@@ -1,0 +1,47 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+load("//:requirements.bzl", "requirement")
+load("//ai/models:requirements.bzl", "model_requirement")
+
+py_library(
+    name = "bag",
+    srcs = ["bag.py"],
+    deps = [
+        "//robot/perception/proto:perception_packet_py_proto",
+        "//ros2/proto:ros2_data_type_py_proto",
+        "//ros2/utils:ros_python_paths_py",
+    ],
+)
+
+py_binary(
+    name = "head_replay",
+    srcs = ["head_replay.py"],
+    data = [
+        "head_trace.json",
+        "//ai/models/decisions:model.textproto",
+        "//config:joshua_validate_config",
+        "//config/config_preset:config_presets",
+    ],
+    deps = [
+        ":bag",
+        "//ai/inference:manifest",
+        "//ai/inference:motor_policy",
+        "//ai/inference/proto:motor_policy_py_proto",
+        "//ai/models:registry",
+        "//ai/models/decisions:adapter",
+        "//config/proto:config_py_proto",
+        "//robot/perception/proto:perception_packet_py_proto",
+    ] + requirement("protobuf") + requirement("pillow") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+)
+
+py_test(
+    name = "head_replay_test",
+    srcs = ["head_replay_test.py"],
+    data = [":head_replay"],
+    deps = [
+        ":bag",
+        ":head_replay",
+        "//config/proto:config_py_proto",
+        "//robot/perception/proto:perception_packet_py_proto",
+        "//ros2/utils:ros_python_paths_py",
+    ] + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+)

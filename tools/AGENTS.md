@@ -27,6 +27,40 @@ for automated verification.
 Standalone developer utilities. Nothing here is on the runtime path — the
 launcher and ROS 2 nodes never invoke these.
 
+## Camera-head tracking replay
+
+Run the deterministic fixture in a Docker dev shell:
+
+```bash
+bazel run //tools/decisions:head_replay
+```
+
+The [tracking preset](../config/config_preset/example/decisions_tracking_replay.pbtxt)
+owns the target description, center band, five answers, pan increments, bounds,
+sample skew and displacement tolerance. Its timing and encoder calibration
+values are illustrative. The [trace](decisions/head_trace.json) contains synthetic
+`PerceptionPacket` samples and scripted provider replies. Each camera delivery
+triggers a decision against the latest joint sample. The JSON Lines output
+identifies the frame, input and completion feedback, outcome, in-memory pan
+command, and next observed feedback when available.
+
+To evaluate a recorded bag with live Decisions, supply `OPENAI_API_KEY` in the
+dev shell and select the two packet topics in a copy of the preset. The first
+subscription is the camera and the second is joint feedback. Both carry
+serialized `PerceptionPacket` in `std_msgs/msg/UInt8MultiArray`. Input positions
+can be radians or the native unit named in the preset calibration. Supply
+the recording's measured zero and scale for native encoder input.
+
+```bash
+bazel run //tools/decisions:head_replay -- --preset /path/to/tracking.pbtxt --bag /path/to/bag --live-decisions
+```
+
+Live playback sends selected recorded frames to the API. It paces acquisition
+events by their original host receipt times on one boot clock. Bag storage
+timestamps do not establish camera/encoder alignment. Commands are collected
+in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
+has a separate entry point.
+
 ## Contents
 
 - [hardware_catalog.py](hardware_catalog.py) — shared hardware record validation,

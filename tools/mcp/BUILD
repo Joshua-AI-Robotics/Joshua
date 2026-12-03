@@ -234,7 +234,7 @@ ros2_cpp_binary(
 py_library(
     name = "decisions_request",
     srcs = ["decisions_request.py"],
-    deps = ["//ai/models/decisions:choice"] + model_requirement("decisions", "openai"),
+    deps = ["//ai/models/decisions:client"] + model_requirement("decisions", "openai"),
 )
 
 py_binary(

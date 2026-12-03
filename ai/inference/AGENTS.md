@@ -82,3 +82,12 @@ recording. Run the lifecycle and adapter tests in a Docker dev shell.
 ```bash
 bazel test //ai/inference:policy_session_test //ai/models/decisions:adapter_test
 ```
+
+For a question with `tracking` limits, supply a synchronous `latest_feedback`
+reader on the session's event loop. The policy checks the skew of the original
+samples and reads the current joint sample after a choice succeeds. A step uses
+that position only while its source, sequence, unit, receipt age, displacement
+and resulting joint target satisfy the preset. Missing feedback suppresses
+motion. Recorded playback drives elapsed deadlines on the recorded host's
+steady-clock timeline. Real-time playback uses local monotonic elapsed time
+so cancellation and network deadlines continue if RobotTime pauses.

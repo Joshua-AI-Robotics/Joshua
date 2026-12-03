@@ -24,10 +24,16 @@ py_library(
 )
 
 py_library(
+    name = "client",
+    srcs = ["client.py"],
+    deps = [":choice"] + model_requirement("decisions", "openai"),
+)
+
+py_library(
     name = "adapter",
     srcs = ["adapter.py"],
     deps = [
-        ":choice",
+        ":client",
         "//ai/inference:adapter",
         "//ai/inference:motor_policy",
         "//ai/inference:policy_session",
@@ -47,6 +53,7 @@ py_test(
     main = "tests/adapter_test.py",
     deps = [
         ":adapter",
+        ":client",
         "//ai/inference:motor_policy",
         "//ai/models:registry",
         "//config/proto:config_py_proto",

@@ -503,6 +503,20 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
     if (question.inputs().empty() || question.choices().empty())
       return absl::InvalidArgumentError(
           absl::StrCat("Missing inputs or choices for ", question.id()));
+    if (question.has_tracking()) {
+      const auto& tracking = question.tracking();
+      if (tracking.has_calibration()) {
+        const auto& cal = tracking.calibration();
+        if (cal.native_unit().empty() || cal.native_unit() == "rad" || !cal.has_zero() ||
+            !std::isfinite(cal.zero()) || !std::isfinite(cal.radians_per_unit()) ||
+            cal.radians_per_unit() == 0)
+          return absl::InvalidArgumentError("Invalid tracking encoder calibration");
+      }
+      if (!tracking.max_sample_skew_ms() || !tracking.has_max_displacement_rad() ||
+          !std::isfinite(tracking.max_displacement_rad()) || tracking.max_displacement_rad() < 0)
+        return absl::InvalidArgumentError(
+            "Tracking requires positive sample skew and a finite nonnegative displacement limit");
+    }
     std::set<std::string> inputs;
     for (const auto& input : question.inputs()) {
       if (!evidence.count(input) || !inputs.insert(input).second)
