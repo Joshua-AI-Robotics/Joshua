@@ -139,7 +139,8 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.details["tokens"]["total_tokens"], 20)
         self.assertEqual(result.details["api_request_id"], "req-test")
         self.assertEqual(
-            [e.phase for e in self.events], ["submitted", "result", "dispatched"]
+            [e.phase for e in self.events],
+            ["submitted", "evaluated", "dispatched", "result"],
         )
         (body,) = self.calls
         self.assertEqual(

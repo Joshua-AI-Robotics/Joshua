@@ -75,6 +75,12 @@ The record and sink callbacks must be synchronous and nonblocking. An external
 source should marshal its updates onto that loop. The control owner handles ROS
 hardware binding and physical stop.
 
+The recorder receives one terminal `result` per submission. For a candidate
+command, `evaluated` precedes the final checks for cancellation and expiry.
+A recorder that needs to stop before admission acts on `evaluated`. A completed
+sink call emits `dispatched`, followed by the terminal `result`. An expiry or
+stop before admission emits its reason in the terminal result.
+
 The [Decisions adapter test](../models/decisions/tests/adapter_test.py) shows
 registry construction, an explicit session start, request submission and result
 recording. Run the lifecycle and adapter tests in a Docker dev shell.

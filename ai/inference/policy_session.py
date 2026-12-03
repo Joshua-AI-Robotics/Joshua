@@ -249,18 +249,17 @@ class PolicySession:
             return
         result = replace(result, expires_monotonic_ns=item.expires_ns)
         evaluation = replace(evaluation, result=result)
+        if not isinstance(result.outcome, NoCommand):
+            self._event("evaluated", item, evaluation)
+            if not self._active or self._generation != result.request_id.generation:
+                self._reject(item, NoCommand.INACTIVE, evaluation.details)
+                return
+            if self._clock() >= item.expires_ns:
+                self._reject(item, NoCommand.EXPIRED, evaluation.details)
+                return
+            self._sink(result)
+            self._event("dispatched", item, evaluation)
         self._event("result", item, evaluation)
-        if (
-            isinstance(result.outcome, NoCommand)
-            or not self._active
-            or self._generation != result.request_id.generation
-        ):
-            return
-        if self._clock() >= item.expires_ns:
-            self._reject(item, NoCommand.EXPIRED, evaluation.details)
-            return
-        self._sink(result)
-        self._event("dispatched", item, evaluation)
 
     def _finished(self, task):
         self._current = None

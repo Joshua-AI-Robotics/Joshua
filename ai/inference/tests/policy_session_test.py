@@ -229,6 +229,31 @@ class PolicySessionTest(unittest.IsolatedAsyncioTestCase):
         await self.take(self.admitted)
         self.assertEqual([r.request_id.sequence for r in self.sink], [2])
 
+    async def test_pre_dispatch_expiry_or_stop_records_one_terminal_result(self):
+        for seq, reason in enumerate((NoCommand.EXPIRED, NoCommand.INACTIVE), 1):
+            with self.subTest(reason=reason):
+
+                def record(event):
+                    self.record(event)
+                    if event.phase == "evaluated":
+                        if reason is NoCommand.EXPIRED:
+                            self.now = event.expires_ns
+                        else:
+                            self.session.stop()
+
+                self.session._record = record
+                req = self.req(seq)
+                self.session.submit(req)
+                _, gate = await self.take(self.entered)
+                gate.set_result(req.id)
+                self.assertEqual(await self.take(self.admitted), reason)
+                self.assertTrue(self.admitted.empty())
+                self.assertFalse(self.sink)
+                self.assertEqual(
+                    [e.phase for e in self.events if e.request_id == req.id],
+                    ["submitted", "evaluated", "result"],
+                )
+
     async def test_mismatched_completion(self):
         first = self.req(1)
         self.session.submit(first)
