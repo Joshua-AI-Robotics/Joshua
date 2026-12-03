@@ -33,7 +33,8 @@ BINARIES = (
 )
 IMAGE_OBSERVER = "tools/mcp/image_observer"
 DECISIONS_BINARY = "tools/mcp/decisions_server"
-PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER, DECISIONS_BINARY)
+DEMO_BINARY = "tools/mcp/decisions_replay_demo"
+PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER, DECISIONS_BINARY, DEMO_BINARY)
 ROOT_LABEL = "io.joshua.mcp.root"
 
 
@@ -887,6 +888,23 @@ class Runtime:
                 "MCP protocol check did not produce a passing report", "smoke_failed"
             ) from error
 
+    @contextlib.contextmanager
+    def replay_transcript(self, state):
+        directory = self.root / "output/decisions-live"
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", prefix="replay-", suffix=".jsonl", dir=directory, delete=False
+        ) as report:
+            print(f"Replay transcript: {report.name}", file=sys.stderr)
+            header = {
+                "event": "run",
+                "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "stack": self.stack,
+                "source": state["source"],
+            }
+            print(json.dumps(header), file=report, flush=True)
+            yield report
+
     def camera_connection(self, state, container):
         helper = self.state_dir / state["generation"] / IMAGE_OBSERVER
         if not helper.is_file() or not os.access(helper, os.X_OK):
@@ -981,7 +999,7 @@ class Runtime:
         camera_id=None,
         runtime_container=None,
         *,
-        decisions=False,
+        mode="serve",
         observation_dir=None,
         head_replay=False,
     ):
@@ -1052,14 +1070,15 @@ class Runtime:
                 "--image-observer",
                 "/opt/joshua-mcp/" + IMAGE_OBSERVER,
             )
-        service = "mcp-decisions" if decisions else "mcp-serve"
+        service = "mcp-serve" if mode == "serve" else "mcp-decisions"
         command, env = self.compose_command(state, service, extra, camera=camera)
-        if decisions:
-            if not (self.state_dir / state["generation"] / DECISIONS_BINARY).is_file():
+        if service == "mcp-decisions":
+            binary = DEMO_BINARY if mode == "demo-decisions" else DECISIONS_BINARY
+            if not (self.state_dir / state["generation"] / binary).is_file():
                 raise McpError("Run prepare to build the Decisions tool.")
             if not self.environ.get("OPENAI_API_KEY"):
                 raise McpError("Set OPENAI_API_KEY for the Decisions MCP server.")
-            command.append("/opt/joshua-mcp/" + DECISIONS_BINARY)
+            command.append("/opt/joshua-mcp/" + binary)
             if head_replay:
                 command.append("--head-replay")
             if observation_dir is not None:
@@ -1097,10 +1116,16 @@ class Runtime:
                 previous[signum] = signal.signal(signum, stop)
             if interrupted is not None:
                 return 128 + interrupted
-            child = subprocess.Popen(command, cwd=self.root, env=env)
-            if interrupted is not None:
-                stop(interrupted, None)
-            return child.wait()
+            transcript = (
+                self.replay_transcript(state)
+                if mode == "demo-decisions"
+                else contextlib.nullcontext()
+            )
+            with transcript as report:
+                child = subprocess.Popen(command, cwd=self.root, env=env, stdout=report)
+                if interrupted is not None:
+                    stop(interrupted, None)
+                return child.wait()
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
@@ -1120,7 +1145,15 @@ def main(argv=None):
         return setup_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "command", choices=("prepare", "serve", "serve-decisions", "doctor", "check")
+        "command",
+        choices=(
+            "prepare",
+            "serve",
+            "serve-decisions",
+            "demo-decisions",
+            "doctor",
+            "check",
+        ),
     )
     parser.add_argument("--stack", choices=STACKS, default="u22")
     parser.add_argument(
@@ -1167,9 +1200,9 @@ def main(argv=None):
             camera_id=args.camera_id,
             runtime_container=args.runtime_container,
         )
-    if args.command == "serve-decisions":
+    if args.command in ("serve-decisions", "demo-decisions"):
         return runtime.serve(
-            decisions=True,
+            mode=args.command,
             observation_dir=args.observation_dir,
             head_replay=args.head_replay,
         )
