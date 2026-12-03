@@ -469,7 +469,7 @@ evidence; configured components do not imply a verified composed task.
 ## Operator requests through Decisions
 
 An MCP client sends each whole Joshua turn to `request_decision(text, sequence)`.
-Decisions chooses a capability. Joshua validates the choice and confidence,
+The [chat router](decisions_chat_router.py) offers the session’s capabilities to Decisions, validates the choice and confidence,
 reads runtime status locally or asks Responses to write a general answer, and
 returns the route, outcome, reply and per-call usage. The transcript belongs
 to the client. Each stdio connection starts at sequence 1, retains four recent

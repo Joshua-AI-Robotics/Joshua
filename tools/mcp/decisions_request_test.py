@@ -16,7 +16,7 @@ from PIL import Image
 
 from ai.inference.manifest import repo_root
 from tools.decisions.head_replay import TrackingReplay, load_tracking_config
-from tools.mcp.decisions_request import DecisionsRequests
+from tools.mcp.decisions_chat_router import DecisionsRequests
 from tools.mcp.decisions_server import make_server
 from tools.mcp.head_replay import HeadReplay
 from tools.mcp.snapshot_observer import SnapshotObserver

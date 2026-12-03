@@ -233,7 +233,7 @@ ros2_cpp_binary(
 
 py_library(
     name = "decisions_request",
-    srcs = ["decisions_request.py"],
+    srcs = ["decisions_chat_router.py"],
     deps = ["//ai/models/decisions:client"] + model_requirement("decisions", "openai"),
 )
 
