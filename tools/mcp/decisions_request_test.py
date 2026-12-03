@@ -218,7 +218,10 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                         await asyncio.wait_for(entered.get(), 2), "blue bottle"
                     )
                     self.assertEqual(
-                        (await turn(3, "Stop tracking"))["route"], "stop_tracking"
+                        (await turn(3, "Track the red mug but keep the head still"))[
+                            "route"
+                        ],
+                        "stop_tracking",
                     )
                     rows = await asyncio.wait_for(tracking.task, 3)
                     status = await turn(4, "Tracking status")
@@ -302,6 +305,36 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         await tracking.close()
         self.assertEqual((opened, closed, max_active), (3, 3, 1))
         self.assertIsNone(tracking.replay)
+
+    async def test_keep_still_preempts_open_and_retry_requires_a_named_object(self):
+        opening = asyncio.Event()
+
+        @asynccontextmanager
+        async def open_replay():
+            opening.set()
+            await asyncio.Future()
+            yield
+
+        tracking = TrackingChat(open_replay)
+        self.addAsyncCleanup(tracking.close)
+        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
+        start = asyncio.create_task(requests.request("Track the mug", 1))
+        await asyncio.wait_for(opening.wait(), 2)
+        veto = await asyncio.wait_for(
+            requests.request("Could you please keep the camera still?", 2), 2
+        )
+        self.assertEqual(veto["route"], "stop_tracking")
+        self.assertEqual((await start)["outcome"], "cancelled")
+        self.assertEqual(
+            await requests.request("Could you please keep the camera still?", 2), veto
+        )
+        status = await requests.request("Tracking status", 3)
+        self.assertEqual(
+            (status["outcome"], status["reply"]), ("completed", "Tracking stopped.")
+        )
+        self.assertEqual((await requests.request("Track the", 4))["route"], "clarify")
+        self.assertIsNone(tracking.replay)
+        self.assertEqual(self.calls, [])
 
     async def test_cancelling_a_just_activated_goal_clears_it(self):
         replay = Mock(goal_revision=1, run=AsyncMock())

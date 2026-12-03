@@ -7,9 +7,10 @@ from itertools import chain
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ros2.utils.ros_python_paths import setup_import_paths
+from tools.decisions.samples import require_position_unit, validate_sample
 
 
-def _events(path, topic, kind):
+def _events(path, topic, kind, calibrated_unit=""):
     setup_import_paths()
     import rosbag2_py
     from rclpy.serialization import deserialize_message
@@ -30,6 +31,9 @@ def _events(path, topic, kind):
         data = deserialize_message(serialized, UInt8MultiArray).data
         packet = PerceptionPacket.FromString(bytes(data))
         meta = packet.sample_metadata
+        validate_sample(packet, "image" if kind == "frame" else "position", topic)
+        if kind == "position":
+            require_position_unit(meta.native_unit, calibrated_unit, topic)
         if previous_packet is not None:
             previous = previous_packet.sample_metadata
             if (
@@ -46,19 +50,16 @@ def _events(path, topic, kind):
                 raise ValueError(f"Regressing sample sequence on {topic}")
         previous_packet = packet
         yield {"kind": kind, "at_ns": meta.host_receipt_steady_ns, "packet": packet}
+    if previous_packet is None:
+        raise ValueError(f"No recorded samples on {topic}")
 
 
-def write_packets(path, frame_topic, joint_topic, output):
+def write_packets(path, frame_topic, joint_topic, calibrated_unit, output):
     streams = [
-        _events(path, joint_topic, "position"),
+        _events(path, joint_topic, "position", calibrated_unit),
         _events(path, frame_topic, "frame"),
     ]
-    try:
-        position, frame = next(streams[0]), next(streams[1])
-    except StopIteration as exc:
-        raise ValueError(
-            "Could not read both an initial frame and joint feedback"
-        ) from exc
+    position, frame = next(streams[0]), next(streams[1])
 
     def send(tag, payload):
         output.write(struct.pack("!cI", tag, len(payload)))

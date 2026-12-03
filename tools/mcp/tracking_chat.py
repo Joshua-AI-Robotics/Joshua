@@ -15,9 +15,12 @@ class TrackingChat:
 
     @staticmethod
     def command(text):
-        command = text.strip().rstrip(".!").casefold()
-        if command.startswith("please "):
-            command = command[7:]
+        command = " ".join(text.casefold().split()).rstrip(".!").removeprefix("please ")
+        directive = re.sub(r"^(?:could|can|would) you (?:please )?", "", command)
+        if NO_MOTION.match(directive) or (
+            directive.startswith("track ") and NO_MOTION.search(directive)
+        ):
+            return "stop tracking"
         return command
 
     def stop(self):
@@ -34,10 +37,13 @@ class TrackingChat:
             report["route"] = "tracking_status"
             if self.task is None:
                 return "Tracking has not started."
-            if self.task.done():
-                if self.task.cancelled() or self.task.exception() is not None:
+            if self.closing or self.task.cancelled():
+                state = "Tracking stopped."
+            elif self.task.done():
+                error = self.task.exception()
+                if error is not None:
                     report["outcome"] = "failed"
-                    return "Tracking playback failed."
+                    return f"Tracking playback failed: {error}"
                 state = "Playback finished."
             elif self.replay is None:
                 state = "Opening the recording."
@@ -56,11 +62,12 @@ class TrackingChat:
                 None,
             )
             return state
-        match = re.fullmatch(r"track(?:\s+(?:(?:the|a|an)\s+)?(.+))?", command)
+        match = re.fullmatch(r"track(?:\s+(.+))?", command)
         if match is None:
             return None
-        target = target_words(match[1], text)
-        if not target or NO_MOTION.search(text):
+        description = re.sub(r"^(?:the|a|an)(?:\s+|$)", "", match[1] or "")
+        target = target_words(description, command)
+        if not target:
             report.update(route="clarify", outcome="unbound_target")
             return "Which object should I track?"
         async with self.start_lock:

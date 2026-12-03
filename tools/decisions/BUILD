@@ -2,10 +2,16 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("//:requirements.bzl", "requirement")
 load("//ai/models:requirements.bzl", "model_requirement")
 
+py_library(
+    name = "samples",
+    srcs = ["samples.py"],
+)
+
 py_binary(
     name = "bag_reader",
     srcs = ["bag_reader.py"],
     deps = [
+        ":samples",
         "//robot/perception/proto:perception_packet_py_proto",
         "//ros2/utils:ros_python_paths_py",
     ],
@@ -35,6 +41,7 @@ py_binary(
     visibility = ["//tools/mcp:__pkg__"],
     deps = [
         ":bag",
+        ":samples",
         "//ai/inference:manifest",
         "//ai/inference:motor_policy",
         "//ai/inference/proto:motor_policy_py_proto",

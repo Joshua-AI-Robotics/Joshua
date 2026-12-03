@@ -48,7 +48,8 @@ command, and next observed feedback when available.
 
 To evaluate a recorded bag with live Decisions, supply `OPENAI_API_KEY` in the
 dev shell and select the two packet topics in a copy of the preset. The first
-subscription is the camera and the second is joint feedback. Both carry
+subscription is the camera and the second is joint feedback. Replay checks the
+first packet from each topic and the encoder unit before accepting the goal. Both topics carry
 serialized `PerceptionPacket` in `std_msgs/msg/UInt8MultiArray`. Input positions
 can be radians or the native unit named in the preset calibration. Supply
 the recording's measured zero and scale for native encoder input.

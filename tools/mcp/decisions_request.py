@@ -57,12 +57,10 @@ class DecisionsRequests:
         if type(sequence) is not int or sequence < 1:
             raise ValueError("Use a positive integer turn sequence.")
         text = text.strip()
-        if (
-            self.active
-            and sequence == self.sequence + 2
-            and self.tracking is not None
-            and self.tracking.command(text) == "stop tracking"
-        ):
+        stop_tracking = (
+            self.tracking is not None and self.tracking.command(text) == "stop tracking"
+        )
+        if self.active and sequence == self.sequence + 2 and stop_tracking:
             self.tracking.stop()
             self.stop(self.sequence + 1)
             await self.turn_finished.wait()
@@ -93,11 +91,16 @@ class DecisionsRequests:
         try:
             if sequence <= self.stopped_through:
                 raise asyncio.CancelledError()
-            self.active = asyncio.create_task(
-                self.dispatch(text, report, replay, admissible)
-            )
-            self.waiter = asyncio.shield(self.active)
-            report["reply"] = await asyncio.wait_for(self.waiter, self.deadline)
+            if stop_tracking:
+                report["reply"] = await self.tracking.handle(
+                    text, report, self.api, admissible
+                )
+            else:
+                self.active = asyncio.create_task(
+                    self.dispatch(text, report, replay, admissible)
+                )
+                self.waiter = asyncio.shield(self.active)
+                report["reply"] = await asyncio.wait_for(self.waiter, self.deadline)
             if not admissible() and "replay_command" not in report:
                 raise asyncio.CancelledError()
         except (asyncio.TimeoutError, APITimeoutError):
