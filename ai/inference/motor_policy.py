@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass
@@ -238,6 +239,8 @@ def evaluate_choice(
     outcome = (
         question
         if isinstance(question, NoCommand)
-        else map_answer(policy, request, question, provider(question, request))
+        else map_answer(
+            policy, request, question, provider(copy.deepcopy(question), request)
+        )
     )
     return PolicyResult(request.id, sample_ids(request), outcome)
