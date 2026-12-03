@@ -252,11 +252,13 @@ class DecisionsRequests:
                 " This camera follows objects in a recording. A request to follow "
                 "a named object selects track, even when a different object was "
                 "previously tracked. A question about current tracking selects "
-                "tracking_status. A request to end tracking selects stop_tracking. "
+                "tracking_status. When the operator signals that following the "
+                "subject is finished, select stop_tracking. "
                 "Use answer for questions about how to operate tracking."
             )
             routes["stop_tracking"] = (
-                "The operator wants tracking or camera motion to cease, pause, or "
+                "End the ongoing tracking task. The operator may indicate that the "
+                "camera has followed the subject long enough, ask it to pause, or "
                 "stay still. Includes a short stop directive during tracking. "
                 "A request to remain still takes precedence over a new target. "
                 "Exclude questions about stopping and requests to continue."
@@ -278,12 +280,15 @@ class DecisionsRequests:
                 "current camera image, including their locations, without moving."
             )
             routes["head"] = (
-                "Turn the camera toward one named object on the operator's request."
+                "Orient the camera to look at a named object. A direction to look at "
+                "something asks for this action even if the object is outside the "
+                "image."
             )
             instructions += (
                 " The camera is mounted on a movable head. Directing the camera "
                 "toward a named object selects head, including polite requests "
-                "phrased as questions. Asking about what the image shows selects "
+                "phrased as questions. An imperative to look at an object directs "
+                "the head. Asking for a description or location selects "
                 "scene. Honor instructions to stay still. No grasping."
             )
         parts = [
