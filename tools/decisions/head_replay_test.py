@@ -14,7 +14,7 @@ from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
 from tools.decisions.bag import bag_trace
-from tools.decisions.head_replay import TrackingReplay
+from tools.decisions.head_replay import TrackingReplay, run_demo
 
 
 class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
@@ -129,6 +129,20 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["result_feedback"]["sequence"], 2)
         self.assertEqual(row["frame"]["receipt_ns"], 101_000_000)
         self.assertAlmostEqual(row["command_rad"], 2 * 0.0015339807878856412 - 0.1)
+
+    async def test_scripted_target_matches_recorded_answers(self):
+        config, trace = self.inputs()
+        with self.assertRaisesRegex(ValueError, "target recorded"):
+            await run_demo(config, trace, False, "blue bottle")
+
+    async def test_bad_frame_has_a_receipt_and_playback_continues(self):
+        config, trace = self.inputs()
+        trace["events"][6]["packet"]["image"]["data"] = ""
+        rows = await run_demo(config, trace, False, trace["target"])
+        self.assertEqual(rows[2]["outcome"], "invalid_evidence")
+        self.assertIsNone(rows[2]["command_rad"])
+        self.assertEqual(len(rows), 16)
+        self.assertEqual(rows[3]["outcome"], "command")
 
     async def test_unrelated_receipt_clocks_fail_before_classification(self):
         config, trace = self.inputs()

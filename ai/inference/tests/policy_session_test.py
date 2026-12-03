@@ -159,6 +159,35 @@ class PolicySessionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.take(self.admitted), NoCommand.EXPIRED)
         self.assertFalse(self.sink)
 
+    async def test_cancel_from_synchronous_callbacks(self):
+        for sequence, phase in enumerate(("submitted", "result"), 1):
+            with self.subTest(phase=phase):
+
+                def cancel(event):
+                    self.record(event)
+                    if event.phase == phase:
+                        self.session.cancel_pending()
+
+                self.session._record = cancel
+                request = self.req(sequence)
+                outcome = self.session.submit(request)
+                if phase == "submitted":
+                    self.assertEqual(outcome, NoCommand.INACTIVE)
+                    self.assertTrue(self.entered.empty())
+                    self.assertEqual(await self.take(self.admitted), NoCommand.INACTIVE)
+                else:
+                    _, gate = await self.take(self.entered)
+                    gate.set_result(request.id)
+                    await self.take(self.admitted)
+                self.assertFalse(self.sink)
+        self.session._record = self.record
+        fresh = self.req(3)
+        self.session.submit(fresh)
+        _, gate = await self.take(self.entered)
+        gate.set_result(fresh.id)
+        await self.take(self.admitted)
+        self.assertEqual([r.request_id for r in self.sink], [fresh.id])
+
     async def test_mismatched_completion(self):
         first = self.req(1)
         self.session.submit(first)

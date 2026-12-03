@@ -694,6 +694,33 @@ class RuntimeTest(unittest.TestCase):
             env["JOSHUA_MCP_CONFIG_ROOT"], str(self.root / "config/config_preset")
         )
 
+    def test_tracking_recording_and_custom_preset_mount_read_only(self):
+        state = self.prepare()
+        bag = self.root / "simulation recording"
+        bag.mkdir()
+        preset = self.root / "calibrated.pbtxt"
+        preset.touch()
+        self.runtime.environ["OPENAI_API_KEY"] = "test"
+        with mock.patch.object(runtime, "require_host"), mock.patch.object(
+            runtime, "source_manifest", return_value=state["source"]
+        ), mock.patch.object(runtime.subprocess, "Popen") as launch:
+            launch.return_value.wait.return_value = 0
+            self.runtime.serve(
+                mode="serve-decisions", tracking_bag=bag, tracking_preset=preset
+            )
+        command = launch.call_args.args[0]
+        self.assertIn(f"{bag}:/tracking-bag:ro", command)
+        self.assertIn(f"{preset}:/tracking-preset.pbtxt:ro", command)
+        self.assertEqual(
+            command[-4:],
+            [
+                "--tracking-bag",
+                "/tracking-bag",
+                "--tracking-preset",
+                "/tracking-preset.pbtxt",
+            ],
+        )
+
     def test_demo_forwards_exit_code_and_records_prepared_revision(self):
         state = self.prepare()
         with mock.patch.object(runtime, "require_host"), mock.patch.object(

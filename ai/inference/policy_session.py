@@ -68,6 +68,7 @@ class PolicySession:
         self._record = record
         self._sink = sink
         self._generation = 0
+        self._cancellations = 0
         self._active = False
         self._closed = False
         self._task = None
@@ -183,8 +184,9 @@ class PolicySession:
             return self._reject(item, NoCommand.EXPIRED)
         self._last_sample.update(sequences)
         self._last_request = identity.sequence
+        cancellations = self._cancellations
         self._event("submitted", item)
-        if not self._active or identity.generation != self._generation:
+        if self._cancellations != cancellations:
             return self._reject(item, NoCommand.INACTIVE)
         item.timer = self._schedule_at(deadline, self._expire, item)
         if self._task is None:
@@ -242,11 +244,11 @@ class PolicySession:
             return
         result = replace(result, expires_monotonic_ns=item.expires_ns)
         evaluation = replace(evaluation, result=result)
+        cancellations = self._cancellations
         self._event("result", item, evaluation)
         if (
             isinstance(result.outcome, NoCommand)
-            or not self._active
-            or self._generation != result.request_id.generation
+            or self._cancellations != cancellations
         ):
             return
         if self._clock() >= item.expires_ns:
@@ -274,6 +276,7 @@ class PolicySession:
 
     def cancel_pending(self):
         self._check_loop()
+        self._cancellations += 1
         pending, current = self._pending, self._current
         self._pending = self._current = None
         if self._task and current:

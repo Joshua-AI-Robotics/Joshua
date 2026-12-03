@@ -8,6 +8,9 @@ from typing import Callable
 
 from robot.action.proto.action_packet_pb2 import JointCommand
 
+from ai.inference.operator_target_location.instructions import (
+    TARGET_LOCATION_INSTRUCTIONS,
+)
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 
 
@@ -154,13 +157,7 @@ def sample_ids(request: PolicyRequest) -> tuple[SampleId, ...]:
 
 def question_instructions(question):
     if question.HasField("operator_target_location"):
-        return (
-            "Locate the object described by the target input in the frame. "
-            "If multiple objects match, select uncertain, even on opposite sides. "
-            "For one match, use its horizontal center relative to the middle fifth "
-            "of the image: target_left, target_centered, or target_right. "
-            "Select target_absent if no object matches, or uncertain if ambiguous."
-        )
+        return TARGET_LOCATION_INSTRUCTIONS
     return question.prompt
 
 

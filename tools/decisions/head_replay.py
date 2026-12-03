@@ -226,10 +226,15 @@ class TrackingReplay:
         if not packet.sample_metadata.measurement_valid:
             row.update(result_ns=self.now(), outcome="invalid_evidence")
             return
+        try:
+            pixels = _rgb(packet.image)
+        except ValueError:
+            row.update(result_ns=self.now(), outcome="invalid_evidence")
+            return
         evidence = EvidenceSample(
             self.input_name,
             _sample_id(packet),
-            _rgb(packet.image),
+            pixels,
             packet.sample_metadata.host_receipt_steady_ns,
         )
         samples = (evidence,)
@@ -380,6 +385,15 @@ class TrackingReplay:
                     if kind == "position":
                         self.position(packet)
                     else:
+                        if (
+                            scripted
+                            and self.operator_goal
+                            and self.target is not None
+                            and self.target != self.trace.get("target")
+                        ):
+                            raise ValueError(
+                                "Use the target recorded in the scripted trace"
+                            )
                         self.frame(session, generation, packet)
                 elif kind == "reply":
                     seq = event["request_sequence"]
@@ -390,7 +404,11 @@ class TrackingReplay:
                         if waiter is None or waiter.done():
                             raise ValueError("Reply has no matching in-flight request")
                         waiter.set_result(event)
-                    elif self.rows[seq]["outcome"] not in ("expired", "inactive"):
+                    elif self.rows[seq]["outcome"] not in (
+                        "expired",
+                        "inactive",
+                        "invalid_evidence",
+                    ):
                         raise ValueError("Unexpected repeated or unmatched reply")
                 elif kind == "stop":
                     session.stop()
