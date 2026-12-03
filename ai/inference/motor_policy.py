@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass
@@ -184,7 +185,7 @@ def evaluate_choice(
     if measured is None and any(c.HasField("position_delta") for c in question.choices):
         return result(NoCommand.MISSING_MEASURED_POSITION)
 
-    answer = provider(question, request)
+    answer = provider(copy.deepcopy(question), request)
     if (
         not isinstance(answer, ChoiceAnswer)
         or answer.request_id != identity
