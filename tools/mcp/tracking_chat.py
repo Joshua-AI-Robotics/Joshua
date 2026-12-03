@@ -10,6 +10,8 @@ class TrackingChat:
         self.open_replay = open_replay
         self.replay = None
         self.task = None
+        self.start_lock = asyncio.Lock()
+        self.closing = False
 
     @staticmethod
     def command(text):
@@ -37,6 +39,8 @@ class TrackingChat:
                     report["outcome"] = "failed"
                     return "Tracking playback failed."
                 state = "Playback finished."
+            elif self.replay is None:
+                state = "Opening the recording."
             elif self.replay.target:
                 state = f"Tracking {self.replay.target}."
             else:
@@ -44,7 +48,9 @@ class TrackingChat:
             report["last_result"] = next(
                 (
                     copy.deepcopy(row)
-                    for row in reversed(self.replay.rows.values())
+                    for row in (
+                        reversed(self.replay.rows.values()) if self.replay else ()
+                    )
                     if "outcome" in row
                 ),
                 None,
@@ -57,29 +63,56 @@ class TrackingChat:
         if not target or NO_MOTION.search(text):
             report.update(route="clarify", outcome="unbound_target")
             return "Which object should I track?"
-        start = self.task is None or self.task.done()
-        replay = self.replay
-        if start:
-            if self.task is not None and not self.task.cancelled():
-                self.task.exception()
-            try:
-                replay = await asyncio.to_thread(self.open_replay)
-            except (OSError, ValueError, RuntimeError) as exc:
-                report.update(route="track", outcome="failed")
-                return f"Could not open the tracking recording: {exc}"
-        if not admissible():
-            raise asyncio.TimeoutError()
-        replay.set_target(target)
-        if start:
-            self.replay = replay
-            self.task = asyncio.create_task(replay.run(api))
-        report.update(
-            route="track", target=target, goal_revision=self.replay.goal_revision
-        )
+        async with self.start_lock:
+            if self.closing:
+                await self.close()
+            if self.task is None or self.task.done():
+                if self.task is not None and not self.task.cancelled():
+                    self.task.exception()
+                self.replay = None
+                self.closing = False
+                ready = asyncio.get_running_loop().create_future()
+                task = self.task = asyncio.create_task(
+                    self._play(target, api, admissible, ready)
+                )
+                try:
+                    await asyncio.wait(
+                        (task, ready), return_when=asyncio.FIRST_COMPLETED
+                    )
+                except asyncio.CancelledError:
+                    await self.close()
+                    raise
+                if self.replay is None:
+                    try:
+                        task.result()
+                    except asyncio.TimeoutError:
+                        raise
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        report.update(route="track", outcome="failed")
+                        return f"Could not open the tracking recording: {exc}"
+            else:
+                if not admissible():
+                    raise asyncio.TimeoutError()
+                self.replay.set_target(target)
+            report.update(
+                route="track", target=target, goal_revision=self.replay.goal_revision
+            )
         return f"Tracking {target} in the recording."
 
+    async def _play(self, target, api, admissible, ready):
+        async with self.open_replay() as replay:
+            if not admissible():
+                raise asyncio.TimeoutError()
+            replay.set_target(target)
+            self.replay = replay
+            ready.set_result(None)
+            return await replay.run(api)
+
     async def close(self):
-        if self.task is not None:
-            self.replay.set_target(None)
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
+        task = self.task
+        if task is not None:
+            self.stop()
+            if not self.closing:
+                self.closing = True
+                task.cancel()
+            await asyncio.shield(asyncio.gather(task, return_exceptions=True))

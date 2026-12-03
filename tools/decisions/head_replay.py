@@ -28,7 +28,7 @@ from ai.inference.motor_policy import (
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
-from tools.decisions.bag import bag_trace
+from tools.decisions.bag import bag_trace, require_same_clock
 
 
 def _packet(record, kind, clock_id):
@@ -38,13 +38,12 @@ def _packet(record, kind, clock_id):
         else json_format.ParseDict(record, PerceptionPacket())
     )
     metadata = packet.sample_metadata
+    require_same_clock(clock_id, metadata.host_clock_id)
     if (
         packet.WhichOneof("data_type") != kind
         or not math.isfinite(packet.timestamp)
         or not metadata.source_instance_id
         or not metadata.sequence
-        or not clock_id
-        or metadata.host_clock_id != clock_id
     ):
         raise ValueError(f"Invalid {kind} sample identity, clock or payload")
     return packet
@@ -114,6 +113,15 @@ def _reference(packet):
     }
 
 
+async def _events(source):
+    if hasattr(source, "__aiter__"):
+        async for event in source:
+            yield event
+    else:
+        for event in source:
+            yield event
+
+
 class TrackingReplay:
     def __init__(self, config, trace):
         (model,) = config.ai.models.single_models
@@ -137,6 +145,8 @@ class TrackingReplay:
         self.goal_revision = int(self.target is not None)
         self.goal_since_ns = trace["start_ns"]
         self.session = None
+        self.next_event_ns = math.inf
+        self.segment_start_ns = trace["start_ns"]
         self.latest = None
         self.joint_record = None
         self.rows = {}
@@ -223,7 +233,10 @@ class TrackingReplay:
             if not self.target or row["frame"]["receipt_ns"] < self.goal_since_ns:
                 row.update(result_ns=self.now(), outcome="inactive")
                 return
-        if not packet.sample_metadata.measurement_valid:
+        if (
+            not packet.sample_metadata.measurement_valid
+            or packet.sample_metadata.host_receipt_steady_ns < self.segment_start_ns
+        ):
             row.update(result_ns=self.now(), outcome="invalid_evidence")
             return
         try:
@@ -270,10 +283,21 @@ class TrackingReplay:
                 result_feedback=self.joint_record,
                 outcome=outcome.value if isinstance(outcome, NoCommand) else "command",
             )
+            if (
+                outcome == NoCommand.MISSING_MEASURED_POSITION
+                and self.now() >= self.next_event_ns
+            ):
+                row.update(outcome="replay_behind", result_feedback=None)
             self.changed.set()
+
+    def completion_feedback(self):
+        return self.latest if self.now() < self.next_event_ns else None
 
     def dispatch(self, result):
         row = self.rows[result.request_id.sequence]
+        if self.now() >= self.next_event_ns:
+            row.update(outcome="replay_behind", result_feedback=None)
+            return
         row["command_rad"] = result.outcome.position
         self.awaiting_feedback.append(row)
 
@@ -331,7 +355,7 @@ class TrackingReplay:
                     record=self.record,
                     sink=self.dispatch,
                     client=api,
-                    latest_feedback=lambda: self.latest,
+                    latest_feedback=self.completion_feedback,
                     clock=self.now,
                     schedule_at=self.clock.schedule if scripted else None,
                 )
@@ -349,7 +373,7 @@ class TrackingReplay:
             playback_origin = time.monotonic_ns()
             seen = {}
             previous = start_ns
-            for event in self.trace["events"]:
+            async for event in _events(self.trace["events"]):
                 kind = event["kind"]
                 at = event["at_ns"]
                 if type(at) is not int or at < previous:
@@ -360,6 +384,7 @@ class TrackingReplay:
                 elif kind == "reply":
                     continue
                 else:
+                    self.next_event_ns = at
                     await asyncio.sleep(max(0, at - self.now()) / 1e9)
                 if kind in ("position", "frame"):
                     packet = _packet(
@@ -380,10 +405,16 @@ class TrackingReplay:
                         and kind in seen
                         and seen[kind] != meta.sequence
                     ):
-                        session.stop()
+                        session.cancel_pending()
+                        self.segment_start_ns = max(
+                            self.segment_start_ns, meta.host_receipt_steady_ns
+                        )
+                        self.latest = self.joint_record = None
+                        self.awaiting_feedback.clear()
                     seen[kind] = meta.sequence
                     if kind == "position":
-                        self.position(packet)
+                        if meta.host_receipt_steady_ns >= self.segment_start_ns:
+                            self.position(packet)
                     else:
                         if (
                             scripted
@@ -416,6 +447,7 @@ class TrackingReplay:
                     raise ValueError(f"Unknown replay event: {kind}")
                 if scripted:
                     await self.settle()
+            self.next_event_ns = math.inf
             while self.pending and not scripted:
                 self.changed.clear()
                 await self.changed.wait()
@@ -477,12 +509,16 @@ def main():
     config = load_tracking_config(args.preset)
     if args.bag and not args.live_decisions:
         parser.error("--bag requires --live-decisions to classify the recorded frames")
-    trace = (
-        bag_trace(config, args.bag) if args.bag else json.loads(args.trace.read_text())
-    )
-    for result in asyncio.run(
-        run_demo(config, trace, args.live_decisions, args.target)
-    ):
+
+    async def replay():
+        if args.bag:
+            async with bag_trace(config, args.bag) as trace:
+                return await run_demo(config, trace, True, args.target)
+        return await run_demo(
+            config, json.loads(args.trace.read_text()), args.live_decisions, args.target
+        )
+
+    for result in asyncio.run(replay()):
         print(json.dumps(result, allow_nan=False))
 
 

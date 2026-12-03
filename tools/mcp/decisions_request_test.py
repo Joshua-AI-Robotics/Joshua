@@ -3,8 +3,8 @@ import base64
 import copy
 import io
 import json
-import threading
 import unittest
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock
@@ -184,7 +184,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             api_key="test",
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle)),
         ) as api:
-            tracking = TrackingChat(lambda: TrackingReplay(config, trace))
+            tracking = TrackingChat(lambda: nullcontext(TrackingReplay(config, trace)))
             requests = DecisionsRequests(api, self.observer, tracking=tracking)
             try:
                 async with create_connected_server_and_client_session(
@@ -249,7 +249,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.Future()
 
         replay.run = play
-        tracking = TrackingChat(lambda: replay)
+        tracking = TrackingChat(lambda: nullcontext(replay))
         self.addAsyncCleanup(tracking.close)
         requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
         self.delay = True
@@ -278,33 +278,34 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, ["decisions"])
 
     async def test_timed_out_bag_open_never_activates_goal(self):
-        release = threading.Event()
-        finished = threading.Event()
-        replay = Mock()
+        opened = closed = 0
+        max_active = 0
 
-        def open_replay():
+        @asynccontextmanager
+        async def open_replay():
+            nonlocal opened, closed, max_active
+            opened += 1
+            max_active = max(max_active, opened - closed)
             try:
-                release.wait(2)
-                return replay
+                await asyncio.Future()
+                yield
             finally:
-                finished.set()
+                closed += 1
 
         tracking = TrackingChat(open_replay)
         requests = DecisionsRequests(
             self.api, self.observer, deadline=0.05, tracking=tracking
         )
-        try:
-            result = await requests.request("Track a mug", 1)
+        for seq in range(1, 4):
+            result = await requests.request("Track a mug", seq)
             self.assertEqual(result["outcome"], "timeout")
-        finally:
-            release.set()
-        self.assertTrue(await asyncio.to_thread(finished.wait, 2))
-        self.assertIsNone(tracking.task)
-        replay.set_target.assert_not_called()
+        await tracking.close()
+        self.assertEqual((opened, closed, max_active), (3, 3, 1))
+        self.assertIsNone(tracking.replay)
 
     async def test_cancelling_a_just_activated_goal_clears_it(self):
         replay = Mock(goal_revision=1, run=AsyncMock())
-        tracking = TrackingChat(lambda: replay)
+        tracking = TrackingChat(lambda: nullcontext(replay))
         self.addAsyncCleanup(tracking.close)
         requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
 

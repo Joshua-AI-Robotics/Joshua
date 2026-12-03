@@ -59,8 +59,17 @@ bazel run //tools/decisions:head_replay -- --preset /path/to/tracking.pbtxt --ba
 
 Live playback sends selected recorded frames to the API. It paces acquisition
 events by their original host receipt times on one boot clock. Bag storage
-timestamps do not establish camera/encoder alignment. Commands are collected
-in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
+timestamps do not establish camera/encoder alignment. Both packet streams must
+identify the same host clock. An empty ID or `unavailable` makes the recording
+ineligible for tracking. A separate process opens and reads rosbag2 so storage
+latency and cached camera records cannot block chat. It streams packets through
+a bounded pipe, with joint feedback first when receipt times match.
+
+If a provider reply arrives while due events may still be unread, the receipt
+records `replay_behind` and playback suppresses the command. A sensor
+discontinuity invalidates pending decisions and clears old feedback. The same
+goal resumes once fresh camera and joint samples are available. Commands are
+collected in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
 has a separate entry point.
 
 ## Contents

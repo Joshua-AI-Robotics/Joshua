@@ -425,7 +425,9 @@ The server mounts the bag and any selected preset read-only. The first “Track 
 “Track the blue bottle” replaces the active goal at the current playback position.
 “Stop tracking” clears it locally. If another chat turn is pending, send the stop as the next sequence. It cancels the pending turn and clears the goal immediately. “Tracking status” returns the last frame result.
 Each goal change invalidates pending decisions. When a bag finishes, a new
-tracking request replays it from the beginning. Closing chat ends playback.
+tracking request replays it from the beginning. Each playback owns one bag
+reader process. Cancelling a turn that is opening a recording terminates its
+reader before a retry opens another. Closing chat ends playback and reaps the reader.
 Frames go to Decisions and accepted pan commands stay in memory.
 
 ### Camera-head replay

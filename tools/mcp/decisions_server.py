@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from mcp import types
@@ -107,9 +108,13 @@ async def serve(args):
                     or repo_root()
                     / "config/config_preset/example/decisions_tracking_replay.pbtxt"
                 )
-                tracking = TrackingChat(
-                    lambda: TrackingReplay(config, bag_trace(config, args.tracking_bag))
-                )
+
+                @asynccontextmanager
+                async def open_replay():
+                    async with bag_trace(config, args.tracking_bag) as trace:
+                        yield TrackingReplay(config, trace)
+
+                tracking = TrackingChat(open_replay)
             requests = DecisionsRequests(
                 api, observer, replay=replay, tracking=tracking
             )

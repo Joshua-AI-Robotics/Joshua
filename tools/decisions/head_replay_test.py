@@ -1,10 +1,12 @@
 import asyncio
+import copy
 import json
 import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx2
 from google.protobuf import json_format, text_format
@@ -106,25 +108,28 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 msg = UInt8MultiArray(data=packet.SerializeToString())
                 writer.write(topic, serialize_message(msg), 1_000_000_000 + number)
             del writer
-            tracker = TrackingReplay(config, bag_trace(config, path))
-            tracker.set_target("red marker")
+            async with bag_trace(config, path) as trace:
+                tracker = TrackingReplay(config, trace)
+                tracker.set_target("red marker")
 
-            async def handle(request):
-                while tracker.latest.id.sequence < 2:
-                    await asyncio.sleep(0.001)
-                return httpx2.Response(
-                    200,
-                    json={
-                        "model": settings.model,
-                        "answers": [fixture["events"][3]["answer"]],
-                    },
-                )
+                async def handle(request):
+                    while tracker.latest.id.sequence < 2:
+                        await asyncio.sleep(0.001)
+                    return httpx2.Response(
+                        200,
+                        json={
+                            "model": settings.model,
+                            "answers": [fixture["events"][3]["answer"]],
+                        },
+                    )
 
-            async with AsyncOpenAI(
-                api_key="test",
-                http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle)),
-            ) as api:
-                (row,) = await asyncio.wait_for(tracker.run(api), 5)
+                async with AsyncOpenAI(
+                    api_key="test",
+                    http_client=httpx2.AsyncClient(
+                        transport=httpx2.MockTransport(handle)
+                    ),
+                ) as api:
+                    (row,) = await asyncio.wait_for(tracker.run(api), 5)
         self.assertEqual(row["input_feedback"]["sequence"], 1)
         self.assertEqual(row["result_feedback"]["sequence"], 2)
         self.assertEqual(row["frame"]["receipt_ns"], 101_000_000)
@@ -143,6 +148,110 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(rows[2]["command_rad"])
         self.assertEqual(len(rows), 16)
         self.assertEqual(rows[3]["outcome"], "command")
+
+    async def test_late_reader_withholds_command_until_feedback_is_current(self):
+        config, trace = self.inputs()
+        position, frame, newer, reply = trace["events"][:4]
+        newer["at_ns"] = frame["at_ns"]
+        newer["packet"]["sample_metadata"]["host_receipt_steady_ns"] = frame["at_ns"]
+        newer["packet"]["position"]["position"] = 0.4
+        second = copy.deepcopy(frame)
+        second["packet"]["sample_metadata"]["sequence"] += 1
+
+        async def slow_reader():
+            yield position
+            yield frame
+            await tracker.changed.wait()
+            yield newer
+            yield second
+
+        trace["events"] = slow_reader()
+        tracker = TrackingReplay(config, trace)
+
+        async def answer(request):
+            return httpx2.Response(
+                200,
+                json={"model": tracker.settings.model, "answers": [reply["answer"]]},
+            )
+
+        async with AsyncOpenAI(
+            api_key="test",
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(answer)),
+        ) as api:
+            early, caught_up = await asyncio.wait_for(tracker.run(api), 3)
+        self.assertEqual(early["outcome"], "replay_behind")
+        self.assertIsNone(early["command_rad"])
+        self.assertIsNone(early["result_feedback"])
+        self.assertEqual(caught_up["result_feedback"]["sequence"], 2)
+        self.assertAlmostEqual(caught_up["command_rad"], 0.3)
+
+    async def test_discontinuity_rejects_old_pair_and_resumes_with_fresh_samples(self):
+        config, trace = self.inputs()
+        position, first, newer_position, reply = trace["events"][:4]
+        gap = copy.deepcopy(first)
+        after = copy.deepcopy(first)
+        for seq, event, at in ((2, gap, 105000000), (3, after, 110000000)):
+            event["at_ns"] = at
+            event["packet"]["sample_metadata"].update(
+                sequence=seq, host_receipt_steady_ns=at, discontinuity=seq == 2
+            )
+        late_cached = dict(position, at_ns=106000000)
+        trace["events"] = [
+            position,
+            first,
+            gap,
+            late_cached,
+            newer_position,
+            after,
+            reply,
+            dict(reply, request_sequence=3),
+        ]
+        stale, unpaired, fresh = await TrackingReplay(config, trace).run()
+        self.assertEqual(stale["outcome"], "inactive")
+        self.assertEqual(unpaired["outcome"], "missing_measured_position")
+        self.assertIsNone(unpaired["input_feedback"])
+        self.assertEqual(fresh["input_feedback"]["sequence"], 2)
+        self.assertAlmostEqual(fresh["command_rad"], 0.09)
+
+    async def test_unknown_clock_sentinel_cannot_align_recordings(self):
+        config, trace = self.inputs()
+        trace["host_clock_id"] = "unavailable"
+        for event in trace["events"]:
+            if "packet" in event:
+                event["packet"]["sample_metadata"]["host_clock_id"] = "unavailable"
+        with self.assertRaisesRegex(ValueError, "known host receipt clock"):
+            await TrackingReplay(config, trace).run()
+
+    async def test_cancelling_blocked_bag_open_reaps_reader(self):
+        config, _ = self.inputs()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            helper = root / "tools/decisions/bag_reader"
+            helper.parent.mkdir(parents=True)
+            pidfile = root / "pid"
+            helper.write_text("#!/bin/sh\n" 'echo "$$" > "$1"\n' "exec sleep 60\n")
+            helper.chmod(0o755)
+
+            async def read():
+                async with bag_trace(config, pidfile):
+                    self.fail("Blocked reader unexpectedly returned a trace")
+
+            with patch("tools.decisions.bag.repo_root", return_value=root):
+                task = asyncio.create_task(read())
+                try:
+
+                    async def started():
+                        while not pidfile.exists() or not pidfile.read_text().strip():
+                            await asyncio.sleep(0.005)
+
+                    await asyncio.wait_for(started(), 3)
+                finally:
+                    task.cancel()
+                    await asyncio.wait_for(
+                        asyncio.gather(task, return_exceptions=True), 3
+                    )
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pidfile.read_text()), 0)
 
     async def test_unrelated_receipt_clocks_fail_before_classification(self):
         config, trace = self.inputs()
