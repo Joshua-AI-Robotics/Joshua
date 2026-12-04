@@ -1,0 +1,53 @@
+general {
+  operation_mode: MODE_SIMULATION
+  robot_type: ROBOT_TYPE_MANIPULATOR_ARM
+  name: "decisions_tracking_simulation"
+}
+simulation {
+  backend: SIM_BACKEND_MUJOCO
+  model_path: "simulation/models/tracking_head/scene.xml"
+  mode: MODE_OFFSCREEN
+  offscreen { camera_name: "head" width: 480 height: 320 num_steps: 1 }
+}
+ai {
+  models {
+    single_models {
+      model_type: DECISIONS
+      node {
+        subscriptions { topic: "/tracking/frame" ros2_data_type: UINT8_MULTI_ARRAY }
+        subscriptions { topic: "/tracking/pan" ros2_data_type: UINT8_MULTI_ARRAY }
+      }
+      decisions_config {
+        model: "gpt-6-luna"
+        min_confidence: 0.8
+        max_receipt_age_ms: 500
+        deadline_ms: 300
+        max_attempts: 1
+        policy {
+          requirements {
+            version: 1
+            evidence { name: "frame" kind: RGB8 }
+            evidence { name: "target" kind: TEXT }
+            joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -0.5 maximum: 0.5 }
+          }
+          questions {
+            id: "target_location"
+            operator_target_location {}
+            tracking {
+              max_sample_skew_ms: 30
+              max_displacement_rad: 0.03
+            }
+            inputs: "frame"
+            inputs: "target"
+            joint_name: "pan"
+            choices { label: "target_left" position_delta: -0.1 }
+            choices { label: "target_right" position_delta: 0.1 }
+            choices { label: "target_centered" no_command {} }
+            choices { label: "target_absent" no_command {} }
+            choices { label: "uncertain" no_command {} }
+          }
+        }
+      }
+    }
+  }
+}

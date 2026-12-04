@@ -17,19 +17,34 @@ from tools.decisions.live_pan_tracking import LivePanTracking
 
 
 class LivePanTest(unittest.IsolatedAsyncioTestCase):
-    async def test_detect_without_reference_then_verify_only_pan_proposals(self):
+    def setUp(self):
         root = repo_root()
-        config = text_format.Parse(
+        self.config = text_format.Parse(
             (
-                root / "config/config_preset/example/decisions_tracking_replay.pbtxt"
+                root / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
             ).read_text(),
             Config(),
         )
-        bus = text_format.Parse(
-            (root / "tools/decisions/testdata/pan_bus.pbtxt").read_text(), Config()
+        self.trace = json.loads(
+            (root / "tools/decisions/tracking_trace.json").read_text()
         )
-        actuator = bus.robot.actions.single_actions[0].actuator
-        trace = json.loads((root / "tools/decisions/tracking_trace.json").read_text())
+
+    def test_resolves_exactly_one_configured_actuator_by_joint_name(self):
+        actions = self.config.robot.actions.single_actions
+        actions[0].actuator.actuator_name = "tilt"
+        with self.assertRaisesRegex(ValueError, "one actuator"):
+            LivePanTracking(self.config, self.trace)
+        pan = actions.add().actuator
+        pan.actuator_name = "pan"
+        pan.operational_upper_limit = 2100
+        tracker = LivePanTracking(self.config, self.trace)
+        self.assertEqual(tracker.actuator.operational_upper_limit, 2100)
+        actions.add().actuator.CopyFrom(pan)
+        with self.assertRaisesRegex(ValueError, "one actuator"):
+            LivePanTracking(self.config, self.trace)
+
+    async def test_detect_without_reference_then_verify_only_pan_proposals(self):
+        config, trace = self.config, self.trace
         settings = config.ai.models.single_models[0].decisions_config
         settings.deadline_ms = settings.max_receipt_age_ms = 1000
         tracker = LivePanTracking(config, trace)
@@ -78,7 +93,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             tracker.rows[result.request_id.sequence][
                 "command_rad"
             ] = result.outcome.position
-            ticks.append(tracker.pan_tick(actuator, result, locate, feedback))
+            ticks.append(tracker.pan_tick(result, locate, feedback))
 
         async with AsyncOpenAI(
             api_key="fixture",
@@ -132,9 +147,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 [call.args[0] for call in locate.call_args_list], ["green apple"] * 2
             )
             tracker.set_target(None)
-            self.assertIsNone(
-                tracker.pan_tick(actuator, decisions[-1], locate, feedback)
-            )
+            self.assertIsNone(tracker.pan_tick(decisions[-1], locate, feedback))
             tracker.set_target("blue mug")
             frame.sample_metadata.sequence += 1
             self.assertTrue(tracker.sample_frame(session, generation, frame))

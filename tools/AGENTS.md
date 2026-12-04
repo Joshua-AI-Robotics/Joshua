@@ -76,6 +76,27 @@ goal resumes once fresh camera and joint samples are available. Commands are
 collected in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
 has a separate entry point.
 
+## Camera-head demo presets
+
+The operator supplies the target through chat in both environments.
+
+- For the XWF camera and STS3215 pan head, use
+  [decisions_tracking_hardware.pbtxt](../config/config_preset/example/decisions_tracking_hardware.pbtxt).
+  Give the camera node, board node and live Decisions bridge the same file.
+  Camera index 0 and the board at `/dev/pan-sts` refer to devices inside the
+  container. The board owns servo ID 1. The bridge resolves the actuator by
+  the tracking joint name and uses its configured limits for each pan.
+- For MuJoCo, use
+  [decisions_tracking_simulation.pbtxt](../config/config_preset/example/decisions_tracking_simulation.pbtxt).
+  It selects the tracking-head scene, offscreen camera and Decisions policy.
+  The simulated joint reports radians. Run
+  `bazel test //tools/decisions:tracking_simulation_test` in a Docker dev
+  shell to exercise a scripted left decision and check that the simulated
+  camera turns toward the red mug.
+
+The live bench bridge runs separately from the Joshua launcher. The replay
+preset remains available for recorded sessions.
+
 ## Live camera sampling
 
 For a chat tracking goal, the live camera bridge calls

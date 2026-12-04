@@ -10,6 +10,17 @@ class LivePanTracking(TrackingReplay):
         super().__init__(config, trace)
         if not self.operator_goal:
             raise ValueError("Live pan tracking requires an operator target")
+        actuators = [
+            action.actuator
+            for action in config.robot.actions.single_actions
+            if action.HasField("actuator")
+            and action.actuator.actuator_name == self.question.joint_name
+        ]
+        if len(actuators) != 1:
+            raise ValueError(
+                "Live tracking requires one actuator for the tracking joint"
+            )
+        self.actuator = actuators[0]
         self.now = time.monotonic_ns
         self._request = None
         self._next_sample_ns = 0
@@ -30,7 +41,7 @@ class LivePanTracking(TrackingReplay):
             self._next_sample_ns = now + 500_000_000
         return True
 
-    def pan_tick(self, actuator, result, locate, latest_feedback):
+    def pan_tick(self, result, locate, latest_feedback):
         request = self._request
         if (
             request is None
@@ -45,5 +56,11 @@ class LivePanTracking(TrackingReplay):
         observation = TargetObservation(request.id, frame.id, target.id, centers)
         latest = latest_feedback()
         return verified_pan_tick(
-            self.settings, actuator, request, result, observation, latest, self.now()
+            self.settings,
+            self.actuator,
+            request,
+            result,
+            observation,
+            latest,
+            self.now(),
         )

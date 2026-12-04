@@ -151,11 +151,27 @@ py_library(
 py_test(
     name = "live_pan_tracking_test",
     srcs = ["live_pan_tracking_test.py"],
-    data = ["testdata/pan_bus.pbtxt"],
+    data = ["//config/config_preset:config_presets"],
     deps = [
         ":live_pan_tracking",
         "//ai/inference:manifest",
         "//config/proto:config_py_proto",
         "//robot/perception/proto:perception_packet_py_proto",
     ] + requirement("pillow") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+)
+
+py_test(
+    name = "tracking_simulation_test",
+    srcs = ["tracking_simulation_test.py"],
+    data = [
+        "tracking_trace.json",
+        "//config/config_preset:config_presets",
+        "//simulation:sim_models",
+    ],
+    deps = [
+        ":head_replay",
+        "//ai/inference:manifest",
+        "//config/proto:config_py_proto",
+        "//simulation/mujoco:engine",
+    ],
 )

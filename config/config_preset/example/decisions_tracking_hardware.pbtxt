@@ -1,0 +1,114 @@
+general {
+  operation_mode: MODE_TEST
+  robot_clock { source: MONOTONIC }
+  robot_type: ROBOT_TYPE_MANIPULATOR_ARM
+  name: "decisions_tracking_hardware"
+  id: 1
+}
+robot {
+  boards {
+    name: "pan_bus"
+    board_type: FEETECH_BUS
+    comm {
+      comm_type: SERIAL
+      transport_type: MESSAGE
+      serial_config {
+        port: "/dev/pan-sts"
+        baudrate: 1000000
+        message_adapter: CALLER_SIZED
+      }
+    }
+    channels { index: 1 drive: SERVO_BUS_UART servo_bus { servo_id: 1 } }
+  }
+  perceptions {
+    single_perceptions {
+      node {
+        id: 1 node_type: CAMERA_PUBLISHER qos_setting { depth: 5 }
+        publishers {
+          ros2_data_type: UINT8_MULTI_ARRAY observation_packet: true
+          topic: "/tracking/frame" publish_rate_hz: 15
+        }
+      }
+      sensor_name: "sunplus_spca2281" id: 1 sensor_type: IMAGE
+      opencv_config { id: 0 width: 640 height: 480 fps: 30 fourcc: "MJPG" }
+    }
+    single_perceptions {
+      node {
+        id: 2 node_type: BOARD_PUBSUB qos_setting { depth: 5 }
+        publishers {
+          ros2_data_type: UINT8_MULTI_ARRAY observation_packet: true
+          topic: "/tracking/pan" publish_rate_hz: 100
+        }
+      }
+      sensor_name: "pan_encoder" id: 2 sensor_type: POSITION
+      sts3215_encoder_config { board_name: "pan_bus" channel: 1 }
+    }
+  }
+  actions {
+    single_actions {
+      node {
+        id: 2
+        node_type: BOARD_PUBSUB
+        qos_setting {}
+        subscriptions { ros2_data_type: FLOAT32 topic: "pan/position" }
+      }
+      action_type: ACTUATOR
+      actuator {
+        actuator_name: "pan"
+        id: 1
+        motor_type: MOTOR_STS3215
+        board_name: "pan_bus"
+        channel: 1
+        physical_lower_limit: 0
+        physical_upper_limit: 4095
+        operational_lower_limit: 1869
+        operational_upper_limit: 2129
+        control_policy { command_timeout_ms: 1500 }
+        sts3215_config { servo_id: 1 move_speed: 100 hold_position_on_enable: true idle_position: 1999 }
+      }
+    }
+  }
+}
+ai {
+  models {
+    single_models {
+      model_type: DECISIONS
+      node {
+        subscriptions { topic: "/tracking/frame" ros2_data_type: UINT8_MULTI_ARRAY }
+        subscriptions { topic: "/tracking/pan" ros2_data_type: UINT8_MULTI_ARRAY }
+      }
+      decisions_config {
+        model: "gpt-6-luna"
+        min_confidence: 0.8
+        max_receipt_age_ms: 500
+        deadline_ms: 300
+        max_attempts: 1
+        policy {
+          requirements {
+            version: 1
+            evidence { name: "frame" kind: RGB8 }
+            evidence { name: "target" kind: TEXT }
+            joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -0.5 maximum: 0.5 }
+          }
+          questions {
+            id: "target_location"
+            operator_target_location {}
+            tracking {
+              max_sample_skew_ms: 30
+              max_displacement_rad: 0.03
+              calibration { native_unit: "sts3215_tick" zero: 2048 radians_per_unit: 0.0015339807878856412 }
+            }
+            inputs: "frame"
+            inputs: "target"
+            joint_name: "pan"
+            choices { label: "target_left" position_delta: -0.1 }
+            choices { label: "target_right" position_delta: 0.1 }
+            choices { label: "target_centered" no_command {} }
+            choices { label: "target_absent" no_command {} }
+            choices { label: "uncertain" no_command {} }
+          }
+        }
+      }
+    }
+  }
+}
