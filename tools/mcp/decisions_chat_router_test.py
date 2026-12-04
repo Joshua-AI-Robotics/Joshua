@@ -139,7 +139,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
     async def test_chat_retargets_and_stops_while_frames_are_in_flight(self):
         root = repo_root()
         config = load_tracking_config(
-            root / "config/config_preset/example/decisions_tracking_replay.pbtxt"
+            root / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
         )
         settings = config.ai.models.single_models[0].decisions_config
         settings.deadline_ms = 3000

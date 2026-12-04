@@ -35,19 +35,21 @@ Run the deterministic fixture in a Docker dev shell:
 bazel run //tools/decisions:head_replay
 ```
 
-The [tracking preset](../config/config_preset/example/decisions_tracking_replay.pbtxt)
+The default [hardware tracking preset](../config/config_preset/example/decisions_tracking_hardware.pbtxt)
 selects the operator-target location question and sets its motion mappings,
 bounds, sample skew and displacement tolerance. The tracking capability owns
 the center band and ambiguity instructions. The fixture supplies its example
-target. Scripted answers are bound to that target. Malformed image payloads receive an invalid-evidence receipt and playback continues. Chat or the standalone caller supplies the target for a recording. Its timing and encoder calibration
-values are illustrative. The [trace](decisions/tracking_trace.json) contains synthetic
+target. Scripted answers are bound to that target. Malformed image payloads
+receive an invalid-evidence receipt and playback continues. Chat or the
+standalone caller supplies the target for a recording. The
+[trace](decisions/tracking_trace.json) contains synthetic
 `PerceptionPacket` samples and scripted provider replies. Each camera delivery
 triggers a decision against the latest joint sample. The JSON Lines output
 identifies the frame, input and completion feedback, outcome, in-memory pan
 command, and next observed feedback when available.
 
 To evaluate a recorded bag with live Decisions, supply `OPENAI_API_KEY` in the
-dev shell and select the two packet topics in a copy of the preset. The first
+dev shell and select the preset that produced the recording. The first
 subscription is the camera and the second is joint feedback. Replay checks the
 first packet from each topic and the encoder unit before accepting the goal. Both topics carry
 serialized `PerceptionPacket` in `std_msgs/msg/UInt8MultiArray`. Input positions
@@ -94,8 +96,7 @@ The operator supplies the target through chat in both environments.
   shell to exercise a scripted left decision and check that the simulated
   camera turns toward the red mug.
 
-The live bench bridge runs separately from the Joshua launcher. The replay
-preset remains available for recorded sessions.
+The live bench bridge runs separately from the Joshua launcher.
 
 ## Live camera sampling
 
@@ -117,29 +118,21 @@ and its deadline. A goal change discards the previous request and resets samplin
 The offline replay reads a session's `receipts.json` and `frame-NNN.jpg` files.
 The JPEG number is the **request sequence**. Select an earlier frame with the
 named target clearly visible, then crop a patterned area centered on the object.
-For the 63-frame blue-mug recording, the reference is on frame 5.
+Use the recording’s hardware preset to check proposed ticks against its actuator limits.
 
 ```bash
 bazel run //tools/decisions:reference_pan_replay -- /absolute/path/to/recording \
-  --reference-sequence 5 --crop 314 106 419 405
+  --preset "$PRESET" --reference-sequence "$FRAME" --crop "$LEFT" "$TOP" "$RIGHT" "$BOTTOM"
 ```
 
 Each output row gives the original outcome, normalized horizontal match centers
-and the tick admitted by the simulated pan-bus limits at the recorded result
+and the tick admitted by the configured pan limits at the recorded result
 time. A null `centers_x` means the reference did not apply, and an empty list
 means the matcher found no target. The matcher compares texture and color at
 several scales in later frames of the same camera, session and goal revision.
 Only a recorded pan proposal with one matching location can produce a tick.
 The tool writes its results to stdout. Partial views, changes in orientation
 and lighting can hide a match, and look-alike objects can match the reference.
-
-The test includes generated scenes for CI. To run the original frame-41
-regression with the private capture mounted in the dev container, use:
-
-```bash
-bazel test //tools/decisions:reference_pan_replay_test --strategy=TestRunner=local \
-  --nocache_test_results --test_env=JOSHUA_BLUE_MUG_RECORDING=/absolute/path/to/recording
-```
 
 ## Simulated pan bus
 

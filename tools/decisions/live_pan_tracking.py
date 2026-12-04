@@ -1,7 +1,11 @@
 import time
 
 from ai.inference.motor_policy import NoCommand
-from tools.decisions.pan_command import TargetObservation, verified_pan_tick
+from tools.decisions.pan_command import (
+    TargetObservation,
+    tracking_actuator,
+    verified_pan_tick,
+)
 from tools.decisions.tracking_replay import TrackingReplay
 
 
@@ -10,17 +14,7 @@ class LivePanTracking(TrackingReplay):
         super().__init__(config, trace)
         if not self.operator_goal:
             raise ValueError("Live pan tracking requires an operator target")
-        actuators = [
-            action.actuator
-            for action in config.robot.actions.single_actions
-            if action.HasField("actuator")
-            and action.actuator.actuator_name == self.question.joint_name
-        ]
-        if len(actuators) != 1:
-            raise ValueError(
-                "Live tracking requires one actuator for the tracking joint"
-            )
-        self.actuator = actuators[0]
+        self.actuator = tracking_actuator(config, self.question.joint_name)
         self.now = time.monotonic_ns
         self._request = None
         self._next_sample_ns = 0

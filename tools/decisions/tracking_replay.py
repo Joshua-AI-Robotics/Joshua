@@ -477,7 +477,7 @@ def main():
     parser.add_argument(
         "--preset",
         type=Path,
-        default=root / "config/config_preset/example/decisions_tracking_replay.pbtxt",
+        default=root / "config/config_preset/example/decisions_tracking_hardware.pbtxt",
     )
     source = parser.add_mutually_exclusive_group()
     source.add_argument(

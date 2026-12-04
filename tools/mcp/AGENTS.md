@@ -497,7 +497,7 @@ In a Docker dev shell, run `bazel test //tools/mcp:decisions_request_test`.
 
 Prepare the server and configure the MCP chat client to launch
 `scripts/joshua_mcp.sh serve-decisions --tracking-bag /absolute/path/to/bag`
-with `OPENAI_API_KEY`. Pass `--tracking-preset /absolute/path/to/preset.pbtxt` to use the recording’s topic bindings and encoder calibration. The default is the packaged example preset. Use the [tracking replay packet topics](../AGENTS.md#camera-head-tracking-replay).
+with `OPENAI_API_KEY`. Pass `--tracking-preset /absolute/path/to/preset.pbtxt` to use the recording’s topic bindings and encoder calibration. The default is the hardware tracking preset. Use the [tracking replay packet topics](../AGENTS.md#camera-head-tracking-replay).
 The server mounts the bag and any selected preset read-only. The first “Track the red mug” starts playback.
 “Track the blue bottle” replaces the active goal at the current playback position.
 Decisions receives the whole operator turn and the current tracking target. It can select

@@ -37,7 +37,7 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         self.config = text_format.Parse(
             (
                 self.root
-                / "config/config_preset/example/decisions_tracking_replay.pbtxt"
+                / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
             ).read_text(),
             Config(),
         )

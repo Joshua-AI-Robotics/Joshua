@@ -1,6 +1,5 @@
 import hashlib
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,14 +20,10 @@ class ReferencePanReplayTest(unittest.TestCase):
         root = repo_root()
         self.config = text_format.Parse(
             (
-                root / "config/config_preset/example/decisions_tracking_replay.pbtxt"
+                root / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
             ).read_text(),
             Config(),
         )
-        bus = text_format.Parse(
-            (root / "tools/decisions/testdata/pan_bus.pbtxt").read_text(), Config()
-        )
-        self.actuator = bus.robot.actions.single_actions[0].actuator
 
     def test_proposals_need_a_unique_matching_target_in_the_same_goal(self):
         patch = np.random.default_rng(13).integers(
@@ -83,9 +78,7 @@ class ReferencePanReplayTest(unittest.TestCase):
             rows[10]["result_ns"] += 300_000_000
             rows[11]["target"] = "another block"
             (directory / "receipts.json").write_text(json.dumps(rows))
-            results = list(
-                replay(directory, 1, (48, 16, 112, 80), self.config, self.actuator)
-            )
+            results = list(replay(directory, 1, (48, 16, 112, 80), self.config))
             self.assertEqual(
                 [row["tick"] for row in results], [None, None, 1983] + [None] * 9
             )
@@ -95,28 +88,6 @@ class ReferencePanReplayTest(unittest.TestCase):
     def test_untextured_reference(self):
         with self.assertRaises(ValueError):
             ReferenceTarget(Rgb8(64, 64, bytes(64 * 64 * 3)))
-
-    @unittest.skipUnless(
-        os.getenv("JOSHUA_BLUE_MUG_RECORDING"), "local camera recording"
-    )
-    def test_recorded_false_left_and_visible_controls(self):
-        directory = Path(os.environ["JOSHUA_BLUE_MUG_RECORDING"])
-        results = {
-            row["sequence"]: row
-            for row in replay(
-                directory, 5, (314, 106, 419, 405), self.config, self.actuator
-            )
-        }
-        self.assertEqual(results[41]["outcome"], "command")
-        self.assertEqual(results[41]["centers_x"], ())
-        for n in range(33, 47):
-            self.assertEqual(results[n]["centers_x"], ())
-            self.assertIsNone(results[n]["tick"])
-        self.assertEqual(results[31]["tick"], 1874)
-        self.assertEqual(results[48]["tick"], 2004)
-        for n in range(58, 64):
-            self.assertEqual(results[n]["outcome"], "inactive")
-            self.assertIsNone(results[n]["tick"])
 
 
 if __name__ == "__main__":

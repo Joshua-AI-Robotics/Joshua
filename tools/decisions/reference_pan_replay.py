@@ -20,7 +20,11 @@ from ai.inference.motor_policy import (
 )
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from config.proto.config_pb2 import Config
-from tools.decisions.pan_command import TargetObservation, verified_pan_tick
+from tools.decisions.pan_command import (
+    TargetObservation,
+    tracking_actuator,
+    verified_pan_tick,
+)
 from tools.decisions.reference_target import ReferenceTarget
 
 
@@ -107,7 +111,7 @@ def _check_command(row, settings, actuator, identity, frame, centers):
     )
 
 
-def replay(directory, reference_sequence, crop, config, actuator):
+def replay(directory, reference_sequence, crop, config):
     rows = json.loads((directory / "receipts.json").read_text())
     (reference,) = [
         row for row in rows if row["request"]["sequence"] == reference_sequence
@@ -117,6 +121,8 @@ def replay(directory, reference_sequence, crop, config, actuator):
         raise ValueError("Reference requires an active goal and its recorded preset")
     matcher = ReferenceTarget(_image(directory, reference_sequence, crop))
     (model,) = config.ai.models.single_models
+    (question,) = model.decisions_config.policy.questions
+    actuator = tracking_actuator(config, question.joint_name)
     for row in rows:
         identity = RequestId(**row["request"])
         centers = None
@@ -158,17 +164,11 @@ def main():
     parser.add_argument(
         "--preset",
         type=Path,
-        default=root / "config/config_preset/example/decisions_tracking_replay.pbtxt",
+        default=root / "config/config_preset/example/decisions_tracking_hardware.pbtxt",
     )
     args = parser.parse_args()
     config = text_format.Parse(args.preset.read_text(), Config())
-    bus = text_format.Parse(
-        (root / "tools/decisions/testdata/pan_bus.pbtxt").read_text(), Config()
-    )
-    actuator = bus.robot.actions.single_actions[0].actuator
-    for result in replay(
-        args.directory, args.reference_sequence, args.crop, config, actuator
-    ):
+    for result in replay(args.directory, args.reference_sequence, args.crop, config):
         print(json.dumps(result))
 
 

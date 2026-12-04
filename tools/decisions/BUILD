@@ -112,7 +112,6 @@ py_binary(
     name = "reference_pan_replay",
     srcs = ["reference_pan_replay.py"],
     data = [
-        "testdata/pan_bus.pbtxt",
         "//config/config_preset:config_presets",
     ],
     deps = [

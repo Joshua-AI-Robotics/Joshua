@@ -109,7 +109,7 @@ async def serve(args):
                 config = load_tracking_config(
                     args.tracking_preset
                     or repo_root()
-                    / "config/config_preset/example/decisions_tracking_replay.pbtxt"
+                    / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
                 )
 
                 @asynccontextmanager

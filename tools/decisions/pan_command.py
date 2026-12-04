@@ -23,6 +23,17 @@ class TargetObservation:
     centers_x: tuple[float, ...]
 
 
+def tracking_actuator(config, joint_name):
+    actuators = [
+        action.actuator
+        for action in config.robot.actions.single_actions
+        if action.HasField("actuator") and action.actuator.actuator_name == joint_name
+    ]
+    if len(actuators) != 1:
+        raise ValueError("Pan tracking requires one actuator for the tracking joint")
+    return actuators[0]
+
+
 def verified_pan_tick(
     settings, actuator, request, result, observation, latest, now_ns
 ) -> int | None:
