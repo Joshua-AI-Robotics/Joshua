@@ -71,4 +71,5 @@ Boards open real communication links and can enable motors. Follow the root
 
 ## Directory navigation
 
+- [host_gpio/](host_gpio/AGENTS.md)
 - [joshua_wire/](joshua_wire/AGENTS.md)
