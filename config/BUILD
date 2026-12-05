@@ -100,6 +100,7 @@ py_test(
     data = [
         ":joshua_validate_config",
         ":validation_dependency_graph",
+        "//config/config_preset:config_presets",
     ],
 )
 

@@ -81,3 +81,37 @@ pkg_tar(
     package_dir = "joshua_main",
     visibility = ["//visibility:public"],
 )
+
+cc_binary(
+    name = "joshua_stepper",
+    srcs = ["joshua_main.cc"],
+    data = [
+        "//config/config_preset:config_presets",
+        "//ros2:actuator_subscriber",
+        "//ros2:trajectory_publisher",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":simulation_launcher",
+        ":version",
+        "//launcher/node_manager",
+        "//utils:joshua_runtime",
+        "@gflags",
+        "@glog",
+    ],
+)
+
+pkg_tar(
+    name = "joshua_stepper_pkg",
+    srcs = [
+        ":joshua_stepper",
+        "//:VERSION",
+        "//config/config_preset:config_presets",
+        "//ros2:ros2_node_wrapper.sh",
+    ],
+    extension = "tar.gz",
+    include_runfiles = True,
+    mode = "0755",
+    package_dir = "joshua_stepper",
+    visibility = ["//visibility:public"],
+)

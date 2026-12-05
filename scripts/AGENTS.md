@@ -116,6 +116,15 @@ TARGET=//launcher:joshua_main_pkg docker compose run --rm build-u22-x86
 TARGET=//launcher:joshua_main_pkg docker compose run --rm build-u24-arm64
 ```
 
+For a stepper trajectory deployment, `//launcher:joshua_stepper_pkg` packages the
+same launcher source with the actuator subscriber and trajectory publisher. It
+does not pull in model environments. Select this target with `build-u22-arm64`
+or `build-u24-arm64`; the resulting executable is `joshua_stepper`. The target
+uses the existing board and driver factories, including explicitly configured
+[host software STEP/DIR](../robot/board/host_gpio/README.md#software-stepdir-bench-mode).
+The standard archive still requires the
+matching ROS installation and system runtime libraries on the target machine.
+
 ## Development Helpers
 
 The container entrypoint ([docker/entrypoint.sh](../docker/entrypoint.sh), baked into the images) sources the ROS2 environment for every container command, creates mock serial ports when `ENABLE_MOCK_SERIAL_PORTS=true`, then starts the requested command or shell.
