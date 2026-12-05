@@ -179,6 +179,7 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
             content=[{"type": "input_json", "data": {"diameter_mm": 3.0}}],
         )
         self.assertEqual((decision.choice, decision.confidence), ("pass", 0.91))
+        self.assertEqual(decision.probabilities, {"pass": 0.95, "rework": 0.05})
         self.assertEqual(len(self.calls[0]["input"][0]["content"]), 1)
 
     async def test_untrusted_answers(self):

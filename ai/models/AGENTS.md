@@ -14,7 +14,7 @@ base; optional `requirements_lock` adds model-specific packages.
 
 The shared [Decisions client](decisions/client.py) takes caller-supplied evidence,
 a named question and allowed choices with optional descriptions. It returns the
-selection, confidence, provider request ID and token usage. The motor adapter
+selection, confidence, per-choice probabilities, provider request ID and token usage. The motor adapter
 and MCP request router both use this function. Each caller applies its own
 confidence threshold and interprets the answer. See the
 [tracking replay](../../tools/AGENTS.md#camera-head-tracking-replay) for the

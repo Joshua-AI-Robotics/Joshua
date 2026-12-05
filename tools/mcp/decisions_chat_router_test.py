@@ -182,9 +182,9 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 self.route = next(intents)
                 return await self.handle(request)
             target = next(
-                item["data"]["instruction"]
+                item["text"].removeprefix("Operator instruction: ")
                 for item in body["input"][0]["content"]
-                if "instruction" in item.get("data", {})
+                if item["type"] == "input_text"
             )
             self.assertNotIn(target, body["questions"][0]["instructions"])
             received.append(target)

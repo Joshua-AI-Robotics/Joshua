@@ -104,7 +104,9 @@ steady-clock timeline. Real-time playback uses local monotonic elapsed time
 so cancellation and network deadlines continue if RobotTime pauses.
 
 An `operator_goal` question takes an RGB8 `frame`, JSON `goal`, and measured
-joint position. The preset declares bounded increments and no-motion choices.
+joint position. The preset declares bounded increments and no-motion choices
+and can describe the physical effect of each. Frame evidence can carry a text
+description derived from the same pixels.
 A no-motion choice can retain the goal, complete it, or ask for clarification.
 The adapter offers the steps within the current range. The session checks
 freshness and displacement again when the answer arrives. Custom questions

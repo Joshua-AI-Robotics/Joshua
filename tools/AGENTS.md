@@ -91,7 +91,9 @@ The operator supplies the goal through chat in both environments.
   `libegl1` and use `MUJOCO_GL=egl`. Ask “What can you see?”
   or “Keep the red mug near the left edge.” The simulator supplies the camera
   pixels and measured joint angle and applies admitted steps to its pan actuator.
-  The simulated joint reports radians. Run
+  The simulated joint reports radians. Its preset accepts frame decisions at
+  confidence 0.50 with a 450 ms deadline and a 500 ms receipt-age limit.
+  The STS preset requires 0.80 confidence with a 300 ms deadline. Run
   `bazel test //tools/decisions:tracking_simulation_test` in a Docker dev
   shell to exercise a scripted left decision and check that the simulated
   camera turns toward the red mug.
@@ -109,7 +111,11 @@ view can trigger a new classification. The rate limit uses local monotonic time
 in the same domain as policy submission and expiry.
 
 Each request contains the operator's instruction, its initial joint position,
-the current frame and measured position, and the available actions. A change
+the current frame and measured position, and the available actions. The camera
+demo also summarizes the area and mean horizontal position of each hue in a
+thumbnail of that frame. Multiple objects can contribute to one hue. Decisions
+uses the original image to identify the subject and the operator’s instruction
+to choose the action. A change
 of goal cancels pending decisions. A hold keeps the goal active. Completion
 and requests for clarification release it. The model supplies visual judgment.
 

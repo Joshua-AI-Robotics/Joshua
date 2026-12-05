@@ -240,7 +240,11 @@ class DecisionsRequests:
             return report
 
     async def classify(self, text, report, replay, history):
-        name = "operator_intent_" + report["turn_id"]
+        name = (
+            "operator_intent"
+            if self.goals is not None
+            else "operator_intent_" + report["turn_id"]
+        )
         routes = dict(ROUTES)
         if self.observer is None:
             del routes["status"]
@@ -256,17 +260,26 @@ class DecisionsRequests:
             context["active_goal"] = (
                 self.goals.replay.goal if self.goals.replay else None
             )
-            instructions += (
-                " Assess feasibility using only the supplied observations and actions. "
-                "Decline unavailable tasks. Ask for clarification "
-                "if a goal is ambiguous. A request to cease motion takes precedence."
+            instructions = (
+                "Classify the current operator message. Which offered capability does "
+                "the operator request? An ongoing instruction starts a goal. A request "
+                "for information about this image observes it. Choose stop_goal when "
+                "asked to stop moving. Use history to resolve references. Choose "
+                "clarify when a necessary detail is missing and unsupported for "
+                "actions the configured robot cannot perform."
             )
             routes.update(
-                observe="Inspect the current image and measured joint without moving.",
-                set_goal="Start or replace a goal requiring repeated steps.",
-                act_once="Perform at most one bounded movement for this request.",
-                stop_goal="End the current goal and stop issuing actions.",
-                goal_status="Report the current goal or its latest outcome.",
+                observe=(
+                    "Questions about what the camera currently sees or the joint "
+                    "currently measures."
+                ),
+                set_goal=(
+                    "Start or change continuous tracking, monitoring, framing, "
+                    "or another ongoing task."
+                ),
+                act_once="Perform one deliberate movement of the head.",
+                stop_goal="Stop, cancel, end or suspend the active goal.",
+                goal_status="Report progress or the latest outcome of a goal.",
             )
         if replay is not None:
             routes["scene"] = (
@@ -317,6 +330,7 @@ class DecisionsRequests:
             "request_id": decision.request_id,
             "tokens": decision.tokens.get("total_tokens"),
             "candidate": decision.choice,
+            "probabilities": decision.probabilities,
             "confidence": decision.confidence,
         }
         route = decision.choice

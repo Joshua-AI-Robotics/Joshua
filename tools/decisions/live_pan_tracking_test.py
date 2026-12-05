@@ -73,8 +73,16 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         async def answer(request):
             body = json.loads(request.content)
             content = body["input"][0]["content"]
-            capabilities = content[-1]["data"]["capabilities"]
-            self.assertEqual(content[3]["data"]["instruction"], tracker.goal)
+            capabilities = content[0]["data"]
+            self.assertEqual(
+                content[1]["text"], "Operator instruction: " + tracker.goal
+            )
+            options = {
+                c["value"]: c["description"] for c in body["questions"][0]["choices"]
+            }
+            self.assertEqual(
+                options["pan_left"], tracker.question.choices[0].description
+            )
             if len(calls) == 4:
                 self.assertNotIn("pan_right", capabilities["actions"])
                 self.assertNotIn(
@@ -87,6 +95,17 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 io.BytesIO(base64.b64decode(image.split(",")[1]))
             ) as decoded:
                 calls.append(decoded.convert("RGB").tobytes())
+            summary = content[-1]["text"]
+            if len(calls) == 1:
+                self.assertIn(
+                    "green pixels average 50% from the left edge (center", summary
+                )
+            elif len(calls) == 5:
+                self.assertIn(
+                    "green pixels average 90% from the left edge (right", summary
+                )
+            else:
+                self.assertNotIn("green pixels", summary)
             choice = choices[len(calls) - 1]
             result = dict(trace["events"][3]["answer"], choice=choice)
             result["probabilities"] = [

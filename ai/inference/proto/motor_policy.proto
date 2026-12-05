@@ -84,6 +84,7 @@ message MotorPolicy {
 
   message Choice {
     string label = 1;
+    string description = 5;
     oneof outcome {
       NoCommand no_command = 2;
       // Absolute target in the joint's unit and inclusive limits.

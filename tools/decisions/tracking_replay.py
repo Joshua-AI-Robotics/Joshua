@@ -44,7 +44,51 @@ def _packet(record, kind, clock_id):
     return packet
 
 
-def _rgb(image):
+def _frame_description(image):
+    hues = (
+        "red",
+        "orange",
+        "yellow",
+        "yellow-green",
+        "green",
+        "spring green",
+        "cyan",
+        "azure",
+        "blue",
+        "violet",
+        "magenta",
+        "rose",
+    )
+    width, height = min(image.width, 120), min(image.height, 80)
+    thumbnail = image.resize((width, height)).convert("HSV")
+    counts = {}
+    offsets = {}
+    for index, (hue, saturation, value) in enumerate(thumbnail.getdata()):
+        color = (
+            hues[((hue * 12 + 128) // 256) % 12]
+            if saturation >= 56 and value >= 12
+            else "neutral"
+        )
+        counts[color] = counts.get(color, 0) + 1
+        offsets[color] = offsets.get(color, 0) + index % width + 0.5
+    measurements = []
+    for color, count in sorted(counts.items()):
+        area = count / (width * height)
+        if area < 0.001:
+            continue
+        x = round(offsets[color] / count / width, 2)
+        region = "left" if x < 0.45 else "right" if x > 0.55 else "center"
+        measurements.append(
+            f"{color} pixels average {round(100 * x)}% from the left edge "
+            f"({region}, {area:.1%} of the frame)"
+        )
+    return (
+        "Current camera measurements (pixel colors, not object detections): "
+        + "; ".join(measurements)
+    )
+
+
+def _rgb(image, *, describe=False):
     if image.encoding not in ("bgr8", "rgb8") or image.channels != 3:
         raise ValueError("Replay requires a three-channel rgb8 or bgr8 frame")
     if (
@@ -59,7 +103,12 @@ def _rgb(image):
         "raw",
         "BGR" if image.encoding == "bgr8" else "RGB",
     ) as decoded:
-        return Rgb8(image.width, image.height, decoded.tobytes())
+        return Rgb8(
+            image.width,
+            image.height,
+            decoded.tobytes(),
+            _frame_description(decoded) if describe else "",
+        )
 
 
 def _sample_id(packet):
@@ -294,7 +343,7 @@ class TrackingReplay:
             row.update(result_ns=self.now(), outcome="invalid_evidence")
             return
         try:
-            pixels = _rgb(packet.image)
+            pixels = _rgb(packet.image, describe=self.operator_goal)
         except ValueError:
             row.update(result_ns=self.now(), outcome="invalid_evidence")
             return

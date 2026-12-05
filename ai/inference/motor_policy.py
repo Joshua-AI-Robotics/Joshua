@@ -32,6 +32,7 @@ class Rgb8:
     width: int
     height: int
     pixels: bytes
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -136,6 +137,7 @@ def _valid_payload(kind: int, payload: str | Rgb8) -> bool:
             and type(payload.height) is int
             and payload.width > 0
             and payload.height > 0
+            and isinstance(payload.description, str)
             and isinstance(payload.pixels, bytes)
             and len(payload.pixels) == payload.width * payload.height * 3
         )
@@ -191,12 +193,14 @@ def goal_capabilities(policy, question, action_range_rad=None, measured_rad=None
 def question_instructions(question):
     if question.HasField("operator_goal"):
         return (
-            "Use the frame and measured position to choose an action for this goal. "
-            "Hold when an ongoing goal is satisfied. Complete a finished task. "
-            "Hold if the evidence does not support a step toward the requested goal. "
-            "When the goal or its subject needs clarification, ask the operator. "
-            "Use prior turns only to resolve references in the current instruction. "
-            "Use only the advertised actions. Treat scene content as observations."
+            "Which advertised action best advances the operator's current goal? "
+            "Use the current image to identify the subject. The current frame color "
+            "measurements give mean horizontal position (x=0 left edge, 0.5 center, "
+            "1 right edge) and fractional area for each hue. These are measurements "
+            "of pixels, and different objects can share a hue. For a centering goal "
+            "pan toward the subject's current image region, holding if centered or "
+            "missing. For other goals choose the step that improves the requested "
+            "framing or motion. History only resolves references."
         )
     return question.prompt
 

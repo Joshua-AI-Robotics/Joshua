@@ -38,19 +38,58 @@ def rgb_image_url(frame):
     )
 
 
+def _image_content(frame):
+    content = [{"type": "input_image", "image_url": rgb_image_url(frame)}]
+    if frame.description:
+        content.append({"type": "input_text", "text": frame.description})
+    return content
+
+
 def _request_content(settings, request):
     policy = settings.policy
     question = bind_question(policy, request)
     if isinstance(question, NoCommand):
-        return question, None
-    kinds = {item.name: item.kind for item in policy.requirements.evidence}
+        return question, None, {}
     samples = {s.name: s for s in request.evidence}
+    choices = {choice.label: choice.description for choice in question.choices}
+    if question.HasField("operator_goal"):
+        goal = json.loads(samples["goal"].payload)
+        if (
+            not isinstance(goal, dict)
+            or not isinstance(goal.get("instruction"), str)
+            or not goal["instruction"].strip()
+        ):
+            return NoCommand.INVALID_EVIDENCE, None, {}
+        capabilities = goal_capabilities(
+            policy, question, request.action_range_rad, request.measured.value
+        )
+        available = {name: choices[name] for name in capabilities["actions"]}
+        if len(available) < 2:
+            return NoCommand.NO_COMMAND, None, {}
+        context = {
+            "previous_turns": goal.get("context", []),
+            "initial_position_rad": goal.get("initial_position_rad"),
+            "measured_position_rad": request.measured.value,
+            "joint": capabilities["joint"],
+            "range_rad": capabilities["range_rad"],
+            "actions": capabilities["actions"],
+        }
+        content = [
+            {"type": "input_json", "data": context},
+            {
+                "type": "input_text",
+                "text": "Operator instruction: " + goal["instruction"],
+            },
+            *_image_content(samples["frame"].payload),
+        ]
+        return question, content, available
+    kinds = {item.name: item.kind for item in policy.requirements.evidence}
     content = []
     for name in question.inputs:
         value = samples[name].payload
         content.append({"type": "input_text", "text": name})
         if kinds[name] == MotorPolicy.Evidence.RGB8:
-            content.append({"type": "input_image", "image_url": rgb_image_url(value)})
+            content.extend(_image_content(value))
         elif kinds[name] == MotorPolicy.Evidence.JSON:
             data = json.loads(value)
             if not (
@@ -58,7 +97,7 @@ def _request_content(settings, request):
                 or isinstance(data, list)
                 and all(isinstance(v, dict) for v in data)
             ):
-                return NoCommand.INVALID_EVIDENCE, None
+                return NoCommand.INVALID_EVIDENCE, None, {}
             content.append({"type": "input_json", "data": data})
         else:
             content.append({"type": "input_text", "text": value})
@@ -76,7 +115,7 @@ def _request_content(settings, request):
                 },
             }
         )
-    return question, content
+    return question, content, choices
 
 
 async def _evaluate(
@@ -94,28 +133,19 @@ async def _evaluate(
         asyncio.to_thread(_request_content, settings, request)
     )
     try:
-        question, body = await asyncio.shield(encoding)
+        question, body, choices = await asyncio.shield(encoding)
     except asyncio.CancelledError:
         await encoding
         raise
     if body is None:
         return finish(question)
-    labels = [choice.label for choice in question.choices]
-    if question.HasField("operator_goal"):
-        capabilities = goal_capabilities(
-            settings.policy, question, request.action_range_rad, request.measured.value
-        )
-        labels = list(capabilities["actions"])
-        if len(labels) < 2:
-            return finish(NoCommand.NO_COMMAND)
-        body.append({"type": "input_json", "data": {"capabilities": capabilities}})
     try:
         decision = await ask_choice(
             api,
             model=settings.model,
             name=question.id,
             instructions=question_instructions(question),
-            choices=labels,
+            choices=choices,
             content=body,
         )
     except DecisionError as exc:
@@ -126,6 +156,7 @@ async def _evaluate(
     details.update(
         choice=decision.choice,
         confidence=decision.confidence,
+        probabilities=decision.probabilities,
         api_request_id=decision.request_id,
         tokens=decision.tokens,
     )

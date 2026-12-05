@@ -21,6 +21,7 @@ class Decision:
     confidence: float
     request_id: str | None
     tokens: dict
+    probabilities: dict[str, float]
 
 
 async def ask_choice(api, *, model, name, instructions, choices, content):
@@ -86,4 +87,10 @@ async def ask_choice(api, *, model, name, instructions, choices, content):
         choice = decode_choice(name, labels, answer, threshold=0)
     except ValueError as exc:
         raise DecisionError(str(exc), request_id, tokens) from exc
-    return Decision(choice, answer["confidence"], request_id, tokens)
+    return Decision(
+        choice,
+        answer["confidence"],
+        request_id,
+        tokens,
+        {item["value"]: item["probability"] for item in answer["probabilities"]},
+    )
