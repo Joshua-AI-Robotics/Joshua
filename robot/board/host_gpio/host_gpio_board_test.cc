@@ -1,16 +1,24 @@
 #include "robot/board/host_gpio/host_gpio_board.h"
 
+#include <algorithm>
+#include <cmath>
+#include <condition_variable>
+#include <mutex>
 #include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "utils/joshua_runtime.h"
 
 namespace robot::board {
 namespace {
 struct State {
+  std::mutex mutex;
+  std::condition_variable changed;
   std::vector<std::string> events;
   int fail_request = -1;
   bool fail_write = false;
+  std::string fail_write_pin;
   bool fail_platform = false;
   int requests = 0;
 };
@@ -19,14 +27,19 @@ class Line final : public GpioLine {
   Line(std::shared_ptr<State> state, std::string name, bool value)
       : state_(std::move(state)), name_(std::move(name)), value_(value) {}
   ~Line() override {
+    std::lock_guard<std::mutex> lock(state_->mutex);
     state_->events.push_back("release " + name_);
   }
   absl::StatusOr<bool> Read() override {
+    std::lock_guard<std::mutex> lock(state_->mutex);
     return value_;
   }
   absl::Status Write(bool value) override {
+    std::lock_guard<std::mutex> lock(state_->mutex);
     state_->events.push_back("write " + name_ + (value ? " 1" : " 0"));
-    if (state_->fail_write) return absl::UnavailableError("disconnected");
+    state_->changed.notify_all();
+    if (state_->fail_write || state_->fail_write_pin == name_)
+      return absl::UnavailableError("disconnected");
     value_ = value;
     return absl::OkStatus();
   }
@@ -44,6 +57,7 @@ class Backend final : public GpioBackend {
     return absl::OkStatus();
   }
   absl::StatusOr<std::unique_ptr<GpioLine>> Request(const PinResource& pin) override {
+    std::lock_guard<std::mutex> lock(state->mutex);
     if (state->requests++ == state->fail_request) return absl::AlreadyExistsError("busy");
     state->events.push_back("acquire " + pin.config.name());
     return std::unique_ptr<GpioLine>(
@@ -147,6 +161,141 @@ TEST(HostGpioBoardTest, IoFailureLatchesAndDestructorReleasesOtherPins) {
   }
   EXPECT_FALSE(retained->Read().ok());
   EXPECT_EQ(backend->state->events.back(), "release relay");
+}
+
+Board MotorConfig() {
+  Board b;
+  b.set_name("host_motor");
+  b.set_board_type(HOST_GPIO);
+  auto* host = b.mutable_host_gpio_config();
+  host->set_profile_id("raspberrypi/pi5");
+  host->set_profile_version(1);
+  host->mutable_software_step_dir()->set_direction_setup_us(1000);
+  host->mutable_software_step_dir()->set_maximum_lateness_us(50000);
+  auto* channel = b.add_channels();
+  channel->set_index(7);
+  channel->set_drive(STEP_DIR);
+  channel->mutable_step_dir()->set_max_pulse_rate_hz(100);
+  channel->mutable_step_dir()->set_step_pulse_width_us(1000);
+  channel->mutable_step_dir()->set_enable_active_low(true);
+  channel->mutable_step_dir_wiring()->mutable_enable()->set_header_pin(15);
+  channel->mutable_step_dir_wiring()->mutable_step()->set_header_pin(11);
+  channel->mutable_step_dir_wiring()->mutable_direction()->set_header_pin(13);
+  return b;
+}
+
+TEST(HostGpioBoardTest, OwnsMotorPinsAndWorkerAndInvalidatesRetainedChannel) {
+  auto backend = std::make_shared<Backend>();
+  HostGpioBoard board(backend);
+  ASSERT_TRUE(board.Init(MotorConfig()).ok());
+  ASSERT_EQ(backend->state->events.front(), "acquire $stepdir.7.enable");
+  EXPECT_FALSE(board.OpenDigitalPin("$stepdir.7.step").ok());
+  auto channel = board.OpenChannel(7);
+  ASSERT_TRUE(channel.ok());
+  EXPECT_EQ(channel->get(), board.OpenChannel(7)->get());
+  EXPECT_FALSE(board.OpenChannel(0).ok());
+  ASSERT_TRUE((*channel)->Enable().ok());
+  ASSERT_TRUE((*channel)->SetTarget(TargetMode::kPosition, 0).ok());
+  ASSERT_TRUE((*channel)->ReadFeedback().ok());
+  ASSERT_TRUE(board.Teardown().ok());
+  EXPECT_FALSE((*channel)->Enable().ok());
+  EXPECT_FALSE((*channel)->SetTarget(TargetMode::kPosition, 10).ok());
+  EXPECT_FALSE((*channel)->ReadFeedback().ok());
+  EXPECT_TRUE(board.Teardown().ok());
+}
+
+TEST(HostGpioBoardTest, InvalidMotorTimingNeverAcquiresAnyPin) {
+  auto backend = std::make_shared<Backend>();
+  HostGpioBoard board(backend);
+  auto config = MotorConfig();
+  config.mutable_channels(0)->mutable_step_dir()->set_max_pulse_rate_hz(4000);
+  EXPECT_FALSE(board.Init(config).ok());
+  EXPECT_EQ(backend->state->requests, 0);
+}
+
+TEST(HostGpioBoardTest, PositionTargetsReachWorkerAndProduceOnlyRequestedRisingEdges) {
+  auto backend = std::make_shared<Backend>();
+  auto config = MotorConfig();
+  config.mutable_host_gpio_config()->mutable_software_step_dir()->set_maximum_lateness_us(1000000);
+  HostGpioBoard board(backend);
+  ASSERT_TRUE(board.Init(config).ok());
+  auto channel = board.OpenChannel(7);
+  ASSERT_TRUE(channel.ok());
+  ASSERT_TRUE((*channel)->Enable().ok());
+  ASSERT_TRUE((*channel)->SetTarget(TargetMode::kPosition, 3).ok());
+  {
+    std::unique_lock<std::mutex> lock(backend->state->mutex);
+    ASSERT_TRUE(backend->state->changed.wait_for(lock, std::chrono::seconds(2), [&] {
+      return std::count(backend->state->events.begin(),
+                        backend->state->events.end(),
+                        "write $stepdir.7.step 1") == 3;
+    }));
+  }
+  auto feedback = (*channel)->ReadFeedback();
+  ASSERT_TRUE(feedback.ok());
+  EXPECT_EQ(feedback->position, 3);
+  EXPECT_FALSE(feedback->velocity_valid);
+  ASSERT_TRUE(board.Teardown().ok());
+  EXPECT_EQ(
+      std::count(
+          backend->state->events.begin(), backend->state->events.end(), "write $stepdir.7.step 1"),
+      3);
+}
+
+TEST(HostGpioBoardTest, MultipleMotorWorkersAndPartialStartupKeepOutputsDisabled) {
+  auto backend = std::make_shared<Backend>();
+  auto config = MotorConfig();
+  auto* second = config.add_channels();
+  *second = config.channels(0);
+  second->set_index(8);
+  second->mutable_step_dir_wiring()->mutable_enable()->set_header_pin(22);
+  second->mutable_step_dir_wiring()->mutable_step()->set_header_pin(16);
+  second->mutable_step_dir_wiring()->mutable_direction()->set_header_pin(18);
+  HostGpioBoard board(backend);
+  ASSERT_TRUE(board.Init(config).ok());
+  auto a = board.OpenChannel(7);
+  auto b = board.OpenChannel(8);
+  ASSERT_TRUE(a.ok());
+  ASSERT_TRUE(b.ok());
+  ASSERT_TRUE((*a)->Enable().ok());
+  ASSERT_TRUE((*b)->Enable().ok());
+  ASSERT_TRUE(board.EmergencyStop().ok());
+  EXPECT_FALSE((*a)->Enable().ok());
+  EXPECT_FALSE((*b)->Enable().ok());
+  backend = std::make_shared<Backend>();
+  backend->state->fail_request = 4;
+  HostGpioBoard failed(backend);
+  EXPECT_FALSE(failed.Init(config).ok());
+  EXPECT_EQ(backend->state->events.back(), "release $stepdir.7.enable");
+}
+
+TEST(HostGpioBoardTest, WorkerFailureRequestsShutdownAndRetainsUncertainEdgeFault) {
+  auto backend = std::make_shared<Backend>();
+  auto config = MotorConfig();
+  HostGpioBoard board(backend);
+  ASSERT_TRUE(board.Init(config).ok());
+  auto channel = board.OpenChannel(7);
+  ASSERT_TRUE(channel.ok());
+  ASSERT_TRUE((*channel)->Enable().ok());
+  {
+    std::lock_guard<std::mutex> lock(backend->state->mutex);
+    backend->state->fail_write_pin = "$stepdir.7.step";
+  }
+  ASSERT_TRUE((*channel)->SetTarget(TargetMode::kPosition, 2).ok());
+  {
+    std::unique_lock<std::mutex> lock(backend->state->mutex);
+    ASSERT_TRUE(backend->state->changed.wait_for(lock, std::chrono::seconds(2), [&] {
+      return std::find(backend->state->events.begin(),
+                       backend->state->events.end(),
+                       "release $stepdir.7.step") != backend->state->events.end();
+    }));
+  }
+  EXPECT_EQ((*channel)->ReadFeedback().status().code(), absl::StatusCode::kUnknown);
+  EXPECT_EQ((*channel)->Enable().code(), absl::StatusCode::kUnknown);
+  EXPECT_EQ(board.Teardown().code(), absl::StatusCode::kUnknown);
+  EXPECT_EQ(board.Teardown().code(), absl::StatusCode::kUnknown);
+  EXPECT_TRUE(joshua::ShutdownRequested());
+  EXPECT_EQ((*channel)->SetTarget(TargetMode::kPosition, 0).code(), absl::StatusCode::kUnknown);
 }
 }  // namespace
 }  // namespace robot::board

@@ -824,5 +824,117 @@ TEST(ConfigGpioValidationTest, RejectsGpioConfigOnAnotherBoardType) {
   b->mutable_host_gpio_config();
   EXPECT_FALSE(ValidateConfig(c).ok());
 }
+
+Config HostMotorConfig() {
+  Config config;
+  auto* board = config.mutable_robot()->add_boards();
+  board->set_name("host_stepper");
+  board->set_board_type(robot::board::HOST_GPIO);
+  auto* host = board->mutable_host_gpio_config();
+  host->set_profile_id("raspberrypi/pi5");
+  host->set_profile_version(1);
+  host->mutable_software_step_dir()->set_direction_setup_us(1000);
+  host->mutable_software_step_dir()->set_maximum_lateness_us(50000);
+  auto* channel = board->add_channels();
+  channel->set_drive(robot::board::STEP_DIR);
+  channel->mutable_step_dir()->set_max_pulse_rate_hz(100);
+  channel->mutable_step_dir()->set_step_pulse_width_us(1000);
+  channel->mutable_step_dir_wiring()->mutable_step()->set_header_pin(11);
+  channel->mutable_step_dir_wiring()->mutable_direction()->set_header_pin(13);
+  channel->mutable_step_dir_wiring()->mutable_enable()->set_header_pin(15);
+  return config;
+}
+
+TEST(ConfigGpioValidationTest, ValidatesExplicitHostMotorTimingWithoutHardware) {
+  const auto valid = HostMotorConfig();
+  ASSERT_TRUE(ValidateConfig(valid).ok());
+  for (uint32_t rate : {0u, 4001u, 4294967295u}) {
+    auto config = valid;
+    config.mutable_robot()
+        ->mutable_boards(0)
+        ->mutable_channels(0)
+        ->mutable_step_dir()
+        ->set_max_pulse_rate_hz(rate);
+    EXPECT_FALSE(ValidateConfig(config).ok()) << rate;
+  }
+  for (uint32_t width : {0u, 19u, 5001u}) {
+    auto config = valid;
+    config.mutable_robot()
+        ->mutable_boards(0)
+        ->mutable_channels(0)
+        ->mutable_step_dir()
+        ->set_step_pulse_width_us(width);
+    EXPECT_FALSE(ValidateConfig(config).ok()) << width;
+  }
+  for (uint32_t width : {20u, 1000u, 5000u}) {
+    auto config = valid;
+    config.mutable_robot()
+        ->mutable_boards(0)
+        ->mutable_channels(0)
+        ->mutable_step_dir()
+        ->set_step_pulse_width_us(width);
+    EXPECT_TRUE(ValidateConfig(config).ok()) << width;
+  }
+  for (uint32_t value : {0u, 19u, 1000001u}) {
+    auto config = valid;
+    config.mutable_robot()
+        ->mutable_boards(0)
+        ->mutable_host_gpio_config()
+        ->mutable_software_step_dir()
+        ->set_direction_setup_us(value);
+    EXPECT_FALSE(ValidateConfig(config).ok()) << value;
+  }
+  for (uint32_t value : {0u, 999u, 1000001u}) {
+    auto config = valid;
+    config.mutable_robot()
+        ->mutable_boards(0)
+        ->mutable_host_gpio_config()
+        ->mutable_software_step_dir()
+        ->set_maximum_lateness_us(value);
+    EXPECT_FALSE(ValidateConfig(config).ok()) << value;
+  }
+  auto fast = valid;
+  auto* fast_channel = fast.mutable_robot()->mutable_boards(0)->mutable_channels(0);
+  fast_channel->mutable_step_dir()->set_max_pulse_rate_hz(4000);
+  fast_channel->mutable_step_dir()->set_step_pulse_width_us(20);
+  fast.mutable_robot()
+      ->mutable_boards(0)
+      ->mutable_host_gpio_config()
+      ->mutable_software_step_dir()
+      ->set_direction_setup_us(20);
+  EXPECT_TRUE(ValidateConfig(fast).ok());
+  fast_channel->mutable_step_dir()->set_step_pulse_width_us(125);
+  EXPECT_TRUE(ValidateConfig(fast).ok());
+  fast_channel->mutable_step_dir()->set_step_pulse_width_us(126);
+  EXPECT_FALSE(ValidateConfig(fast).ok());
+  auto missing = valid;
+  missing.mutable_robot()->mutable_boards(0)->mutable_host_gpio_config()->clear_software_step_dir();
+  EXPECT_FALSE(ValidateConfig(missing).ok());
+}
+
+TEST(ConfigGpioValidationTest, HostMotorPinsConflictWithDigitalPinsAndOtherBoards) {
+  auto config = HostMotorConfig();
+  auto* pin = config.mutable_robot()->mutable_boards(0)->mutable_host_gpio_config()->add_pins();
+  pin->set_name("lamp");
+  pin->set_purpose("status lamp");
+  pin->mutable_pin()->set_signal("J8.GPIO17");
+  pin->set_direction(robot::board::DIGITAL_OUTPUT);
+  pin->set_initial_value(false);
+  pin->set_shutdown_value(false);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  config = HostMotorConfig();
+  auto copy = config.robot().boards(0);
+  copy.set_name("another_board");
+  *config.mutable_robot()->add_boards() = copy;
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  config = HostMotorConfig();
+  config.mutable_robot()
+      ->mutable_boards(0)
+      ->mutable_channels(0)
+      ->mutable_step_dir_wiring()
+      ->mutable_step()
+      ->set_header_pin(1);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+}
 }  // namespace
 }  // namespace config
