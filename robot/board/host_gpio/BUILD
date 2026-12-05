@@ -46,6 +46,27 @@ cc_test(
     ],
 )
 
+cc_library(
+    name = "host_step_dir",
+    srcs = ["host_step_dir.cc"],
+    hdrs = ["host_step_dir.h"],
+    deps = [
+        "//robot/board/interfaces:board_interfaces",
+        "//robot/board/pin:pin_resource",
+        "//utils:joshua_runtime",
+        "//utils:status_macros",
+    ],
+)
+
+cc_test(
+    name = "host_step_dir_test",
+    srcs = ["host_step_dir_test.cc"],
+    deps = [
+        ":host_step_dir",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_test(
     name = "linux_gpio_backend_test",
     srcs = ["linux_gpio_backend_test.cc"],

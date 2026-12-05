@@ -77,8 +77,7 @@ message PwmConfig {
 }
 
 message HostGpioConfig {
-  // Legacy motor-channel shape, retained for diagnostics. HOST_GPIO uses
-  // Board.host_gpio_config and rejects motor channels until a pulse backend exists.
+  // Legacy numeric motor wiring. Pin-source host channels use step_dir_wiring.
   string gpio_chip = 1;      // e.g. "/dev/gpiochip0"
   repeated uint32 pins = 2;  // Pin group on the host header.
 }
@@ -135,6 +134,14 @@ message HostGpioBoardConfig {
   uint32 profile_version = 2;  // Exact immutable catalog version, currently 1.
   repeated DigitalPinConfig pins = 3;
   string lease_directory = 4;  // Default /run/lock/joshua; share across containers.
+  HostSoftwareStepDirConfig software_step_dir = 5;
+}
+
+message HostSoftwareStepDirConfig {
+  // Local elapsed time, also used for direction hold; at least 20 us.
+  uint32 direction_setup_us = 1;
+  // Observed lateness faults the channel; this is not a physical stop deadline.
+  uint32 maximum_lateness_us = 2;
 }
 
 // One motor slot on one board. Both wiring facts (e.g. StepDirConfig's
