@@ -85,10 +85,15 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
         joint = question.joint_name
         camera = engine.data.camera(config.simulation.offscreen.camera_name)
         mug = engine.data.body("red_mug")
+        viewport = config.simulation.offscreen
+        vertical_fov = np.deg2rad(engine.model.camera(viewport.camera_name).fovy.item())
+        focal_length_widths = viewport.height / (
+            2 * viewport.width * np.tan(vertical_fov / 2)
+        )
 
         def horizontal_offset():
             relative = camera.xmat.reshape(3, 3).T @ (mug.xpos - camera.xpos)
-            return relative[0] / -relative[2]
+            return focal_length_widths * relative[0] / -relative[2]
 
         initial = horizontal_offset()
         self.assertLess(initial, 0)
@@ -119,10 +124,12 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(decision["goal"], goal)
                 engine.set_ctrl(actuator, decision["command_rad"])
                 engine.step(round(0.5 / engine.timestep))
+                offset = horizontal_offset()
+                self.assertAlmostEqual(abs(offset - initial), 0.10, delta=0.015)
                 if closer:
-                    self.assertLess(abs(horizontal_offset()), abs(initial))
+                    self.assertLess(abs(offset), abs(initial))
                 else:
-                    self.assertLess(horizontal_offset(), initial)
+                    self.assertLess(offset, initial)
 
 
 if __name__ == "__main__":

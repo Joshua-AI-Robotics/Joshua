@@ -41,9 +41,21 @@ ai {
             inputs: "frame"
             inputs: "goal"
             joint_name: "pan"
-            choices { label: "pan_left" description: "Rotate the camera left. Stationary objects shift right in the image. For centering, use when the subject is left of center." position_delta: -0.1 }
-            choices { label: "pan_right" description: "Rotate the camera right. Stationary objects shift left in the image. For centering, use when the subject is right of center." position_delta: 0.1 }
-            choices { label: "hold" description: "Keep the camera still and the goal active when the requested framing is satisfied or the subject is missing." no_command {} }
+            choices {
+              label: "pan_left"
+              description: "Move the camera one step left. For centering, choose this when you can identify the requested object in the current image and its midpoint is below 45% from the left edge. For other framing, choose it when shifting the object right by about 10% of the image width helps."
+              position_delta: -0.1
+            }
+            choices {
+              label: "pan_right"
+              description: "Move the camera one step right. For centering, choose this when you can identify the requested object in the current image and its midpoint is above 55% from the left edge. For other framing, choose it when shifting the object left by about 10% of the image width helps."
+              position_delta: 0.1
+            }
+            choices {
+              label: "hold"
+              description: "Keep observing at the current angle when the requested object is absent, its identity or position is uncertain, or neither step would improve the requested framing. For centering, hold within 45% to 55% of the image width."
+              no_command {}
+            }
             choices { label: "finished" description: "End a completed one-time task." no_command { goal_effect: COMPLETE_GOAL } }
             choices { label: "ask_operator" description: "Pause for clarification when the instruction or subject is ambiguous." no_command { goal_effect: ASK_OPERATOR } }
           }

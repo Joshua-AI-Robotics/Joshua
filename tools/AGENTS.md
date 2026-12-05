@@ -91,6 +91,9 @@ The operator supplies the goal through chat in both environments.
   `libegl1` and use `MUJOCO_GL=egl`. Ask “What can you see?”
   or “Keep the red mug near the left edge.” The simulator supplies the camera
   pixels and measured joint angle and applies admitted steps to its pan actuator.
+  Near the center of this simulated camera, a 0.1 rad pan shifts a stationary
+  subject by about 10% of the image width. The preset describes that shift
+  and asks Decisions to hold within half a step of the center for centering goals.
   The simulated joint reports radians. Its preset accepts chat routes at confidence 0.70 and frame decisions at
   confidence 0.50 with a 450 ms deadline and a 500 ms receipt-age limit.
   The STS preset requires 0.80 confidence with a 300 ms deadline. Run
