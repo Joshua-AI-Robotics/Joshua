@@ -234,22 +234,31 @@ ros2_cpp_binary(
 py_library(
     name = "decisions_request",
     srcs = ["decisions_chat_router.py"],
-    deps = ["//ai/models/decisions:client"] + model_requirement("decisions", "openai"),
+    deps = [
+        "//ai/models/decisions:adapter",
+        "//ai/models/decisions:client",
+    ] + model_requirement("decisions", "openai"),
 )
 
 py_library(
-    name = "tracking_chat",
-    srcs = ["tracking_chat.py"],
+    name = "goal_chat",
+    srcs = ["goal_chat.py"],
+    visibility = ["//tools/decisions:__pkg__"],
+    deps = [
+        "//ai/inference:motor_policy",
+        "//tools/decisions:pan_command",
+    ],
 )
 
 py_binary(
     name = "decisions_server",
     srcs = ["decisions_server.py"],
+    visibility = ["//tools/decisions:__pkg__"],
     deps = [
         ":config_validation_lib",
         ":decisions_request",
+        ":goal_chat",
         ":head_replay",
-        ":tracking_chat",
         "//ai/inference:manifest",
         "//tools/decisions:bag",
         "//tools/decisions:head_replay",
@@ -275,8 +284,8 @@ py_test(
     deps = [
         ":decisions_request",
         ":decisions_server",
+        ":goal_chat",
         ":head_replay",
-        ":tracking_chat",
         "//ai/inference:manifest",
         "//ai/models/decisions:client",
         "//tools/decisions:head_replay",

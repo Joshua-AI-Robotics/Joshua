@@ -24,11 +24,11 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.root = Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"]
 
-    def inputs(self):
+    def inputs(self, mode="simulation"):
         config = text_format.Parse(
             (
                 self.root
-                / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
+                / f"config/config_preset/example/decisions_tracking_{mode}.pbtxt"
             ).read_text(),
             Config(),
         )
@@ -36,6 +36,29 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             (self.root / "tools/decisions/tracking_trace.json").read_text()
         )
         return config, trace
+
+    async def test_single_step_and_terminal_choices_invalidate_later_frames(self):
+        for choice, once, reason in (
+            ("pan_left", True, "single_step_finished"),
+            ("hold", True, "single_step_finished"),
+            ("finished", False, "goal_complete"),
+            ("ask_operator", False, "clarification_required"),
+        ):
+            with self.subTest(choice=choice):
+                config, trace = self.inputs()
+                trace["events"] = trace["events"][:5]
+                answer = trace["events"][3]["answer"]
+                answer["choice"] = choice
+                for item in answer["probabilities"]:
+                    item["probability"] = float(item["value"] == choice)
+                replay = TrackingReplay(config, trace)
+                replay.set_goal(trace["goal"], single_step=once)
+                first, later = await replay.run()
+                self.assertEqual(first["decision"]["choice"], choice)
+                self.assertEqual(first["command_rad"] is not None, choice == "pan_left")
+                self.assertEqual(later["outcome"], "inactive")
+                self.assertIsNone(replay.goal)
+                self.assertEqual(replay.last_goal_outcome, reason)
 
     async def test_timed_playback_uses_provider_answer_and_newest_feedback(self):
         config, trace = self.inputs()
@@ -51,9 +74,9 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             calls.append(json.loads(request.content))
             while tracker.latest.id.sequence == 1:
                 await asyncio.sleep(0.001)
-            answer = dict(scripted_reply["answer"], choice="target_right")
+            answer = dict(scripted_reply["answer"], choice="pan_right")
             for entry in answer["probabilities"]:
-                entry["probability"] = float(entry["value"] == "target_right")
+                entry["probability"] = float(entry["value"] == "pan_right")
             return httpx2.Response(
                 200, json={"model": settings.model, "answers": [answer]}
             )
@@ -65,7 +88,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             (row,) = await asyncio.wait_for(tracker.run(client), 5)
         self.assertEqual(len(calls), 1)
         self.assertEqual(row["provider"], "live")
-        self.assertEqual(row["decision"]["choice"], "target_right")
+        self.assertEqual(row["decision"]["choice"], "pan_right")
         self.assertAlmostEqual(row["command_rad"], 0.29)
 
     async def test_reads_cdr_bag_and_uses_calibrated_nearby_feedback(self):
@@ -74,7 +97,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         from rclpy.serialization import serialize_message
         from std_msgs.msg import UInt8MultiArray
 
-        config, fixture = self.inputs()
+        config, fixture = self.inputs("hardware")
         settings = config.ai.models.single_models[0].decisions_config
         settings.deadline_ms = 3000
         settings.max_receipt_age_ms = 3500
@@ -128,7 +151,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                     self.fail("An uncalibrated encoder was accepted")
             async with bag_trace(config, path) as trace:
                 tracker = TrackingReplay(config, trace)
-                tracker.set_target("red marker")
+                tracker.set_goal("red marker")
 
                 async def handle(request):
                     while tracker.latest.id.sequence < 2:
@@ -155,7 +178,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_scripted_target_matches_recorded_answers(self):
         config, trace = self.inputs()
-        with self.assertRaisesRegex(ValueError, "target recorded"):
+        with self.assertRaisesRegex(ValueError, "goal recorded"):
             await run_demo(config, trace, False, "blue bottle")
 
     async def test_reader_exiting_mid_header_payload_fails_open(self):
@@ -178,7 +201,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
     async def test_bad_frame_has_a_receipt_and_playback_continues(self):
         config, trace = self.inputs()
         trace["events"][6]["packet"]["image"]["data"] = ""
-        rows = await run_demo(config, trace, False, trace["target"])
+        rows = await run_demo(config, trace, False, trace["goal"])
         self.assertEqual(rows[2]["outcome"], "invalid_evidence")
         self.assertIsNone(rows[2]["command_rad"])
         self.assertEqual(len(rows), 16)
@@ -221,9 +244,19 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         tracker = TrackingReplay(config, trace)
 
         async def answer(request):
+            offered = json.loads(request.content)["questions"][0]["choices"]
+            answer = dict(
+                reply["answer"],
+                probabilities=[
+                    {
+                        "value": item["value"],
+                        "probability": float(item["value"] == "pan_left"),
+                    }
+                    for item in offered
+                ],
+            )
             return httpx2.Response(
-                200,
-                json={"model": tracker.settings.model, "answers": [reply["answer"]]},
+                200, json={"model": tracker.settings.model, "answers": [answer]}
             )
 
         async with AsyncOpenAI(
@@ -404,7 +437,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 "no_command",
                 "no_command",
                 "misaligned",
-                "target_out_of_bounds",
+                "malformed_response",
                 "low_confidence",
                 "superseded",
                 "command",
@@ -421,7 +454,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[0]["frame"], rows[1]["frame"])
         self.assertEqual(rows[0]["frame"]["receipt_ns"], 101_000_000)
         self.assertEqual(rows[0]["frame"]["sequence"], 1)
-        self.assertEqual(rows[2]["decision"]["choice"], "target_left")
+        self.assertEqual(rows[2]["decision"]["choice"], "pan_left")
         self.assertNotEqual(
             rows[2]["input_feedback"]["sequence"],
             rows[2]["result_feedback"]["sequence"],

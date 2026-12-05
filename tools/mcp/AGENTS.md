@@ -498,27 +498,20 @@ In a Docker dev shell, run `bazel test //tools/mcp:decisions_request_test`.
 Prepare the server and configure the MCP chat client to launch
 `scripts/joshua_mcp.sh serve-decisions --tracking-bag /absolute/path/to/bag`
 with `OPENAI_API_KEY`. Pass `--tracking-preset /absolute/path/to/preset.pbtxt` to use the recording’s topic bindings and encoder calibration. The default is the hardware tracking preset. Use the [tracking replay packet topics](../AGENTS.md#camera-head-tracking-replay).
-The server mounts the bag and any selected preset read-only. The first “Track the red mug” starts playback.
-“Track the blue bottle” replaces the active goal at the current playback position.
-Decisions receives the whole operator turn and the current tracking target. It can select
-`stop_tracking` for a request to stop following the object or hold the camera still.
-Joshua clears the goal and cancels pending frame decisions when that route meets
-the 0.80 confidence threshold. Tracking continues while the intent request is in flight.
-During a pending chat turn, the next sequence can interrupt it with a model-selected
-stop. Cancelling that interrupt before the stop is applied records a cancelled turn.
-After the stop is applied, its receipt records success even if the client cancels.
-Receipts enter the session history in sequence order. Other overlapping requests
-are rejected. The router offers tracking, stopping,
-and tracking status for every turn with a recording configured. A tracking-status
-decision reads the current playback state and the latest completed frame locally.
-For a tracking or head-turn decision, a structured Responses call extracts one
-named object from the operator's current message. Joshua checks that the returned
-target is present as a whole span before it activates the goal or records a pan.
-Each goal change invalidates pending decisions. When a bag finishes, a new
-tracking request replays it from the beginning. Each playback owns one bag
-reader process. Cancelling a turn that is opening a recording terminates its
-reader before a retry opens another. Closing chat ends playback and reaps the reader.
-Frames go to Decisions and accepted pan commands stay in memory.
+Chat advertises the configured camera input, measured joint, calibrated range
+and action choices to Decisions. A read-only observation turn returns a fresh
+image and aligned encoder measurement to the answer provider. The operator can request an ongoing goal such
+as “Keep the mug on the left of the image”, a single step, a stop, or status.
+Decisions assesses feasibility and can request clarification or decline a task.
+An accepted turn carries its full wording and bounded conversation context
+into frame evaluation. Goal changes invalidate pending frame decisions.
+A model-selected stop can interrupt a pending chat turn. Direct cancellation
+of a chat turn remains available through the MCP tool.
+
+Playback opens the recording and selected preset read-only. Changing a goal
+uses the current playback position. A goal admitted after playback finishes
+restarts the recording. Closing chat reaps the reader. Replay commands stay in
+memory. Physical actuation belongs to the camera-head bench bridge.
 
 ### Camera-head replay
 

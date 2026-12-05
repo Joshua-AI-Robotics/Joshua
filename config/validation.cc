@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
-#include "ai/inference/operator_target_location/validation.h"
 #include "re2/re2.h"
 #include "robot/board/factory/board_resolver.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
@@ -495,7 +494,7 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
   std::set<std::string> questions;
   for (const auto& question : policy.questions()) {
     if (question.id().empty() || !questions.insert(question.id()).second ||
-        (!question.has_operator_target_location() && question.prompt().empty()))
+        (!question.has_operator_goal() && question.prompt().empty()))
       return absl::InvalidArgumentError(
           absl::StrCat("Expected unique question ID and instructions for ", question.id()));
     auto joint = joints.find(question.joint_name());
@@ -532,6 +531,10 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
             absl::StrCat("Missing or duplicate choice for ", question.id()));
       switch (choice.outcome_case()) {
         case Policy::Choice::kNoCommand:
+          if (!Policy::NoCommand::GoalEffect_IsValid(choice.no_command().goal_effect()) ||
+              (!question.has_operator_goal() &&
+               choice.no_command().goal_effect() != Policy::NoCommand::KEEP_GOAL))
+            return absl::InvalidArgumentError("Invalid goal effect for no-motion choice");
           break;
         case Policy::Choice::kPosition:
           if (std::isfinite(choice.position()) && choice.position() >= joint->second->minimum() &&
@@ -547,9 +550,27 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
           return absl::InvalidArgumentError(absl::StrCat("Missing outcome for ", choice.label()));
       }
     }
-    if (question.has_operator_target_location())
-      ABSL_RETURN_IF_ERROR(
-          ai::inference::ValidateOperatorTargetLocation(question, evidence, inputs, choices));
+    if (question.has_operator_goal()) {
+      if (!question.has_tracking() || inputs != std::set<std::string>{"frame", "goal"} ||
+          evidence.at("frame") != Policy::Evidence::RGB8 ||
+          evidence.at("goal") != Policy::Evidence::JSON)
+        return absl::InvalidArgumentError(
+            "An operator goal requires a frame, goal text and joint feedback");
+      bool has_hold = false, has_step = false;
+      for (const auto& choice : question.choices()) {
+        if (choice.has_no_command()) {
+          has_hold |= choice.no_command().goal_effect() == Policy::NoCommand::KEEP_GOAL;
+        } else if (choice.has_position_delta() && choice.position_delta() != 0) {
+          has_step = true;
+        } else {
+          return absl::InvalidArgumentError(
+              "An operator goal may only select a bounded step or no motion");
+        }
+      }
+      if (!has_hold || !has_step || choices.size() > 255)
+        return absl::InvalidArgumentError(
+            "An operator goal requires a hold and a bounded step, with at most 255 choices");
+    }
   }
   return absl::OkStatus();
 }

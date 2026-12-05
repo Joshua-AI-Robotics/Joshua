@@ -146,36 +146,36 @@ TEST(ValidationTest, ValidatesMotorPolicyBindingsAndLimits) {
   });
 }
 
-TEST(ValidationTest, ValidatesOperatorTargetLocationContract) {
+TEST(ValidationTest, ValidatesOperatorGoalActions) {
   Config config;
   auto* policy = config.mutable_ai()->mutable_motor_policy();
   ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
       R"pb(
         requirements {
           version: 1
-          evidence { name: "target" kind: TEXT }
+          evidence { name: "goal" kind: JSON }
           evidence { name: "frame" kind: RGB8 }
           joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -1 maximum: 1 }
         }
         questions {
           id: "locate"
-          operator_target_location {}
+          operator_goal {}
           tracking { max_sample_skew_ms: 20 max_displacement_rad: 0.1 }
-          inputs: "target"
+          inputs: "goal"
           inputs: "frame"
           joint_name: "pan"
-          choices { label: "target_left" position_delta: -0.1 }
-          choices { label: "target_right" position_delta: 0.1 }
+          choices { label: "pan_left" position_delta: -0.1 }
+          choices { label: "pan_right" position_delta: 0.1 }
           choices {
-            label: "target_absent"
+            label: "hold"
             no_command {}
           }
           choices {
-            label: "target_centered"
+            label: "finished"
             no_command {}
           }
           choices {
-            label: "uncertain"
+            label: "ask_operator"
             no_command {}
           }
         }
@@ -191,10 +191,17 @@ TEST(ValidationTest, ValidatesOperatorTargetLocationContract) {
   invalid([](auto& p) { p.mutable_questions(0)->mutable_inputs()->RemoveLast(); });
   invalid([](auto& p) {
     p.mutable_requirements()->mutable_evidence(0)->set_kind(
-        ai::inference::MotorPolicy::Evidence::JSON);
+        ai::inference::MotorPolicy::Evidence::TEXT);
   });
-  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_label("left"); });
-  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(4)->set_position_delta(0.1); });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position(0); });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position_delta(0); });
+  invalid([](auto& p) {
+    auto* question = p.mutable_questions(0);
+    question->clear_choices();
+    auto* step = question->add_choices();
+    step->set_label("step");
+    step->set_position_delta(0.1);
+  });
 }
 
 TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {

@@ -35,18 +35,12 @@ Run the deterministic fixture in a Docker dev shell:
 bazel run //tools/decisions:head_replay
 ```
 
-The default [hardware tracking preset](../config/config_preset/example/decisions_tracking_hardware.pbtxt)
-selects the operator-target location question and sets its motion mappings,
-bounds, sample skew and displacement tolerance. The tracking capability owns
-the center band and ambiguity instructions. The fixture supplies its example
-target. Scripted answers are bound to that target. Malformed image payloads
-receive an invalid-evidence receipt and playback continues. Chat or the
-standalone caller supplies the target for a recording. The
-[trace](decisions/tracking_trace.json) contains synthetic
-`PerceptionPacket` samples and scripted provider replies. Each camera delivery
-triggers a decision against the latest joint sample. The JSON Lines output
-identifies the frame, input and completion feedback, outcome, in-memory pan
-command, and next observed feedback when available.
+For a bag the default [hardware tracking preset](../config/config_preset/example/decisions_tracking_hardware.pbtxt)
+declares the observations, pan steps, no-motion actions, calibration and limits.
+The standalone fixture uses the simulation preset. Its
+[trace](decisions/tracking_trace.json) supplies a goal, synthetic samples
+and scripted replies. Its JSON Lines output records the goal revision, input
+and completion feedback, action, in-memory command and subsequent feedback.
 
 To evaluate a recorded bag with live Decisions, supply `OPENAI_API_KEY` in the
 dev shell and select the preset that produced the recording. The first
@@ -57,7 +51,7 @@ can be radians or the native unit named in the preset calibration. Supply
 the recording's measured zero and scale for native encoder input.
 
 ```bash
-bazel run //tools/decisions:head_replay -- --preset /path/to/tracking.pbtxt --bag /path/to/bag --target "red mug" --live-decisions
+bazel run //tools/decisions:head_replay -- --preset /path/to/tracking.pbtxt --bag /path/to/bag --goal "Keep the red mug centered." --live-decisions
 ```
 
 Live playback sends selected recorded frames to the API. It paces acquisition
@@ -80,7 +74,7 @@ has a separate entry point.
 
 ## Camera-head demo presets
 
-The operator supplies the target through chat in both environments.
+The operator supplies the goal through chat in both environments.
 
 - For the XWF camera and STS3215 pan head, use
   [decisions_tracking_hardware.pbtxt](../config/config_preset/example/decisions_tracking_hardware.pbtxt).
@@ -91,6 +85,12 @@ The operator supplies the target through chat in both environments.
 - For MuJoCo, use
   [decisions_tracking_simulation.pbtxt](../config/config_preset/example/decisions_tracking_simulation.pbtxt).
   It selects the tracking-head scene, offscreen camera and Decisions policy.
+  Connect an MCP client over stdio to `bazel run //tools/decisions:simulation_chat`
+  inside the Joshua dev environment with `OPENAI_API_KEY` and a working MuJoCo
+  OpenGL backend. For headless EGL, install the container distribution’s
+  `libegl1` and use `MUJOCO_GL=egl`. Ask “What can you see?”
+  or “Keep the red mug near the left edge.” The simulator supplies the camera
+  pixels and measured joint angle and applies admitted steps to its pan actuator.
   The simulated joint reports radians. Run
   `bazel test //tools/decisions:tracking_simulation_test` in a Docker dev
   shell to exercise a scripted left decision and check that the simulated
@@ -108,54 +108,27 @@ samples the latest frame after a reply, so moving the mug or bringing it into
 view can trigger a new classification. The rate limit uses local monotonic time
 in the same domain as policy submission and expiry.
 
-Centered, absent and uncertain answers keep tracking active. Only a directional
-proposal reaches the motor check. `pan_tick` looks for the named target in the
-original request's frame and checks the proposed command against fresh feedback
-and its deadline. A goal change discards the previous request and resets sampling.
-
-## Checking a recorded pan against a target reference
-
-The offline replay reads a session's `receipts.json` and `frame-NNN.jpg` files.
-The JPEG number is the **request sequence**. Select an earlier frame with the
-named target clearly visible, then crop a patterned area centered on the object.
-Use the recording’s hardware preset to check proposed ticks against its actuator limits.
-
-```bash
-bazel run //tools/decisions:reference_pan_replay -- /absolute/path/to/recording \
-  --preset "$PRESET" --reference-sequence "$FRAME" --crop "$LEFT" "$TOP" "$RIGHT" "$BOTTOM"
-```
-
-Each output row gives the original outcome, normalized horizontal match centers
-and the tick admitted by the configured pan limits at the recorded result
-time. A null `centers_x` means the reference did not apply, and an empty list
-means the matcher found no target. The matcher compares texture and color at
-several scales in later frames of the same camera, session and goal revision.
-Only a recorded pan proposal with one matching location can produce a tick.
-The tool writes its results to stdout. Partial views, changes in orientation
-and lighting can hide a match, and look-alike objects can match the reference.
+Each request contains the operator's instruction, its initial joint position,
+the current frame and measured position, and the available actions. A change
+of goal cancels pending decisions. A hold keeps the goal active. Completion
+and requests for clarification release it. The model supplies visual judgment.
 
 ## Simulated pan bus
 
 Run `bazel test //tools/decisions:pan_bus_test` in a dev shell to exercise the
 Decisions adapter, ROS actuator subscriber and STS3215 driver through a fresh
-pseudo-terminal. The test supplies synthetic frames, independent scene labels
-and scripted API replies, including ten incorrect pan decisions from the
-tracking challenge. It uses a five-second model deadline for CI scheduling.
+pseudo-terminal. The test supplies synthetic frames and scripted step, hold and completion replies. It uses a five-second model deadline for CI scheduling.
 Serial packets are checked on the simulated bus. A startup regression starts
 with torque off, 1,812 measured ticks, a stored goal of zero and servo limits
 of 655–3,269. The ROS enable must first hold at 1,812. A single jog commands
 1,820, then the ROS stop must disable torque. The fixture also exercises a
 servo that energizes on a goal write and one that rejects the hold.
 
-[Pan command admission](decisions/pan_command.py) binds the independent
-observation to the request, frame and operator goal. A single matching center
-outside the middle fifth must agree with the policy command for the latest
-encoder reading. Calibration, joint limits and the selected actuator's native
-limits govern the tick sent to the ROS position topic. The bench uses local
-monotonic time for policy freshness and bounded waits. Direct stop cancels
-the policy session and invokes the actuator's stop service. A rejected torque
-write propagates as a stop failure. Live tracking requires an independent
-source of target observations and calibration for the mounted axis.
+[Pan command admission](decisions/pan_command.py) verifies the selected action,
+request and sample identities, expiry, current encoder feedback, calibration,
+joint limits and actuator limits before producing a native tick. The bench uses
+local monotonic time for policy freshness and bounded waits. Direct stop cancels
+the session and invokes the actuator's stop service.
 
 ## Contents
 

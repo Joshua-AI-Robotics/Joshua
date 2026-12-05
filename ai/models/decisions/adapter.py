@@ -18,6 +18,7 @@ from ai.inference.motor_policy import (
     NoCommand,
     PolicyResult,
     bind_question,
+    goal_capabilities,
     map_answer,
     question_instructions,
     sample_ids,
@@ -26,6 +27,15 @@ from ai.inference.policy_session import Evaluation, PolicySession
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.inference.types import AdapterSpec
 from ai.models.decisions.client import DecisionError, ask_choice
+
+
+def rgb_image_url(frame):
+    buffer = io.BytesIO()
+    with Image.frombytes("RGB", (frame.width, frame.height), frame.pixels) as image:
+        image.save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode(
+        "ascii"
+    )
 
 
 def _request_content(settings, request):
@@ -40,15 +50,7 @@ def _request_content(settings, request):
         value = samples[name].payload
         content.append({"type": "input_text", "text": name})
         if kinds[name] == MotorPolicy.Evidence.RGB8:
-            buffer = io.BytesIO()
-            with Image.frombytes(
-                "RGB", (value.width, value.height), value.pixels
-            ) as image:
-                image.save(buffer, format="PNG")
-            encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-            content.append(
-                {"type": "input_image", "image_url": "data:image/png;base64," + encoded}
-            )
+            content.append({"type": "input_image", "image_url": rgb_image_url(value)})
         elif kinds[name] == MotorPolicy.Evidence.JSON:
             data = json.loads(value)
             if not (
@@ -82,9 +84,10 @@ async def _evaluate(
 ):
     details = {"model": settings.model}
 
-    def finish(outcome):
+    def finish(outcome, choice=None):
         return Evaluation(
-            PolicyResult(request.id, sample_ids(request), outcome), details
+            PolicyResult(request.id, sample_ids(request), outcome, choice=choice),
+            details,
         )
 
     encoding = asyncio.create_task(
@@ -97,13 +100,22 @@ async def _evaluate(
         raise
     if body is None:
         return finish(question)
+    labels = [choice.label for choice in question.choices]
+    if question.HasField("operator_goal"):
+        capabilities = goal_capabilities(
+            settings.policy, question, request.action_range_rad, request.measured.value
+        )
+        labels = list(capabilities["actions"])
+        if len(labels) < 2:
+            return finish(NoCommand.NO_COMMAND)
+        body.append({"type": "input_json", "data": {"capabilities": capabilities}})
     try:
         decision = await ask_choice(
             api,
             model=settings.model,
             name=question.id,
             instructions=question_instructions(question),
-            choices=[choice.label for choice in question.choices],
+            choices=labels,
             content=body,
         )
     except DecisionError as exc:
@@ -131,7 +143,8 @@ async def _evaluate(
             latest=latest,
             now_ns=clock(),
             max_age_ns=settings.max_receipt_age_ms * 1_000_000,
-        )
+        ),
+        decision.choice,
     )
 
 

@@ -116,7 +116,6 @@ py_library(
     name = "motor_policy",
     srcs = ["motor_policy.py"],
     deps = [
-        "//ai/inference/operator_target_location:instructions",
         "//ai/inference/proto:motor_policy_py_proto",
         "//robot/action/proto:action_packet_py_proto",
     ],

@@ -76,27 +76,14 @@ flowchart LR
 1. Select a recent camera frame and measured joint state. Record their sample IDs,
    acquisition/receipt times, clock domains, and alignment quality. Give the local
    request a run/config identity and observation ID for correlation.
-2. Send the image, the target description, and the aligned joint state to Decisions.
-   Pin the image preprocessing and the centered-image band in the question contract.
-3. Ask one named `choice` question with the following mutually exclusive options.
-   These are project-defined labels, not built-in API actions:
-
-| Choice | Meaning | Local action |
-| --- | --- | --- |
-| `target_left` | Target is visible left of the centered band. | Request one bounded pan increment toward that image direction. |
-| `target_centered` | Target is visible inside the centered band. | Hold the tracking target; no new pan increment. |
-| `target_right` | Target is visible right of the centered band. | Request one bounded pan increment toward that image direction. |
-| `target_absent` | Target is not visible in this frame. | Apply the qualified target-loss hold/stop policy; no searching motion. |
-| `uncertain` | Visibility or location cannot be determined reliably. | Apply the local hold/stop policy. |
-
-4. Validate the returned question name, answer type, selected option, and finite
-   confidence/probabilities. The [create-decision reference](https://developers.openai.com/api/reference/python/resources/decisions/methods/create)
-   also permits a refusal instead of an answer; handle that without issuing motion.
-5. Use the calibrated camera-to-joint sign to map an accepted left/right choice
-   to a bounded angular increment from fresh measured position. Keep step size,
-   position/speed limits, command lifetime, and deadband in the protobuf config
-   and referenced calibration. The API does not choose raw servo registers,
-   enable state, or unrestricted angles.
+2. Advertise the observations and configured actions to Decisions when the operator
+   supplies a goal. Ask for clarification or decline tasks the setup cannot perform.
+3. Send each eligible frame, measured joint state and current goal to Decisions.
+   Offer the bounded steps available at that position and the no-motion choices
+   for holding, finishing or requesting clarification.
+4. Validate the selected action, confidence, sample identity and expiry.
+5. Recheck feedback and actuator limits before converting an admitted pan step
+   to servo ticks. Goal changes invalidate outstanding decisions.
 6. Record the observation, request/response, accepted or rejected decision, applied
    command, measured response, and timing. Show decision, confidence, frame age,
    response delay, and actual joint angle in the audience view.

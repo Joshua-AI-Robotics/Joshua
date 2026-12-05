@@ -3,7 +3,6 @@ import base64
 import io
 import json
 import unittest
-from unittest.mock import Mock
 
 import httpx2
 from google.protobuf import json_format, text_format
@@ -35,6 +34,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "one actuator"):
             LivePanTracking(self.config, self.trace)
         pan = actions.add().actuator
+        pan.CopyFrom(actions[0].actuator)
         pan.actuator_name = "pan"
         pan.operational_upper_limit = 2100
         tracker = LivePanTracking(self.config, self.trace)
@@ -43,19 +43,18 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "one actuator"):
             LivePanTracking(self.config, self.trace)
 
-    async def test_detect_without_reference_then_verify_only_pan_proposals(self):
+    async def test_only_fresh_goal_steps_reach_the_servo(self):
         config, trace = self.config, self.trace
         settings = config.ai.models.single_models[0].decisions_config
         settings.deadline_ms = settings.max_receipt_age_ms = 1000
         tracker = LivePanTracking(config, trace)
         tracker.now = lambda: tracker.clock.now
-        tracker.set_target("green apple")
+        tracker.set_goal("Keep the green apple on the left edge.")
         position, frame = [
             json_format.ParseDict(event["packet"], PerceptionPacket())
             for event in trace["events"][:2]
         ]
         position.position.position = 0
-        locate = Mock(return_value=())
 
         def feedback():
             return tracker.latest
@@ -63,16 +62,24 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         decisions = []
         calls = []
         choices = [
-            "target_centered",
-            "target_absent",
-            "uncertain",
-            "target_left",
-            "target_right",
+            "hold",
+            "hold",
+            "hold",
+            "pan_left",
+            "pan_left",
         ]
         ticks = []
 
         async def answer(request):
-            content = json.loads(request.content)["input"][0]["content"]
+            body = json.loads(request.content)
+            content = body["input"][0]["content"]
+            capabilities = content[-1]["data"]["capabilities"]
+            self.assertEqual(content[3]["data"]["instruction"], tracker.goal)
+            if len(calls) == 4:
+                self.assertNotIn("pan_right", capabilities["actions"])
+                self.assertNotIn(
+                    "pan_right", [c["value"] for c in body["questions"][0]["choices"]]
+                )
             image = next(
                 part["image_url"] for part in content if part["type"] == "input_image"
             )
@@ -82,8 +89,10 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 calls.append(decoded.convert("RGB").tobytes())
             choice = choices[len(calls) - 1]
             result = dict(trace["events"][3]["answer"], choice=choice)
-            for item in result["probabilities"]:
-                item["probability"] = float(item["value"] == choice)
+            result["probabilities"] = [
+                {"value": label, "probability": float(label == choice)}
+                for label in capabilities["actions"]
+            ]
             return httpx2.Response(
                 200, json={"model": tracker.settings.model, "answers": [result]}
             )
@@ -93,7 +102,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             tracker.rows[result.request_id.sequence][
                 "command_rad"
             ] = result.outcome.position
-            ticks.append(tracker.pan_tick(result, locate, feedback))
+            ticks.append(tracker.pan_tick(result, feedback))
 
         async with AsyncOpenAI(
             api_key="fixture",
@@ -111,7 +120,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             tracker.session = session
             generation = session.start(
                 trigger="frame",
-                sources={"frame": ("camera-A", 0), "target": ("operator", 0)},
+                sources={"frame": ("camera-A", 0), "goal": ("operator", 0)},
                 feedback=("encoder-A", 0),
             )
             images = []
@@ -121,14 +130,14 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 for packet in (frame, position):
                     packet.sample_metadata.host_receipt_steady_ns = stamp
                     packet.sample_metadata.sequence = index + 1
+                if index == 4:
+                    position.position.position = 0.1
                 tracker.position(position)
                 pixels = bytearray(15)
                 if x is not None:
                     pixels[x * 3 + 1] = 255
                 frame.image.data = bytes(pixels)
                 images.append(bytes(pixels))
-                if index == 4:
-                    locate.return_value = (0.9,)
                 self.assertTrue(tracker.sample_frame(session, generation, frame))
                 self.assertFalse(tracker.sample_frame(session, generation, frame))
                 if index == 0:
@@ -139,16 +148,11 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(tracker.changed.wait(), 2)
                 if index:
                     self.assertFalse(tracker.sample_frame(session, generation, frame))
-                if index < 3:
-                    locate.assert_not_called()
             self.assertEqual(calls, images)
-            self.assertEqual(ticks, [None, 2113])
-            self.assertEqual(
-                [call.args[0] for call in locate.call_args_list], ["green apple"] * 2
-            )
-            tracker.set_target(None)
-            self.assertIsNone(tracker.pan_tick(decisions[-1], locate, feedback))
-            tracker.set_target("blue mug")
+            self.assertEqual(ticks, [1983, 2048])
+            tracker.set_goal(None)
+            self.assertIsNone(tracker.pan_tick(decisions[-1], feedback))
+            tracker.set_goal("blue mug")
             frame.sample_metadata.sequence += 1
             self.assertTrue(tracker.sample_frame(session, generation, frame))
             session.stop()

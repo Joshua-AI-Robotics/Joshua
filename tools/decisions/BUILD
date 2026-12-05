@@ -42,6 +42,7 @@ py_binary(
     visibility = ["//tools/mcp:__pkg__"],
     deps = [
         ":bag",
+        ":pan_command",
         ":samples",
         "//ai/inference:manifest",
         "//ai/inference:motor_policy",
@@ -70,6 +71,7 @@ py_test(
 py_library(
     name = "pan_command",
     srcs = ["pan_command.py"],
+    visibility = ["//tools/mcp:__pkg__"],
     deps = [
         "//ai/inference:motor_policy",
         "//ai/inference/proto:motor_policy_py_proto",
@@ -101,43 +103,6 @@ py_test(
 )
 
 py_library(
-    name = "reference_target",
-    srcs = ["reference_target.py"],
-    deps = [
-        "//ai/inference:motor_policy",
-    ] + requirement("numpy") + requirement("opencv-python"),
-)
-
-py_binary(
-    name = "reference_pan_replay",
-    srcs = ["reference_pan_replay.py"],
-    data = [
-        "//config/config_preset:config_presets",
-    ],
-    deps = [
-        ":pan_command",
-        ":reference_target",
-        "//ai/inference:manifest",
-        "//ai/inference:motor_policy",
-        "//ai/inference/proto:motor_policy_py_proto",
-        "//config/proto:config_py_proto",
-        "//robot/action/proto:action_packet_py_proto",
-    ] + requirement("pillow") + requirement("protobuf"),
-)
-
-py_test(
-    name = "reference_pan_replay_test",
-    srcs = ["reference_pan_replay_test.py"],
-    deps = [
-        ":reference_pan_replay",
-        ":reference_target",
-        "//ai/inference:manifest",
-        "//ai/inference:motor_policy",
-        "//config/proto:config_py_proto",
-    ] + requirement("numpy") + requirement("pillow") + requirement("protobuf"),
-)
-
-py_library(
     name = "live_pan_tracking",
     srcs = ["live_pan_tracking.py"],
     deps = [
@@ -159,6 +124,22 @@ py_test(
     ] + requirement("pillow") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )
 
+py_binary(
+    name = "simulation_chat",
+    srcs = ["simulation_chat.py"],
+    data = ["//simulation:sim_models"],
+    deps = [
+        ":head_replay",
+        "//ai/inference:manifest",
+        "//config/proto:config_py_proto",
+        "//robot/perception/proto:perception_packet_py_proto",
+        "//simulation/mujoco:engine",
+        "//simulation/proto:simulation_py_proto",
+        "//tools/mcp:decisions_server",
+        "//tools/mcp:goal_chat",
+    ] + requirement("mujoco"),
+)
+
 py_test(
     name = "tracking_simulation_test",
     srcs = ["tracking_simulation_test.py"],
@@ -169,6 +150,7 @@ py_test(
     ],
     deps = [
         ":head_replay",
+        ":simulation_chat",
         "//ai/inference:manifest",
         "//config/proto:config_py_proto",
         "//simulation/mujoco:engine",

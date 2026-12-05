@@ -13,8 +13,8 @@ from ai.inference.manifest import repo_root
 from tools.decisions.bag import bag_trace
 from tools.decisions.tracking_replay import TrackingReplay, load_tracking_config
 from tools.mcp.decisions_chat_router import DecisionsRequests
+from tools.mcp.goal_chat import GoalChat
 from tools.mcp.snapshot_observer import SnapshotObserver
-from tools.mcp.tracking_chat import TrackingChat
 
 
 def make_server(requests):
@@ -36,22 +36,23 @@ def make_server(requests):
             "additionalProperties": False,
         },
         annotations=types.ToolAnnotations(
-            readOnlyHint=requests.replay is None and requests.tracking is None,
+            readOnlyHint=requests.replay is None and requests.goals is None,
             destructiveHint=False,
             openWorldHint=True,
             idempotentHint=True,
         ),
     )
 
-    if requests.tracking is not None:
+    if requests.goals is not None:
         tool.description += (
-            " Tracking can follow a named object, change or stop the goal, "
-            "and report tracking status."
+            " Inspect the camera and joint, request a single step, or start, "
+            "change, stop, or inspect a goal."
         )
 
+    can_cancel = requests.replay is not None or requests.goals is not None
     stop = types.Tool(
         name="stop_decision",
-        description="Cancel a pending replay turn locally using its sequence.",
+        description="Cancel a pending chat turn locally using its sequence.",
         inputSchema={
             "type": "object",
             "properties": {"sequence": {"type": "integer", "minimum": 1}},
@@ -68,11 +69,11 @@ def make_server(requests):
 
     @app.list_tools()
     async def list_tools():
-        return [tool, stop] if requests.replay is not None else [tool]
+        return [tool, stop] if can_cancel else [tool]
 
     @app.call_tool()
     async def call_tool(name, arguments):
-        if name == stop.name and requests.replay is not None:
+        if name == stop.name and can_cancel:
             status = requests.stop(arguments["sequence"])
             return types.CallToolResult(
                 content=[types.TextContent(type="text", text=status)],
@@ -90,8 +91,7 @@ def make_server(requests):
     return app
 
 
-async def serve(args):
-    observer = SnapshotObserver(args.observation_dir)
+async def serve_chat(observer=None, *, replay=None, goals=None):
     try:
         async with AsyncOpenAI(
             api_key=os.environ["OPENAI_API_KEY"],
@@ -99,36 +99,41 @@ async def serve(args):
             timeout=18,
             max_retries=0,
         ) as api:
-            replay = None
-            if args.head_replay:
-                from tools.mcp.head_replay import HeadReplay
-
-                replay = HeadReplay.load()
-            tracking = None
-            if args.tracking_bag:
-                config = load_tracking_config(
-                    args.tracking_preset
-                    or repo_root()
-                    / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
-                )
-
-                @asynccontextmanager
-                async def open_replay():
-                    async with bag_trace(config, args.tracking_bag) as trace:
-                        yield TrackingReplay(config, trace)
-
-                tracking = TrackingChat(open_replay)
-            requests = DecisionsRequests(
-                api, observer, replay=replay, tracking=tracking
-            )
+            requests = DecisionsRequests(api, observer, replay=replay, goals=goals)
             app = make_server(requests)
-            async with stdio_server() as (reader, writer):
-                try:
+            try:
+                async with stdio_server() as (reader, writer):
                     await app.run(reader, writer, app.create_initialization_options())
-                finally:
-                    requests.bind_replay(None)
-                    if tracking is not None:
-                        await tracking.close()
+            finally:
+                requests.bind_replay(None)
+    finally:
+        if goals is not None:
+            await goals.close()
+
+
+async def serve(args):
+    observer = SnapshotObserver(args.observation_dir)
+    try:
+        replay = None
+        if args.head_replay:
+            from tools.mcp.head_replay import HeadReplay
+
+            replay = HeadReplay.load()
+        goals = None
+        if args.tracking_bag:
+            config = load_tracking_config(
+                args.tracking_preset
+                or repo_root()
+                / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
+            )
+
+            @asynccontextmanager
+            async def open_replay():
+                async with bag_trace(config, args.tracking_bag) as trace:
+                    yield TrackingReplay(config, trace)
+
+            goals = GoalChat(open_replay, config)
+        await serve_chat(observer, replay=replay, goals=goals)
     finally:
         await observer.aclose()
 

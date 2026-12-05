@@ -42,10 +42,12 @@ message MotorPolicy {
   }
 
   message Question {
+    reserved 7;
+    reserved "operator_target_location";
     string id = 1;
     oneof instructions {
       string prompt = 2;
-      OperatorTargetLocation operator_target_location = 7;
+      OperatorGoal operator_goal = 8;
     }
     // Names from evidence. All listed inputs are required for this question.
     repeated string inputs = 3;
@@ -54,7 +56,7 @@ message MotorPolicy {
     TrackingLimits tracking = 6;
   }
 
-  message OperatorTargetLocation {}
+  message OperatorGoal {}
 
   message TrackingLimits {
     // Maximum skew between evidence and joint receipt times in the same clock domain.
@@ -71,7 +73,14 @@ message MotorPolicy {
     double radians_per_unit = 3;
   }
 
-  message NoCommand {}
+  message NoCommand {
+    enum GoalEffect {
+      KEEP_GOAL = 0;
+      COMPLETE_GOAL = 1;
+      ASK_OPERATOR = 2;
+    }
+    GoalEffect goal_effect = 1;
+  }
 
   message Choice {
     string label = 1;

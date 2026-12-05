@@ -27,24 +27,24 @@ ai {
           requirements {
             version: 1
             evidence { name: "frame" kind: RGB8 }
-            evidence { name: "target" kind: TEXT }
+            evidence { name: "goal" kind: JSON }
             joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -0.5 maximum: 0.5 }
           }
           questions {
-            id: "target_location"
-            operator_target_location {}
+            id: "next_action"
+            operator_goal {}
             tracking {
               max_sample_skew_ms: 30
               max_displacement_rad: 0.03
             }
             inputs: "frame"
-            inputs: "target"
+            inputs: "goal"
             joint_name: "pan"
-            choices { label: "target_left" position_delta: -0.1 }
-            choices { label: "target_right" position_delta: 0.1 }
-            choices { label: "target_centered" no_command {} }
-            choices { label: "target_absent" no_command {} }
-            choices { label: "uncertain" no_command {} }
+            choices { label: "pan_left" position_delta: -0.1 }
+            choices { label: "pan_right" position_delta: 0.1 }
+            choices { label: "hold" no_command {} }
+            choices { label: "finished" no_command { goal_effect: COMPLETE_GOAL } }
+            choices { label: "ask_operator" no_command { goal_effect: ASK_OPERATOR } }
           }
         }
       }

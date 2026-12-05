@@ -29,6 +29,7 @@ from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 from tools.decisions.bag import bag_trace, require_same_clock
+from tools.decisions.pan_command import configured_pan_range
 from tools.decisions.sample_validation import require_position_unit, validate_sample
 
 
@@ -121,7 +122,7 @@ class TrackingReplay:
         (model,) = config.ai.models.single_models
         self.settings = model.decisions_config
         (self.question,) = self.settings.policy.questions
-        self.operator_goal = self.question.HasField("operator_target_location")
+        self.operator_goal = self.question.HasField("operator_goal")
         if self.operator_goal:
             self.input_name = "frame"
         else:
@@ -135,14 +136,22 @@ class TrackingReplay:
         self.trace = trace
         self.clock = ReplayClock()
         self.now = lambda: self.clock.now
-        self.target = trace.get("target") if self.operator_goal else None
-        self.goal_revision = int(self.target is not None)
+        self.goal = trace.get("goal") if self.operator_goal else None
+        self.goal_context = ()
+        self.goal_origin_rad = None
+        self.action_range_rad = (
+            configured_pan_range(config, self.question) if self.operator_goal else None
+        )
+        self.last_goal_outcome = None
+        self.single_step = False
+        self.goal_revision = int(self.goal is not None)
         self.goal_since_ns = trace["start_ns"]
         self.session = None
         self.next_event_ns = math.inf
         self.segment_start_ns = trace["start_ns"]
         self.latest = None
         self.joint_record = None
+        self.observation_waiter = None
         self.previous_position = None
         self.rows = {}
         self.pending = {}
@@ -150,17 +159,25 @@ class TrackingReplay:
         self.changed = asyncio.Event()
         self.awaiting_feedback = []
 
-    def set_target(self, target):
+    def set_goal(self, goal, *, single_step=False, context=()):
         if not self.operator_goal:
-            raise ValueError("Select the operator-target tracking capability")
-        if target is not None and (not isinstance(target, str) or not target.strip()):
-            raise ValueError("Expected a named tracking target")
-        if target == self.target:
+            raise ValueError("Select the operator goal policy")
+        if goal is not None and (not isinstance(goal, str) or not goal.strip()):
+            raise ValueError("Expected an operator goal")
+        if (
+            goal == self.goal
+            and single_step == self.single_step
+            and context == self.goal_context
+        ):
             return
         if self.session is not None:
             self.session.cancel_pending()
             self.goal_since_ns = self.now()
-        self.target = target
+        self.last_goal_outcome = None
+        self.goal = goal
+        self.single_step = single_step
+        self.goal_context = context
+        self.goal_origin_rad = None
         self.goal_revision += 1
 
     def position(self, packet):
@@ -209,7 +226,50 @@ class TrackingReplay:
                 if row["next_measured_feedback"] is None
             ]
 
+    def next_observation(self):
+        if self.observation_waiter is not None and not self.observation_waiter.done():
+            raise ValueError("An observation is already pending")
+        self.observation_waiter = asyncio.get_running_loop().create_future()
+        return self.observation_waiter
+
+    def offer_observation(self, packet):
+        waiter = self.observation_waiter
+        if waiter is None or waiter.done() or self.latest is None:
+            return
+        meta = packet.sample_metadata
+        stamp = meta.host_receipt_steady_ns
+        measured = self.latest.received_monotonic_ns
+        now = self.now()
+        age = self.settings.max_receipt_age_ms * 1_000_000
+        if (
+            not meta.measurement_valid
+            or meta.host_clock_id != self.trace["host_clock_id"]
+            or self.latest.id.source != self.trace["joint_source"]
+            or meta.source_instance_id != self.trace["camera_source"]
+            or min(stamp, measured) < self.segment_start_ns
+            or not 0 <= now - stamp < age
+            or not 0 <= now - measured < age
+            or abs(stamp - measured)
+            > self.question.tracking.max_sample_skew_ms * 1_000_000
+        ):
+            return
+        try:
+            frame = _rgb(packet.image)
+        except ValueError:
+            return
+        waiter.set_result(
+            (
+                frame,
+                {
+                    "frame": _reference(packet),
+                    "joint": self.latest.joint_name,
+                    "encoder": self.joint_record,
+                },
+            )
+        )
+
     def frame(self, session, generation, packet):
+        self.offer_observation(packet)
         seq = len(self.rows) + 1
         identity = RequestId(self.trace["run"], self.config_id, generation, seq)
         row = {
@@ -223,8 +283,8 @@ class TrackingReplay:
         }
         self.rows[seq] = row
         if self.operator_goal:
-            row.update(target=self.target, goal_revision=self.goal_revision)
-            if not self.target or row["frame"]["receipt_ns"] < self.goal_since_ns:
+            row.update(goal=self.goal, goal_revision=self.goal_revision)
+            if not self.goal or row["frame"]["receipt_ns"] < self.goal_since_ns:
                 row.update(result_ns=self.now(), outcome="inactive")
                 return
         if (
@@ -246,11 +306,19 @@ class TrackingReplay:
         )
         samples = (evidence,)
         if self.operator_goal:
+            if self.goal_origin_rad is None and self.latest is not None:
+                self.goal_origin_rad = self.latest.value
             samples += (
                 EvidenceSample(
-                    "target",
+                    "goal",
                     SampleId("operator", 0, seq),
-                    self.target,
+                    json.dumps(
+                        {
+                            "instruction": self.goal,
+                            "context": self.goal_context,
+                            "initial_position_rad": self.goal_origin_rad,
+                        }
+                    ),
                     evidence.received_monotonic_ns,
                 ),
             )
@@ -261,6 +329,7 @@ class TrackingReplay:
             self.question.id,
             samples,
             self.latest,
+            self.action_range_rad,
         )
         session.submit(request)
         return request
@@ -282,6 +351,24 @@ class TrackingReplay:
                 and self.now() >= self.next_event_ns
             ):
                 row.update(outcome="replay_behind", result_feedback=None)
+            if (
+                self.operator_goal
+                and self.goal
+                and row.get("goal_revision") == self.goal_revision
+            ):
+                ended = outcome in (
+                    NoCommand.GOAL_COMPLETE,
+                    NoCommand.CLARIFICATION_REQUIRED,
+                )
+                stepped = self.single_step and (
+                    not isinstance(outcome, NoCommand)
+                    or outcome == NoCommand.NO_COMMAND
+                )
+                if ended or stepped:
+                    self.set_goal(None)
+                    self.last_goal_outcome = (
+                        row["outcome"] if ended else "single_step_finished"
+                    )
             self.changed.set()
 
     def completion_feedback(self):
@@ -357,7 +444,7 @@ class TrackingReplay:
             stack.callback(setattr, self, "session", None)
             sources = {self.input_name: (self.trace["camera_source"], 0)}
             if self.operator_goal:
-                sources["target"] = ("operator", 0)
+                sources["goal"] = ("operator", 0)
             generation = session.start(
                 trigger=self.input_name,
                 sources=sources,
@@ -408,11 +495,11 @@ class TrackingReplay:
                         if (
                             scripted
                             and self.operator_goal
-                            and self.target is not None
-                            and self.target != self.trace.get("target")
+                            and self.goal is not None
+                            and self.goal != self.trace.get("goal")
                         ):
                             raise ValueError(
-                                "Use the target recorded in the scripted trace"
+                                "Use the goal recorded in the scripted trace"
                             )
                         self.frame(session, generation, packet)
                 elif kind == "reply":
@@ -457,13 +544,13 @@ def load_tracking_config(path):
     return text_format.Parse(path.read_text(), Config())
 
 
-async def run_demo(config, trace, live, target=None):
+async def run_demo(config, trace, live, goal=None):
     replay = TrackingReplay(config, trace)
-    if target is not None:
-        replay.set_target(target)
-    if replay.operator_goal and not replay.target:
+    if goal is not None:
+        replay.set_goal(goal)
+    if replay.operator_goal and not replay.goal:
         raise ValueError(
-            "Supply --target for this recording or set a tracking goal in chat"
+            "Supply --goal for this recording or set a tracking goal in chat"
         )
     if live:
         async with AsyncOpenAI() as api:
@@ -477,7 +564,6 @@ def main():
     parser.add_argument(
         "--preset",
         type=Path,
-        default=root / "config/config_preset/example/decisions_tracking_hardware.pbtxt",
     )
     source = parser.add_mutually_exclusive_group()
     source.add_argument(
@@ -493,18 +579,24 @@ def main():
         action="store_true",
         help="Send recorded frames to the Decisions API during timed playback",
     )
-    parser.add_argument("--target", help="Operator target for a standalone replay")
+    parser.add_argument("--goal", help="Operator goal for a standalone replay")
     args = parser.parse_args()
-    config = load_tracking_config(args.preset)
+    default_mode = "hardware" if args.bag else "simulation"
+    preset = (
+        args.preset
+        or root
+        / f"config/config_preset/example/decisions_tracking_{default_mode}.pbtxt"
+    )
+    config = load_tracking_config(preset)
     if args.bag and not args.live_decisions:
         parser.error("--bag requires --live-decisions to classify the recorded frames")
 
     async def replay():
         if args.bag:
             async with bag_trace(config, args.bag) as trace:
-                return await run_demo(config, trace, True, args.target)
+                return await run_demo(config, trace, True, args.goal)
         return await run_demo(
-            config, json.loads(args.trace.read_text()), args.live_decisions, args.target
+            config, json.loads(args.trace.read_text()), args.live_decisions, args.goal
         )
 
     for result in asyncio.run(replay()):

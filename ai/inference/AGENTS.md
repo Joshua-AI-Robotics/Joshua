@@ -103,9 +103,14 @@ motion. Recorded playback drives elapsed deadlines on the recorded host's
 steady-clock timeline. Real-time playback uses local monotonic elapsed time
 so cancellation and network deadlines continue if RobotTime pauses.
 
-An `operator_target_location` question uses RGB8 `frame` and TEXT `target`.
-The [operator target location capability](operator_target_location/) owns the visual instructions and validates its input and choice mappings. Each frame
-carries a snapshot of the active operator target. The tracking owner cancels
-pending work on its session event loop when a goal changes, preserving sensor
-sample ordering and timestamps across turns. Receipts retain the target and
-goal revision used for that frame. Custom questions still provide `prompt`.
+An `operator_goal` question takes an RGB8 `frame`, JSON `goal`, and measured
+joint position. The preset declares bounded increments and no-motion choices.
+A no-motion choice can retain the goal, complete it, or ask for clarification.
+The adapter offers the steps within the current range. The session checks
+freshness and displacement again when the answer arrives. Custom questions
+continue to use their configured prompt.
+
+The previous target-location question and its field number 7 are retired.
+Migrate tracking presets to `operator_goal` (field 8), full goal evidence,
+and action choices. The replay CLI accepts `--goal` and receipts identify
+the goal and revision used for the frame.

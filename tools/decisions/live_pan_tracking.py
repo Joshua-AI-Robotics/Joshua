@@ -2,7 +2,6 @@ import time
 
 from ai.inference.motor_policy import NoCommand
 from tools.decisions.pan_command import (
-    TargetObservation,
     tracking_actuator,
     verified_pan_tick,
 )
@@ -13,15 +12,15 @@ class LivePanTracking(TrackingReplay):
     def __init__(self, config, trace):
         super().__init__(config, trace)
         if not self.operator_goal:
-            raise ValueError("Live pan tracking requires an operator target")
+            raise ValueError("Live pan tracking requires an operator goal")
         self.actuator = tracking_actuator(config, self.question.joint_name)
         self.now = time.monotonic_ns
         self._request = None
         self._next_sample_ns = 0
 
-    def set_target(self, target):
+    def set_goal(self, goal, **kwargs):
         revision = self.goal_revision
-        super().set_target(target)
+        super().set_goal(goal, **kwargs)
         if self.goal_revision != revision:
             self._request = None
             self._next_sample_ns = 0
@@ -35,7 +34,7 @@ class LivePanTracking(TrackingReplay):
             self._next_sample_ns = now + 500_000_000
         return True
 
-    def pan_tick(self, result, locate, latest_feedback):
+    def pan_tick(self, result, latest_feedback):
         request = self._request
         if (
             request is None
@@ -45,16 +44,12 @@ class LivePanTracking(TrackingReplay):
             or self.now() >= result.expires_monotonic_ns
         ):
             return None
-        frame, target = request.evidence
-        centers = locate(target.payload, frame.payload)
-        observation = TargetObservation(request.id, frame.id, target.id, centers)
         latest = latest_feedback()
         return verified_pan_tick(
             self.settings,
             self.actuator,
             request,
             result,
-            observation,
             latest,
             self.now(),
         )

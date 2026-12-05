@@ -19,9 +19,9 @@ from ai.models.decisions.client import DecisionError
 from tools.decisions.tracking_replay import TrackingReplay, load_tracking_config
 from tools.mcp.decisions_chat_router import DecisionsRequests
 from tools.mcp.decisions_server import make_server
+from tools.mcp.goal_chat import GoalChat
 from tools.mcp.head_replay import HeadReplay
 from tools.mcp.snapshot_observer import SnapshotObserver
-from tools.mcp.tracking_chat import TrackingChat
 
 
 class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
@@ -29,6 +29,10 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         self.route = "answer"
         self.confidence = 0.97
         self.motor_confidence = 0.97
+        self.goal_config = load_tracking_config(
+            repo_root()
+            / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
+        )
         self.calls = []
         self.binding = None
         self.hold_motor = False
@@ -139,14 +143,14 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
     async def test_chat_retargets_and_stops_while_frames_are_in_flight(self):
         root = repo_root()
         config = load_tracking_config(
-            root / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
+            root / "config/config_preset/example/decisions_tracking_simulation.pbtxt"
         )
         settings = config.ai.models.single_models[0].decisions_config
         settings.deadline_ms = 3000
         settings.max_receipt_age_ms = 3500
         trace = json.loads((root / "tools/decisions/tracking_trace.json").read_text())
         position, frame, _, reply = trace["events"][:4]
-        trace.pop("target")
+        trace.pop("goal")
         trace["events"] = []
         for sequence in range(1, 5):
             for sample in (position, frame):
@@ -163,10 +167,10 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
 
         intents = iter(
             [
-                ("track", "red mug"),
-                ("track", "blue bottle"),
-                ("stop_tracking", None),
-                ("tracking_status", None),
+                "set_goal",
+                "set_goal",
+                "stop_goal",
+                "goal_status",
             ]
         )
 
@@ -174,15 +178,14 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             body = json.loads(request.content)
             if request.url.path.endswith("/responses"):
                 return await self.handle(request)
-            texts = [
-                s["text"]
-                for s in body["input"][0]["content"]
-                if s["type"] == "input_text"
-            ]
-            if body["questions"][0]["name"] != "target_location":
-                self.route, self.binding = next(intents)
+            if body["questions"][0]["name"] != "next_action":
+                self.route = next(intents)
                 return await self.handle(request)
-            target = texts[texts.index("target") + 1]
+            target = next(
+                item["data"]["instruction"]
+                for item in body["input"][0]["content"]
+                if "instruction" in item.get("data", {})
+            )
             self.assertNotIn(target, body["questions"][0]["instructions"])
             received.append(target)
             entered.put_nowait(target)
@@ -199,8 +202,10 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             api_key="test",
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle)),
         ) as api:
-            tracking = TrackingChat(lambda: nullcontext(TrackingReplay(config, trace)))
-            requests = DecisionsRequests(api, self.observer, tracking=tracking)
+            tracking = GoalChat(
+                lambda: nullcontext(TrackingReplay(config, trace)), config
+            )
+            requests = DecisionsRequests(api, self.observer, goals=tracking)
             try:
                 async with create_connected_server_and_client_session(
                     make_server(requests)
@@ -213,51 +218,36 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(result.isError)
                         return result.structuredContent
 
-                    self.assertEqual(
-                        (await turn(1, "Keep an eye on the red mug"))["target"],
-                        "red mug",
-                    )
-                    self.assertEqual(
-                        await asyncio.wait_for(entered.get(), 2), "red mug"
-                    )
-                    self.assertEqual(
-                        (await turn(2, "Switch over to the blue bottle"))["target"],
-                        "blue bottle",
-                    )
-                    self.assertEqual(
-                        (await turn(2, "Switch over to the blue bottle"))[
-                            "goal_revision"
-                        ],
-                        2,
-                    )
-                    self.assertEqual(
-                        await asyncio.wait_for(entered.get(), 2), "blue bottle"
-                    )
-                    self.assertEqual(
-                        await asyncio.wait_for(entered.get(), 2), "blue bottle"
-                    )
+                    first = "Keep an eye on the red mug"
+                    second = "Switch over to the blue bottle"
+                    self.assertEqual((await turn(1, first))["goal"], first)
+                    self.assertEqual(await asyncio.wait_for(entered.get(), 2), first)
+                    self.assertEqual((await turn(2, second))["goal"], second)
+                    self.assertEqual((await turn(2, second))["goal_revision"], 2)
+                    self.assertEqual(await asyncio.wait_for(entered.get(), 2), second)
+                    self.assertEqual(await asyncio.wait_for(entered.get(), 2), second)
                     self.assertEqual(
                         (await turn(3, "Track the red mug but keep the head still"))[
                             "route"
                         ],
-                        "stop_tracking",
+                        "stop_goal",
                     )
                     rows = await asyncio.wait_for(tracking.task, 3)
                     status = await turn(4, "What was the last tracking result?")
-                    self.assertEqual(status["reply"], "Playback finished.")
+                    self.assertEqual(status["reply"], "Observation source closed.")
                     self.assertEqual(status["last_result"]["outcome"], "inactive")
             finally:
                 await tracking.close()
 
-        self.assertEqual(received, ["red mug", "blue bottle", "blue bottle"])
+        self.assertEqual(received, [first, second, second])
         self.assertEqual(
             [row["outcome"] for row in rows],
             ["inactive", "command", "inactive", "inactive"],
         )
         self.assertEqual([row["goal_revision"] for row in rows], [1, 2, 2, 3])
         self.assertEqual(
-            [row["target"] for row in rows],
-            ["red mug", "blue bottle", "blue bottle", None],
+            [row["goal"] for row in rows],
+            [first, second, second, None],
         )
         self.assertEqual(
             [row["command_rad"] is not None for row in rows],
@@ -265,23 +255,25 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_stop_preempts_an_unrelated_busy_turn(self):
-        replay = Mock(goal_revision=1, target="red mug")
+        replay = Mock(goal_revision=1, goal="red mug")
 
         async def play(api):
             await asyncio.Future()
 
         replay.run = play
-        tracking = TrackingChat(lambda: nullcontext(replay))
+        tracking = GoalChat(lambda: nullcontext(replay), self.goal_config)
         self.addAsyncCleanup(tracking.close)
-        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
-        self.route, self.binding = "track", "red mug"
+        requests = DecisionsRequests(self.api, self.observer, goals=tracking)
+        self.route = "set_goal"
         async with create_connected_server_and_client_session(
             make_server(requests)
         ) as client:
             await client.call_tool(
                 "request_decision", {"sequence": 1, "text": "Track the red mug"}
             )
-            replay.set_target.assert_called_with("red mug")
+            replay.set_goal.assert_called_with(
+                "Track the red mug", single_step=False, context=()
+            )
             self.delay = True
             pending = asyncio.create_task(
                 client.call_tool(
@@ -296,25 +288,25 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertTrue(rejected.isError)
             self.assertFalse(pending.done())
-            self.route = "stop_tracking"
+            self.route = "stop_goal"
             args = {"sequence": 3, "text": "We are done following it."}
             result = await asyncio.wait_for(
                 client.call_tool("request_decision", args), 2
             )
-            self.assertEqual(result.structuredContent["route"], "stop_tracking")
+            self.assertEqual(result.structuredContent["route"], "stop_goal")
             self.assertEqual((await pending).structuredContent["outcome"], "cancelled")
-            tracking.replay.set_target.assert_called_with(None)
+            tracking.replay.set_goal.assert_called_with(None)
             retry = await client.call_tool("request_decision", args)
             self.assertEqual(result.structuredContent, retry.structuredContent)
-        self.assertEqual(self.calls, ["decisions", "binding"] + ["decisions"] * 3)
+        self.assertEqual(self.calls, ["decisions"] * 4)
 
     async def test_cancelled_interruption_consumes_turn_in_order(self):
         for cancel_at in ("routing", "route_selected", "stop_applied"):
             with self.subTest(cancel_at=cancel_at):
                 requests = DecisionsRequests(
-                    self.api, self.observer, tracking=TrackingChat(None)
+                    self.api, self.observer, goals=GoalChat(None, self.goal_config)
                 )
-                requests.tracking.stop = Mock(wraps=requests.tracking.stop)
+                requests.goals.stop = Mock(wraps=requests.goals.stop)
                 entered = asyncio.Event()
                 interrupt_entered = asyncio.Event()
                 release = asyncio.Event()
@@ -330,7 +322,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                         elif cancel_at == "route_selected":
                             asyncio.get_running_loop().call_soon(interrupt.cancel)
                     report["route"] = (
-                        "stop_tracking" if report["sequence"] == 2 else "clarify"
+                        "stop_goal" if report["sequence"] == 2 else "clarify"
                     )
                     return {}
 
@@ -360,11 +352,11 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                     "completed" if cancel_at == "stop_applied" else "cancelled",
                 )
                 if cancel_at != "stop_applied":
-                    requests.tracking.stop.assert_not_called()
+                    requests.goals.stop.assert_not_called()
                     self.assertFalse(first.done())
 
                     async def choose_stop(text, report, replay, history):
-                        report["route"] = "stop_tracking"
+                        report["route"] = "stop_goal"
                         return {}
 
                     requests.classify = choose_stop
@@ -381,9 +373,9 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 )
 
     async def test_cancel_after_regular_stop_keeps_committed_receipt(self):
-        tracking = TrackingChat(None)
-        self.route = "stop_tracking"
-        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
+        tracking = GoalChat(None, self.goal_config)
+        self.route = "stop_goal"
+        requests = DecisionsRequests(self.api, self.observer, goals=tracking)
         applied = asyncio.Event()
         release = asyncio.Event()
         dispatch = requests.dispatch
@@ -406,13 +398,13 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             release.set()
         receipt = await requests.request("Stop.", 1)
         self.assertEqual(
-            (receipt["outcome"], receipt["reply"]), ("completed", "Tracking stopped.")
+            (receipt["outcome"], receipt["reply"]), ("completed", "Goal stopped.")
         )
         tracking.stop.assert_called_once()
 
     async def test_failed_interrupt_reports_usage_and_allows_new_stop(self):
         requests = DecisionsRequests(
-            self.api, self.observer, tracking=TrackingChat(None)
+            self.api, self.observer, goals=GoalChat(None, self.goal_config)
         )
         entered = asyncio.Event()
 
@@ -423,7 +415,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             if report["sequence"] == 2:
                 report["routing"] = {"request_id": "failed-request", "tokens": 7}
                 raise DecisionError("malformed_response")
-            report["route"] = "stop_tracking"
+            report["route"] = "stop_goal"
             return {}
 
         requests.classify = classify
@@ -436,13 +428,13 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(await requests.request("Stop", 2), failed)
         self.assertEqual(
-            (await requests.request("Stop again", 3))["route"], "stop_tracking"
+            (await requests.request("Stop again", 3))["route"], "stop_goal"
         )
         self.assertEqual((await first)["outcome"], "cancelled")
 
     async def test_earlier_answer_retains_history_at_admission(self):
         requests = DecisionsRequests(
-            self.api, self.observer, tracking=TrackingChat(None)
+            self.api, self.observer, goals=GoalChat(None, self.goal_config)
         )
         for sequence in range(1, 5):
             await requests.request(f"Earlier question {sequence}", sequence)
@@ -476,22 +468,52 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             [*expected, "Answer this first."],
         )
 
-    async def test_track_accepts_verbatim_punctuation_and_long_names(self):
-        tracking = TrackingChat(None)
-        tracking.track = AsyncMock(return_value="tracking")
-        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
-        self.route = "track"
-        for sequence, target in enumerate(
-            ("3/8-inch wrench", "blue mug with the chipped white handle"), 1
+    async def test_read_camera_and_joint_without_activating_motion(self):
+        trace = json.loads(
+            (repo_root() / "tools/decisions/tracking_trace.json").read_text()
+        )
+        trace.pop("goal")
+        trace["events"] = trace["events"][:2]
+        replay = TrackingReplay(self.goal_config, trace)
+        goals = GoalChat(lambda: nullcontext(replay), self.goal_config)
+        self.addAsyncCleanup(goals.close)
+        self.route = "observe"
+        router = DecisionsRequests(self.api, None, goals=goals)
+        report = await router.request(
+            "What can the camera see and how far is the head turned?", 1
+        )
+        self.assertEqual(report["outcome"], "completed")
+        self.assertEqual(self.calls, ["decisions", "responses"])
+        self.assertNotIn("status", self.labels)
+        self.assertAlmostEqual(report["observation"]["encoder"]["position_rad"], 0.2)
+        self.assertEqual(self.answer_input[-1]["content"][-1]["type"], "input_image")
+        self.assertIsNone(replay.goal)
+        self.assertTrue(all(row["command_rad"] is None for row in replay.rows.values()))
+
+    async def test_goal_preserves_the_requested_behavior_and_advertises_actions(self):
+        tracking = GoalChat(None, self.goal_config)
+        tracking.start_goal = AsyncMock(return_value="accepted")
+        requests = DecisionsRequests(self.api, self.observer, goals=tracking)
+        for seq, (route, goal) in enumerate(
+            (
+                ("set_goal", "Keep the apple in the left third."),
+                ("act_once", "Pan right by one step."),
+            ),
+            1,
         ):
-            self.binding = target
-            report = await requests.request(f"Follow the {target}.", sequence)
-            self.assertEqual(report["outcome"], "completed")
-            self.assertEqual(tracking.track.await_args.args[0], target)
-        self.binding = "wrench"
-        result = await requests.request("Track the wrenchbox.", 3)
-        self.assertEqual(result["outcome"], "unbound_target")
-        self.assertEqual(tracking.track.await_count, 2)
+            self.route = route
+            report = await requests.request(goal, seq)
+            self.assertEqual(report["route"], route)
+            call = tracking.start_goal.await_args
+            self.assertEqual(call.args[0], goal)
+            self.assertEqual(call.kwargs["single_step"], route == "act_once")
+            caps = self.parts[0]["data"]["capabilities"]
+            self.assertAlmostEqual(caps["actions"]["pan_right"]["step_rad"], 0.1)
+        self.route = "unsupported"
+        self.assertEqual(
+            (await requests.request("Pick up the apple", 3))["route"], "unsupported"
+        )
+        self.assertEqual(tracking.start_goal.await_count, 2)
 
     async def test_timed_out_bag_open_never_activates_goal(self):
         opened = closed = 0
@@ -508,11 +530,11 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 closed += 1
 
-        tracking = TrackingChat(open_replay)
+        tracking = GoalChat(open_replay, self.goal_config)
         requests = DecisionsRequests(
-            self.api, self.observer, deadline=0.05, tracking=tracking
+            self.api, self.observer, deadline=0.05, goals=tracking
         )
-        self.route, self.binding = "track", "mug"
+        self.route = "set_goal"
         for seq in range(1, 4):
             result = await requests.request("Track a mug", seq)
             self.assertEqual(result["outcome"], "timeout")
@@ -529,79 +551,79 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.Future()
             yield
 
-        tracking = TrackingChat(open_replay)
+        tracking = GoalChat(open_replay, self.goal_config)
         self.addAsyncCleanup(tracking.close)
-        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
-        self.route, self.binding = "track", "mug"
+        requests = DecisionsRequests(self.api, self.observer, goals=tracking)
+        self.route = "set_goal"
         start = asyncio.create_task(requests.request("Track the mug", 1))
         await asyncio.wait_for(opening.wait(), 2)
-        self.route = "stop_tracking"
+        self.route = "stop_goal"
         veto = await asyncio.wait_for(
             requests.request("Could you please keep the camera still?", 2), 2
         )
-        self.assertEqual(veto["route"], "stop_tracking")
+        self.assertEqual(veto["route"], "stop_goal")
         self.assertEqual((await start)["outcome"], "cancelled")
         self.assertEqual(
             await requests.request("Could you please keep the camera still?", 2), veto
         )
-        self.route = "tracking_status"
+        self.route = "goal_status"
         status = await requests.request("Tracking status", 3)
         self.assertEqual(
-            (status["outcome"], status["reply"]), ("completed", "Tracking stopped.")
+            (status["outcome"], status["reply"]), ("completed", "No active goal.")
         )
-        self.route = "track"
+        self.route = "clarify"
         self.assertEqual((await requests.request("Track the", 4))["route"], "clarify")
         self.assertIsNone(tracking.replay)
         self.assertEqual(
             self.calls,
-            ["decisions", "binding", "decisions", "decisions", "decisions", "binding"],
+            ["decisions"] * 4,
         )
 
     async def test_cancelling_a_just_activated_goal_clears_it(self):
         replay = Mock(goal_revision=1, run=AsyncMock())
-        tracking = TrackingChat(lambda: nullcontext(replay))
+        tracking = GoalChat(lambda: nullcontext(replay), self.goal_config)
         self.addAsyncCleanup(tracking.close)
-        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
+        requests = DecisionsRequests(self.api, self.observer, goals=tracking)
 
-        def set_target(target):
+        def set_goal(target, **kwargs):
             if target is not None:
                 requests.stop(1)
 
-        self.route, self.binding = "track", "mug"
-        replay.set_target.side_effect = set_target
+        self.route = "set_goal"
+        replay.set_goal.side_effect = set_goal
         result = await requests.request("Track a mug", 1)
         self.assertEqual(result["outcome"], "cancelled")
-        replay.set_target.assert_called_with(None)
+        replay.set_goal.assert_called_with(None)
 
     async def test_stop_depends_on_the_validated_capability(self):
-        tracking = TrackingChat(None)
-        tracking.replay = Mock(target="mug")
-        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
-        self.route = "stop_tracking"
+        tracking = GoalChat(None, self.goal_config)
+        tracking.replay = Mock(goal="mug")
+        requests = DecisionsRequests(self.api, self.observer, goals=tracking)
+        self.route = "stop_goal"
         self.confidence = 0.6
         result = await requests.request("Stop tracking", 1)
         self.assertEqual(result["outcome"], "low_confidence")
-        tracking.replay.set_target.assert_not_called()
+        tracking.replay.set_goal.assert_not_called()
         self.confidence = 0.97
         result = await requests.request("Stop.", 2)
-        self.assertEqual(result["routing"]["candidate"], "stop_tracking")
+        self.assertEqual(result["routing"]["candidate"], "stop_goal")
         self.assertEqual(self.parts[-1]["text"], "Stop.")
-        self.assertEqual(self.parts[0]["data"]["tracking_target"], "mug")
-        tracking.replay.set_target.assert_called_once_with(None)
+        self.assertEqual(self.parts[0]["data"]["active_goal"], "mug")
+        tracking.replay.set_goal.assert_called_once_with(None)
         result = await self.requests.request("Stop.", 1)
-        self.assertNotIn("stop_tracking", self.labels)
+        self.assertNotIn("stop_goal", self.labels)
         self.assertEqual(result["outcome"], "failed")
 
     async def test_offered_capabilities_depend_only_on_session_mode(self):
         tracking = DecisionsRequests(
-            self.api, self.observer, tracking=TrackingChat(None)
+            self.api, self.observer, goals=GoalChat(None, self.goal_config)
         )
         head = DecisionsRequests(self.api, self.observer, replay=HeadReplay.load())
         base = {"answer", "status", "clarify", "unsupported"}
         self.route = "clarify"
         for requests, extra in (
             (self.requests, set()),
-            (tracking, {"track", "stop_tracking", "tracking_status"}),
+            (tracking, {"set_goal", "act_once", "stop_goal", "goal_status", "observe"}),
             (head, {"head", "scene"}),
         ):
             for sequence, text in enumerate(
@@ -616,15 +638,15 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.calls, ["decisions"])
 
     async def test_status_retry_keeps_original_feedback(self):
-        tracking = TrackingChat(None)
+        tracking = GoalChat(None, self.goal_config)
         row = {"outcome": "command", "next_measured_feedback": None}
-        tracking.replay = Mock(rows={1: row}, target="mug")
+        tracking.replay = Mock(rows={1: row}, goal="mug")
         tracking.task = asyncio.get_running_loop().create_future()
         self.addCleanup(tracking.task.cancel)
-        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
-        self.route = "tracking_status"
+        requests = DecisionsRequests(self.api, self.observer, goals=tracking)
+        self.route = "goal_status"
         first = await requests.request("Tracking status", 1)
-        self.assertEqual(first["routing"]["candidate"], "tracking_status")
+        self.assertEqual(first["routing"]["candidate"], "goal_status")
         row["next_measured_feedback"] = {"sequence": 8}
         retry = await requests.request("Tracking status", 1)
         self.assertEqual(retry["turn_id"], first["turn_id"])
@@ -734,16 +756,16 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.calls, ["decisions"])
 
     async def test_tracking_followup_retains_only_the_displayed_status(self):
-        tracking = TrackingChat(None)
+        tracking = GoalChat(None, self.goal_config)
         tracking.task = asyncio.get_running_loop().create_future()
         tracking.task.set_result(None)
         tracking.replay = Mock(
-            target=None, rows={1: {"outcome": "inactive", "private": "row-id"}}
+            goal=None, rows={1: {"outcome": "inactive", "private": "row-id"}}
         )
-        requests = DecisionsRequests(self.api, self.observer, tracking=tracking)
-        self.route = "tracking_status"
+        requests = DecisionsRequests(self.api, self.observer, goals=tracking)
+        self.route = "goal_status"
         status = await requests.request("How is tracking going?", 1)
-        self.assertEqual(status["reply"], "Playback finished.")
+        self.assertEqual(status["reply"], "Observation source closed.")
         self.route = "answer"
         await requests.request("What did you just say had finished?", 2)
         self.assertIn(

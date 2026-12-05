@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import secrets
 import subprocess
@@ -27,7 +28,7 @@ from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
-from tools.decisions.pan_command import TargetObservation, stop_pan, verified_pan_tick
+from tools.decisions.pan_command import stop_pan, verified_pan_tick
 from tools.decisions.sts_bus_fixture import SimulatedSts
 
 
@@ -139,7 +140,7 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
                 await self.release.wait()
             except asyncio.CancelledError:
                 await self.release.wait()
-            choice = "target_right"
+            choice = "pan_right"
         else:
             choice = self.choice
         labels = [c.label for c in self.settings.policy.questions[0].choices]
@@ -156,7 +157,7 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         ]
         answer = dict(
             type="choice",
-            name="target_location",
+            name="next_action",
             choice=choice,
             confidence=self.confidence,
             probabilities=probabilities,
@@ -175,7 +176,6 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
             self.actuator,
             self.request,
             result,
-            self.observation,
             self.feedback,
             time.monotonic_ns(),
         )
@@ -197,8 +197,11 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         frame = EvidenceSample(
             "frame", SampleId("camera", 0, sequence), Rgb8(200, 1, bytes(pixels)), now
         )
-        target = EvidenceSample(
-            "target", SampleId("operator", 0, sequence), "red mug", now
+        goal = EvidenceSample(
+            "goal",
+            SampleId("operator", 0, sequence),
+            json.dumps({"instruction": "Pan right once."}),
+            now,
         )
         cal = self.settings.policy.questions[0].tracking.calibration
         angle = (self.bus.position - cal.zero) * cal.radians_per_unit
@@ -212,12 +215,9 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         self.request = PolicyRequest(
             1,
             RequestId("bench", "preset", self.generation, sequence),
-            "target_location",
-            (frame, target),
+            "next_action",
+            (frame, goal),
             self.feedback,
-        )
-        self.observation = TargetObservation(
-            self.request.id, frame.id, target.id, centers
         )
         self.assertIsNone(session.submit(self.request))
 
@@ -238,7 +238,7 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         ) as session:
             self.generation = session.start(
                 trigger="frame",
-                sources={"frame": ("camera", 0), "target": ("operator", 0)},
+                sources={"frame": ("camera", 0), "goal": ("operator", 0)},
                 feedback=("encoder", 0),
             )
             enabled = await self.service(self.enable)
@@ -251,35 +251,14 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_calibrated_tracking_and_operator_stop(self):
         async with self.tracking_session() as session:
-            cases = [
-                ("mug-425-bottle-right", 1, "target_left", (0.425,), 0.93, 0.8),
-                ("matched-425", 1, "target_left", (0.425,), 0.93, None),
-                ("wrong-object-left", 1, "target_left", (), 0.87, 0.2),
-                ("two-mugs--0.58", 1, "target_left", (0.2, 0.8), 0.87, None),
-                ("matched-405", 1, "target_left", (0.405,), 0.98, None),
-                ("mug-425-bottle-right", 2, "target_left", (0.425,), 0.93, 0.8),
-                ("matched-425", 2, "target_left", (0.425,), 0.93, None),
-                ("wrong-object-right", 2, "target_right", (), 0.93, 0.8),
-                ("matched-405", 2, "target_left", (0.405,), 0.98, None),
-                ("wrong-object-left", 2, "target_left", (), 0.87, 0.2),
-            ]
-            for sequence, (
-                scene,
-                trial,
-                choice,
-                centers,
-                confidence,
-                blue,
-            ) in enumerate(cases):
-                with self.subTest(scene=scene, trial=trial):
-                    self.submit(session, sequence, choice, centers, confidence, blue)
-                    candidate = await asyncio.wait_for(self.result.get(), 2)
-                    self.assertNotIsInstance(candidate.outcome, NoCommand)
-                    self.assertIsNone(self.checked[sequence])
-            self.assertEqual(self.checked, [None] * len(cases))
+            for seq, choice in enumerate(("hold", "finished", "ask_operator")):
+                self.submit(session, seq, choice, ())
+                result = await asyncio.wait_for(self.result.get(), 2)
+                self.assertIsInstance(result.outcome, NoCommand)
+            self.assertEqual(self.checked, [])
             for seq, choice, x, tick in [
-                (10, "target_left", 0.1, 1983),
-                (11, "target_right", 0.9, 2113),
+                (10, "pan_left", 0.1, 1983),
+                (11, "pan_right", 0.9, 2113),
             ]:
                 self.submit(session, seq, choice, (x,))
                 result = await asyncio.wait_for(self.result.get(), 2)
@@ -297,7 +276,7 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.bus.advance(100), 2056)
             self.assertEqual(self.bus.torque_writes, [False, True, False])
         self.assertEqual(self.bus.goals, [2048, 1983, 2113])
-        self.assertEqual(len(self.checked), 12)
+        self.assertEqual(len(self.checked), 2)
 
     async def test_single_jog_from_stale_goal(self):
         self.bus.position = 1812
@@ -376,33 +355,20 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
     def check_admission(self, result):
         now = self.feedback.received_monotonic_ns
 
-        def tick(
-            observation=self.observation, candidate=result, latest=self.feedback, at=now
-        ):
+        def tick(candidate=result, latest=self.feedback, at=now):
             return verified_pan_tick(
-                self.settings,
-                self.actuator,
-                self.request,
-                candidate,
-                observation,
-                latest,
-                at,
+                self.settings, self.actuator, self.request, candidate, latest, at
             )
 
-        with self.subTest("sample identity, unique target, direction, freshness"):
-            for observation in [
-                None,
-                replace(
-                    self.observation, request_id=replace(self.request.id, generation=2)
-                ),
-                replace(self.observation, frame=self.observation.target),
-                replace(self.observation, target=self.observation.frame),
-            ]:
-                self.assertIsNone(tick(observation))
-            for x in (0.1, 0.4, 0.6, float("nan"), -0.01, 1.01):
-                self.assertIsNone(tick(replace(self.observation, centers_x=(x,))))
-            self.assertIsNone(tick(at=result.expires_monotonic_ns))
-            self.assertIsNone(tick(latest=replace(self.feedback, value=0.2)))
+        for candidate in (
+            replace(result, request_id=replace(self.request.id, generation=2)),
+            replace(result, samples=()),
+            replace(result, choice="pan_left"),
+            replace(result, choice=None),
+        ):
+            self.assertIsNone(tick(candidate))
+        self.assertIsNone(tick(at=result.expires_monotonic_ns))
+        self.assertIsNone(tick(latest=replace(self.feedback, value=0.2)))
         with patch.object(self, "actuator", type(self.actuator)()):
             self.assertIsNone(tick())
         old_limit = self.actuator.operational_upper_limit
