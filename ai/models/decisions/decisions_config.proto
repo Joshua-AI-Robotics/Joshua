@@ -14,4 +14,6 @@ message DecisionsConfig {
   uint32 deadline_ms = 5;
   // Includes the first attempt. Allowed range is 1..3.
   uint32 max_attempts = 6;
+  // Inclusive goal-chat routing threshold in [0,1]. Omitted uses 0.8.
+  optional double min_route_confidence = 7;
 }

@@ -595,6 +595,22 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["outcome"], "cancelled")
         replay.set_goal.assert_called_with(None)
 
+    async def test_goal_routing_uses_its_configured_inclusive_threshold(self):
+        settings = self.goal_config.ai.models.single_models[0].decisions_config
+        settings.min_route_confidence = 0.7
+        requests = DecisionsRequests(
+            self.api, self.observer, goals=GoalChat(None, self.goal_config)
+        )
+        self.route = "goal_status"
+        self.confidence = 0.69
+        self.assertEqual(
+            (await requests.request("Report goal status", 1))["route"], "clarify"
+        )
+        self.confidence = 0.7
+        self.assertEqual(
+            (await requests.request("Report goal status", 2))["route"], "goal_status"
+        )
+
     async def test_stop_depends_on_the_validated_capability(self):
         tracking = GoalChat(None, self.goal_config)
         tracking.replay = Mock(goal="mug")

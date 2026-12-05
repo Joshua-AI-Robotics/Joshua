@@ -91,7 +91,7 @@ The operator supplies the goal through chat in both environments.
   `libegl1` and use `MUJOCO_GL=egl`. Ask “What can you see?”
   or “Keep the red mug near the left edge.” The simulator supplies the camera
   pixels and measured joint angle and applies admitted steps to its pan actuator.
-  The simulated joint reports radians. Its preset accepts frame decisions at
+  The simulated joint reports radians. Its preset accepts chat routes at confidence 0.70 and frame decisions at
   confidence 0.50 with a 450 ms deadline and a 500 ms receipt-age limit.
   The STS preset requires 0.80 confidence with a 300 ms deadline. Run
   `bazel test //tools/decisions:tracking_simulation_test` in a Docker dev

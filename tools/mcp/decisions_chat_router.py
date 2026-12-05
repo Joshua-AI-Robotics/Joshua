@@ -38,6 +38,11 @@ class DecisionsRequests:
         self.interrupt_routing = asyncio.Lock()
         self.replay = replay
         self.goals = goals
+        self.min_route_confidence = (
+            goals.min_route_confidence
+            if goals is not None and goals.min_route_confidence is not None
+            else 0.8
+        )
         self.stopped_through = 0
         self.pending = None
 
@@ -334,7 +339,7 @@ class DecisionsRequests:
             "confidence": decision.confidence,
         }
         route = decision.choice
-        if decision.confidence < 0.8:
+        if decision.confidence < self.min_route_confidence:
             report["outcome"] = "low_confidence"
             route = "clarify"
         report["route"] = route

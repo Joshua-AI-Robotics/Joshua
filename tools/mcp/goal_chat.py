@@ -14,7 +14,13 @@ class GoalChat:
             raise ValueError("Chat requires an operator goal policy")
         bounds = configured_pan_range(config, question)
         self.capabilities = goal_capabilities(policy, question, bounds)
-        self.model = model.decisions_config.model
+        settings = model.decisions_config
+        self.model = settings.model
+        self.min_route_confidence = (
+            settings.min_route_confidence
+            if settings.HasField("min_route_confidence")
+            else None
+        )
         self.open_replay = open_replay
         self.replay = None
         self.task = None

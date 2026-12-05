@@ -593,6 +593,10 @@ absl::Status ValidateConfig(const config::Config& config) {
     if (!settings.has_min_confidence() || !std::isfinite(settings.min_confidence()) ||
         settings.min_confidence() < 0 || settings.min_confidence() > 1)
       return absl::InvalidArgumentError("decisions_config.min_confidence must be in [0,1]");
+    if (settings.has_min_route_confidence() &&
+        (!std::isfinite(settings.min_route_confidence()) || settings.min_route_confidence() < 0 ||
+         settings.min_route_confidence() > 1))
+      return absl::InvalidArgumentError("decisions_config.min_route_confidence must be in [0,1]");
     if (!settings.max_receipt_age_ms() || !settings.deadline_ms() || settings.max_attempts() < 1 ||
         settings.max_attempts() > 3)
       return absl::InvalidArgumentError(

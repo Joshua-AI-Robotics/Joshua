@@ -19,6 +19,7 @@ ai {
       }
       decisions_config {
         model: "gpt-6-luna"
+        min_route_confidence: 0.7
         min_confidence: 0.5
         max_receipt_age_ms: 500
         deadline_ms: 450

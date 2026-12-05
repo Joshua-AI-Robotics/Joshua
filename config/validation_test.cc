@@ -251,6 +251,9 @@ TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
   calibration->set_zero(2048);
   EXPECT_FALSE(ValidateConfig(config).ok());
   calibration->set_radians_per_unit(-0.001);
+  settings->set_min_route_confidence(0);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  settings->set_min_route_confidence(1);
   settings->set_min_confidence(1);
   settings->set_max_attempts(3);
   EXPECT_TRUE(ValidateConfig(config).ok());
@@ -262,6 +265,9 @@ TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
                 ->mutable_decisions_config());
     EXPECT_FALSE(ValidateConfig(candidate).ok());
   };
+  invalid([](auto& s) { s.set_min_route_confidence(-0.1); });
+  invalid([](auto& s) { s.set_min_route_confidence(1.1); });
+  invalid([](auto& s) { s.set_min_route_confidence(std::numeric_limits<double>::quiet_NaN()); });
   invalid([](auto& s) { s.clear_min_confidence(); });
   invalid([](auto& s) { s.set_min_confidence(-0.1); });
   invalid([](auto& s) { s.set_min_confidence(1.1); });
