@@ -29,6 +29,7 @@ cc_library(
     deps = [
         ":gpio_backend",
         ":host_peripherals",
+        ":host_step_dir",
         ":linux_gpio_backend",
         ":resource_leases",
         "//robot/board/interfaces:board_interfaces",
@@ -42,6 +43,7 @@ cc_test(
     srcs = ["host_gpio_board_test.cc"],
     deps = [
         ":host_gpio_board",
+        "//utils:joshua_runtime",
         "@googletest//:gtest_main",
     ],
 )

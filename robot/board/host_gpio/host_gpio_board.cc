@@ -1,5 +1,6 @@
 #include "robot/board/host_gpio/host_gpio_board.h"
 
+#include <set>
 #include <utility>
 
 #include "absl/strings/str_cat.h"
@@ -83,6 +84,11 @@ absl::Status HostGpioBoard::Init(const Board& config) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (used_) return absl::FailedPreconditionError("GPIO board lifecycle already started");
   ABSL_ASSIGN_OR_RETURN(auto resources, ResolveHostGpioPins(config));
+  ABSL_ASSIGN_OR_RETURN(auto channels, ResolveHostStepDirChannels(config));
+  for (const auto& channel : channels)
+    if (!HostStepDirTimingSupported(channel.config, channel.timing))
+      return absl::InvalidArgumentError(
+          "Requested timing exceeds host software STEP/DIR capabilities");
   ABSL_RETURN_IF_ERROR(ResolveBoardPeripherals(config).status());
   ABSL_ASSIGN_OR_RETURN(const auto* profile,
                         FindPinProfile(config.host_gpio_config().profile_id(),
@@ -102,6 +108,9 @@ absl::Status HostGpioBoard::Init(const Board& config) {
                                 configured.empty() ? "/run/lock/joshua" : configured));
   }
   used_ = true;
+  std::set<std::string> public_names;
+  for (const auto& pin : config.host_gpio_config().pins()) public_names.insert(pin.name());
+  std::map<std::string, std::shared_ptr<Pin>> acquired;
   for (auto& resource : resources) {
     auto request = backend_->Request(resource);
     if (!request.ok()) {
@@ -119,8 +128,22 @@ absl::Status HostGpioBoard::Init(const Board& config) {
                        rollback.ok() ? "" : absl::StrCat("; rollback: ", rollback.message())));
     }
     auto pin = std::make_shared<Pin>(std::move(resource), std::move(*request));
-    pins_.emplace(pin->resource().config.name(), pin);
+    acquired.emplace(pin->resource().identity(), pin);
+    if (public_names.count(pin->resource().config.name()))
+      pins_.emplace(pin->resource().config.name(), pin);
     acquisition_order_.push_back(std::move(pin));
+  }
+  for (const auto& resource : channels) {
+    auto channel = HostStepDirChannel::Create(resource,
+                                              acquired.at(resource.enable.identity()),
+                                              acquired.at(resource.step.identity()),
+                                              acquired.at(resource.direction.identity()));
+    if (!channel.ok()) {
+      auto status = channel.status();
+      status.Update(ClosePins());
+      return status;
+    }
+    channels_.emplace(resource.index, std::move(*channel));
   }
   auto group = HostPeripherals::Open(config, peripheral_backend_);
   if (!group.ok()) {
@@ -135,9 +158,13 @@ absl::Status HostGpioBoard::Init(const Board& config) {
   return absl::OkStatus();
 }
 
-absl::StatusOr<std::shared_ptr<BoardChannel>> HostGpioBoard::OpenChannel(uint32_t) {
-  return absl::UnimplementedError(
-      "HOST_GPIO supports digital pins; PWM and STEP/DIR need qualified backends");
+absl::StatusOr<std::shared_ptr<BoardChannel>> HostGpioBoard::OpenChannel(uint32_t index) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!initialized_) return absl::FailedPreconditionError("GPIO board is not initialized");
+  if (channels_.empty()) return absl::UnimplementedError("No host STEP/DIR channels configured");
+  const auto it = channels_.find(index);
+  if (it == channels_.end()) return absl::NotFoundError("Host STEP/DIR channel is undeclared");
+  return std::static_pointer_cast<BoardChannel>(it->second);
 }
 
 absl::StatusOr<std::shared_ptr<DigitalPin>> HostGpioBoard::OpenDigitalPin(const std::string& name) {
@@ -150,6 +177,8 @@ absl::StatusOr<std::shared_ptr<DigitalPin>> HostGpioBoard::OpenDigitalPin(const 
 
 absl::Status HostGpioBoard::ClosePins() {
   absl::Status result;
+  for (const auto& [_, channel] : channels_) channel->RequestStop();
+  for (const auto& [_, channel] : channels_) result.Update(channel->Close());
   for (auto it = acquisition_order_.rbegin(); it != acquisition_order_.rend(); ++it)
     result.Update((*it)->Close());
   if (peripherals_) result.Update(peripherals_->Close());

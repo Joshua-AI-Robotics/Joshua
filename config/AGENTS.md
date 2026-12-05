@@ -515,8 +515,8 @@ See the [GPIO API and profile guide](../robot/board/host_gpio/README.md),
 [Orin Nano P3768 example](config_preset/example/orin_nano_gpio.pbtxt).
 These board-only examples do not launch a digital ROS node; device drivers use
 `BoardFactory::GetOrCreate` and `OpenDigitalPin`. Creating the board acquires real
-GPIO lines and applies initial output values. Host boards omit `comm`, firmware,
-protocol and motor channels. Existing MCU numeric pin configs remain unchanged.
+GPIO lines and applies initial output values. Host boards omit `comm`, firmware and protocol. Motor channels require the
+explicit software STEP/DIR mode described in the host guide.
 
 ## MCU pin-source wiring
 
