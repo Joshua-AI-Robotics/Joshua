@@ -37,7 +37,7 @@ Implementation choices for this first slice:
   PWM and motor pulse engines remain follow-up work. Metadata alternatives
   do not authorize peripheral operations or promise timing.
 
-Companion to [BOARD_LAYER_RFC.md](BOARD_LAYER_RFC.md) and
+Companion to [the board architecture contract](../robot/board/AGENTS.md) and
 [ARCHITECTURE.md](ARCHITECTURE.md). This plan adds local GPIO and a common pin
 catalog under `robot/board/`; it does not replace the RFC's transport work.
 
