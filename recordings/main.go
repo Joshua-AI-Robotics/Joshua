@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"html/template"
 	"log"
@@ -15,9 +16,24 @@ import (
 )
 
 var filename = regexp.MustCompile("^[0-9]{12}_ircam(__[0-9]+)?[.]mp4$")
-var page = template.Must(template.New("page").Parse(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Recordings</title><style>body{font:18px system-ui;max-width:42em;margin:auto;padding:1em;color:#172b36;background:#f3f6f7}a{color:#005377;padding:.45em}li{padding:.8em 0;border-bottom:1px solid #ccd6da}ul{list-style:none;padding:0}video{width:100%}button,input{font:inherit}</style><h1>Recordings</h1><form><label>Los Angeles date <input required type=date name=date value="{{.Date}}"></label> <button>Show</button> <a href="/">Today</a></form>{{if .Play}}<h2>{{.Play}}</h2><video controls playsinline preload="metadata" src="/clip/{{.Play}}" onerror="this.after('Playback unavailable. The clip may have expired.');this.hidden=true"></video>{{end}}<ul>{{range .Rows}}<li>{{.Label}} <a href="/?date={{$.Date}}&amp;play={{.Name}}">Play</a> <a download href="/download/{{.Name}}">Download</a></li>{{else}}<li>No recordings for this date.</li>{{end}}</ul>`))
+
+//go:embed page.html
+var markup string
+var page = template.Must(template.New("page").Parse(markup))
 
 type row struct{ Name, Label string }
+type hour struct {
+	Label string
+	Rows  []row
+	Open  bool
+}
+type view struct {
+	Date, Day, Yesterday   string
+	Selected, Older, Newer row
+	Autoplay               bool
+	Hours                  []hour
+	Count                  int
+}
 
 func viewer(dir string, users []string, zone *time.Location) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +86,10 @@ func viewer(dir string, users []string, zone *time.Location) http.HandlerFunc {
 			http.Error(w, "Recording folder unavailable", 503)
 			return
 		}
+		today := time.Now().In(zone)
+		data := view{Date: date, Day: d.Format("Monday, Jan 2"), Yesterday: today.AddDate(0, 0, -1).Format(time.DateOnly)}
 		var rows []row
+		selected := 0
 		play := r.URL.Query().Get("play")
 		found := play == ""
 		for i := len(entries) - 1; i >= 0; i-- {
@@ -83,7 +102,22 @@ func viewer(dir string, users []string, zone *time.Location) http.HandlerFunc {
 			if e != nil {
 				continue
 			}
-			rows = append(rows, row{name, stamp.Format("3:04 PM") + " · " + strings.TrimSuffix(name[13:], ".mp4")})
+			label := stamp.Format("3:04 PM")
+			if _, suffix, ok := strings.Cut(strings.TrimSuffix(name, ".mp4"), "__"); ok {
+				label += " · clip " + suffix
+			}
+			item := row{name, label}
+			group := stamp.Format("3 PM")
+			if len(data.Hours) == 0 || data.Hours[len(data.Hours)-1].Label != group {
+				data.Hours = append(data.Hours, hour{Label: group})
+			}
+			h := &data.Hours[len(data.Hours)-1]
+			h.Rows = append(h.Rows, item)
+			if play == name || (play == "" && len(rows) == 0) {
+				selected = len(rows)
+				h.Open = true
+			}
+			rows = append(rows, item)
 			found = found || play == name
 		}
 		if !found {
@@ -91,10 +125,18 @@ func viewer(dir string, users []string, zone *time.Location) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		page.Execute(w, struct {
-			Date, Play string
-			Rows       []row
-		}{date, play, rows})
+		data.Count = len(rows)
+		if len(rows) > 0 {
+			data.Selected = rows[selected]
+			data.Autoplay = play != ""
+			if selected > 0 {
+				data.Newer = rows[selected-1]
+			}
+			if selected+1 < len(rows) {
+				data.Older = rows[selected+1]
+			}
+		}
+		page.Execute(w, data)
 	}
 }
 func main() {
