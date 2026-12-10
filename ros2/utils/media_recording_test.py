@@ -171,7 +171,9 @@ class RecordingTest(unittest.TestCase):
         clip = self.clip(1, run=self.store.begin_session())
 
         def remux(command, **kwargs):
-            self.assertEqual(command[command.index("-c") + 1], "copy")
+            self.assertEqual(
+                command[command.index("-c", command.index("ffmpeg")) + 1], "copy"
+            )
             self.assertIn("+faststart", command)
             Path(command[-1]).write_bytes(b"optimized")
 

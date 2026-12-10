@@ -449,11 +449,19 @@ def finalize_clip(clip, root, camera_name, timezone_name):
         timestamp = clip.stat()
         subprocess.run(
             [
+                "ionice",
+                "-c",
+                "3",
+                "nice",
+                "-n",
+                "15",
                 "ffmpeg",
                 "-nostdin",
                 "-v",
                 "error",
                 "-y",
+                "-readrate",
+                "10",
                 "-i",
                 str(clip),
                 "-map",
@@ -469,7 +477,7 @@ def finalize_clip(clip, root, camera_name, timezone_name):
                 str(temporary),
             ],
             check=True,
-            timeout=25,
+            timeout=90,
         )
         os.utime(temporary, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
         temporary.replace(clip)
