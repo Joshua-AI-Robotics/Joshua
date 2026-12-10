@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-var filename = regexp.MustCompile("^[0-9]{12}_ircam(__[0-9]+)?[.]mp4$")
-
 //go:embed page.html
 var markup string
 var page = template.Must(template.New("page").Parse(markup))
@@ -28,14 +26,15 @@ type hour struct {
 	Open  bool
 }
 type view struct {
-	Date, Day, Yesterday   string
-	Selected, Older, Newer row
-	Autoplay               bool
-	Hours                  []hour
-	Count                  int
+	Camera, Date, Day, Yesterday string
+	Selected, Older, Newer       row
+	Autoplay                     bool
+	Hours                        []hour
+	Count                        int
 }
 
-func viewer(dir string, users []string, zone *time.Location) http.HandlerFunc {
+func viewer(dir string, users []string, zone *time.Location, cameraName, cameraLabel string) http.HandlerFunc {
+	filename := regexp.MustCompile("^[0-9]{12}_" + regexp.QuoteMeta(cameraName) + "(__[0-9]+)?[.]mp4$")
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -87,7 +86,7 @@ func viewer(dir string, users []string, zone *time.Location) http.HandlerFunc {
 			return
 		}
 		today := time.Now().In(zone)
-		data := view{Date: date, Day: d.Format("Monday, Jan 2"), Yesterday: today.AddDate(0, 0, -1).Format(time.DateOnly)}
+		data := view{Camera: cameraLabel, Date: date, Day: d.Format("Monday, Jan 2"), Yesterday: today.AddDate(0, 0, -1).Format(time.DateOnly)}
 		var rows []row
 		selected := 0
 		play := r.URL.Query().Get("play")
@@ -144,6 +143,17 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	s := http.Server{Addr: "127.0.0.1:9074", Handler: viewer(os.Getenv("RECORDINGS"), strings.Split(os.Getenv("VIEWERS"), ","), zone), ReadHeaderTimeout: 5 * time.Second}
+	camera := os.Getenv("RECORDING_CAMERA")
+	if camera == "" {
+		camera = "ircam"
+	}
+	label := os.Getenv("RECORDING_CAMERA_LABEL")
+	if label == "" {
+		label = camera
+		if camera == "ircam" {
+			label = "IR camera"
+		}
+	}
+	s := http.Server{Addr: "127.0.0.1:9074", Handler: viewer(os.Getenv("RECORDINGS"), strings.Split(os.Getenv("VIEWERS"), ","), zone, camera, label), ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(s.ListenAndServe())
 }

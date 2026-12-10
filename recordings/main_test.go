@@ -15,7 +15,7 @@ func TestRoutes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, name), []byte("0123456789"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h := viewer(dir, []string{"family"}, time.UTC)
+	h := viewer(dir, []string{"family"}, time.UTC, "ircam", "IR camera")
 	for _, c := range []struct {
 		url, user string
 		status    int
@@ -29,5 +29,23 @@ func TestRoutes(t *testing.T) {
 		if w.Code != c.status || !strings.Contains(w.Body.String(), c.body) {
 			t.Fatal(c, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestWebcamViewer(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"202612091942_webcam.mp4", "202612091942_ircam.mp4"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("clip"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := viewer(dir, []string{"family"}, time.UTC, "webcam", "Webcam")
+	r := httptest.NewRequest("GET", "/?date=2026-12-09", nil)
+	r.Header.Set("Tailscale-User-Login", "family")
+	w := httptest.NewRecorder()
+	h(w, r)
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, "Webcam recordings") || !strings.Contains(body, "_webcam.mp4") || strings.Contains(body, "_ircam.mp4") {
+		t.Fatal(w.Code, body)
 	}
 }
