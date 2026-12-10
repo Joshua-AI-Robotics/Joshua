@@ -1,0 +1,21 @@
+[Unit]
+Description=Private Joshua recordings viewer
+After=network.target
+
+[Service]
+User=%i
+Environment=RECORDINGS=/home/%i/joshua-recordings
+EnvironmentFile=/etc/joshua-recordings.env
+StateDirectory=joshua-moments-%i
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/joshua-recordings
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/%i/joshua-recordings
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target
