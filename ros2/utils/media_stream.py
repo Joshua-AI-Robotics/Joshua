@@ -265,6 +265,11 @@ class MediaStream:
             raise RuntimeError("GStreamer could not enter PLAYING")
         self.state("starting", self.url)
 
+    def align_presentation_clock(self, now_ns, elapsed_ns):
+        anchor_ns = now_ns - elapsed_ns
+        if abs(anchor_ns - self.anchor_ns) > 500_000_000:
+            self.anchor_ns = anchor_ns
+
     def stream_ready(self):
         # PLAYING is reached before RTSP RECORD completes. Advertise readiness
         # only once a reader can DESCRIBE the encoded stream.
@@ -333,8 +338,11 @@ class MediaStream:
                         continue
                     if self.pipeline is None:
                         self.start_pipeline()
+                    now_ns = time.time_ns()
+                    elapsed_ns = int((time.monotonic() - self.started_at) * 1e9)
+                    self.align_presentation_clock(now_ns, elapsed_ns)
                     for sample in samples:
-                        age = time.time_ns() - sample.stamp_ns
+                        age = now_ns - sample.stamp_ns
                         pts = sample.stamp_ns - self.anchor_ns
                         if (
                             age > 500_000_000
