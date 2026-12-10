@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-var filename = regexp.MustCompile("^[0-9]{12}_(ircam|webcam)(__[0-9]+)?[.]mp4$")
+var filename = regexp.MustCompile("^[0-9]{12}_ircam(__[0-9]+)?[.]mp4$")
 var page = template.Must(template.New("page").Parse(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Recordings</title><style>body{font:18px system-ui;max-width:42em;margin:auto;padding:1em;color:#172b36;background:#f3f6f7}a{color:#005377;padding:.45em}li{padding:.8em 0;border-bottom:1px solid #ccd6da}ul{list-style:none;padding:0}video{width:100%}button,input{font:inherit}</style><h1>Recordings</h1><form><label>Los Angeles date <input required type=date name=date value="{{.Date}}"></label> <button>Show</button> <a href="/">Today</a></form>{{if .Play}}<h2>{{.Play}}</h2><video controls playsinline preload="metadata" src="/clip/{{.Play}}" onerror="this.after('Playback unavailable. The clip may have expired.');this.hidden=true"></video>{{end}}<ul>{{range .Rows}}<li>{{.Label}} <a href="/?date={{$.Date}}&amp;play={{.Name}}">Play</a> <a download href="/download/{{.Name}}">Download</a></li>{{else}}<li>No recordings for this date.</li>{{end}}</ul>`))
 
 type row struct{ Name, Label string }
