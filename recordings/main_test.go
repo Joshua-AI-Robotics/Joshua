@@ -15,7 +15,7 @@ func TestRoutes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, name), []byte("0123456789"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h := viewer(dir, []string{"family"}, time.UTC, "ircam", "IR camera")
+	h := viewer(dir, []string{"family"}, time.UTC, "ircam", "IR camera", "")
 	for _, c := range []struct {
 		url, user string
 		status    int
@@ -39,7 +39,7 @@ func TestWebcamViewer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := viewer(dir, []string{"family"}, time.UTC, "webcam", "Webcam")
+	h := viewer(dir, []string{"family"}, time.UTC, "webcam", "Webcam", "")
 	r := httptest.NewRequest("GET", "/?date=2026-12-09", nil)
 	r.Header.Set("Tailscale-User-Login", "family")
 	w := httptest.NewRecorder()
@@ -48,4 +48,35 @@ func TestWebcamViewer(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(body, "Webcam recordings") || !strings.Contains(body, "_webcam.mp4") || strings.Contains(body, "_ircam.mp4") {
 		t.Fatal(w.Code, body)
 	}
+}
+
+func TestSavedMomentSurvivesRetention(t *testing.T) {
+	dir, saved := t.TempDir(), t.TempDir()
+	name := "202612091942_webcam.mp4"
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("test clip"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := viewer(dir, []string{"family"}, time.UTC, "webcam", "Webcam", saved)
+	request := func(method, url, user string, status int, contains string) {
+		t.Helper()
+		r := httptest.NewRequest(method, url, nil)
+		r.Header.Set("Tailscale-User-Login", user)
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != status || !strings.Contains(w.Body.String(), contains) {
+			t.Fatalf("%s %s: %d %s", method, url, w.Code, w.Body.String())
+		}
+	}
+	request("POST", "/save/"+name, "other", 403, "")
+	request("GET", "/save/"+name, "family", 405, "")
+	request("POST", "/save/"+name, "family", 303, "")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", "/save/"+name, "family", 303, "")
+	request("GET", "/?saved=1", "family", 200, "/saved-clip/"+name)
+	request("GET", "/saved-download/"+name, "family", 200, "test clip")
+	request("GET", "/saved-clip/"+name, "other", 403, "")
+	request("GET", "/clip/"+name, "family", 410, "")
 }

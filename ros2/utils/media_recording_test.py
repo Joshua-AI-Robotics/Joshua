@@ -167,6 +167,21 @@ class RecordingTest(unittest.TestCase):
         self.assertEqual(saved.stat().st_mtime, 1)
         self.assertEqual(list(self.root.glob("*.mp4")), [saved])
 
+    def test_faststart_is_published_with_original_timestamp(self):
+        clip = self.clip(1, run=self.store.begin_session())
+
+        def remux(command, **kwargs):
+            self.assertEqual(command[command.index("-c") + 1], "copy")
+            self.assertIn("+faststart", command)
+            Path(command[-1]).write_bytes(b"optimized")
+
+        with patch("subprocess.run", side_effect=remux):
+            saved = finalize_clip(clip, self.root, "ircam", "UTC")
+        self.assertEqual(saved.read_bytes(), b"optimized")
+        self.assertEqual(saved.stat().st_mtime, 1)
+        self.assertFalse(clip.exists())
+        self.assertFalse(clip.with_suffix(".faststart.tmp").exists())
+
     def test_local_dates_and_dst_collisions_never_overwrite(self):
         session = self.store.begin_session()
         for stamp, expected in (
@@ -297,17 +312,17 @@ class RecordingTest(unittest.TestCase):
         self.addCleanup(recorder.close)
         process = Mock()
         process.poll.return_value = None
-        with patch("subprocess.Popen", return_value=process):
-            with patch("time.monotonic", return_value=100):
+        with patch("time.monotonic", return_value=100):
+            with patch("subprocess.Popen", return_value=process):
                 recorder.tick()
-            active = self.clip(1, completed=False, run=recorder.store.current)
-            with patch("time.monotonic", return_value=130):
-                with patch("time.time", return_value=1):
-                    recorder.tick()
-            with patch.dict(os.environ, {"MTX_SEGMENT_PATH": str(active)}):
-                mark_complete(str(recorder.store.root), "ircam", "UTC")
-            with patch("time.monotonic", return_value=132):
+        active = self.clip(1, completed=False, run=recorder.store.current)
+        with patch("time.monotonic", return_value=130):
+            with patch("time.time", return_value=1):
                 recorder.tick()
+        with patch.dict(os.environ, {"MTX_SEGMENT_PATH": str(active)}):
+            mark_complete(str(recorder.store.root), "ircam", "UTC")
+        with patch("time.monotonic", return_value=132):
+            recorder.tick()
         self.assertEqual(recorder.status["state"], "recording")
         process.terminate.assert_not_called()
 

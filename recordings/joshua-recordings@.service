@@ -6,6 +6,8 @@ After=network.target
 User=%i
 Environment=RECORDINGS=/home/%i/joshua-recordings
 EnvironmentFile=/etc/joshua-recordings.env
+StateDirectory=joshua-moments-%i
+StateDirectoryMode=0700
 ExecStart=/usr/local/bin/joshua-recordings
 Restart=on-failure
 NoNewPrivileges=yes

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -28,13 +29,15 @@ type hour struct {
 type view struct {
 	Camera, Date, Day, Yesterday string
 	Selected, Older, Newer       row
+	WarmTheme, Saved, CanSave    bool
 	Autoplay                     bool
 	Hours                        []hour
 	Count                        int
 }
 
-func viewer(dir string, users []string, zone *time.Location, cameraName, cameraLabel string) http.HandlerFunc {
+func viewer(dir string, users []string, zone *time.Location, cameraName, cameraLabel, moments string) http.HandlerFunc {
 	filename := regexp.MustCompile("^[0-9]{12}_" + regexp.QuoteMeta(cameraName) + "(__[0-9]+)?[.]mp4$")
+	var saving sync.Mutex
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -43,17 +46,48 @@ func viewer(dir string, users []string, zone *time.Location, cameraName, cameraL
 			http.Error(w, "Access denied", 403)
 			return
 		}
+		if name, ok := strings.CutPrefix(r.URL.Path, "/save/"); ok && moments != "" {
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if !filename.MatchString(name) {
+				http.NotFound(w, r)
+				return
+			}
+			saving.Lock()
+			err := saveMoment(dir, moments, name)
+			saving.Unlock()
+			if err != nil {
+				switch {
+				case os.IsNotExist(err):
+					http.Error(w, "Clip expired", 410)
+				case err == errSpace:
+					http.Error(w, "Too little free space to save this moment. You can still download the clip.", 507)
+				default:
+					log.Printf("Saving moment: %v", err)
+					http.Error(w, "Could not save moment", 500)
+				}
+				return
+			}
+			http.Redirect(w, r, "/?saved=1&play="+name, http.StatusSeeOther)
+			return
+		}
 		if r.Method != "GET" && r.Method != "HEAD" {
 			w.WriteHeader(405)
 			return
 		}
 		if r.URL.Path != "/" {
 			route, name, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+			baseDir := dir
+			if savedRoute, saved := strings.CutPrefix(route, "saved-"); saved && moments != "" {
+				route, baseDir = savedRoute, moments
+			}
 			if !ok || (route != "clip" && route != "download") || !filename.MatchString(name) {
 				http.NotFound(w, r)
 				return
 			}
-			f, e := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+			f, e := os.OpenFile(filepath.Join(baseDir, name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 			if e != nil {
 				http.Error(w, "Clip expired", 410)
 				return
@@ -80,13 +114,18 @@ func viewer(dir string, users []string, zone *time.Location, cameraName, cameraL
 			http.Error(w, "Invalid date", 400)
 			return
 		}
-		entries, e := os.ReadDir(dir)
+		saved := moments != "" && r.URL.Query().Get("saved") == "1"
+		listDir := dir
+		if saved {
+			listDir = moments
+		}
+		entries, e := os.ReadDir(listDir)
 		if e != nil {
 			http.Error(w, "Recording folder unavailable", 503)
 			return
 		}
 		today := time.Now().In(zone)
-		data := view{Camera: cameraLabel, Date: date, Day: d.Format("Monday, Jan 2"), Yesterday: today.AddDate(0, 0, -1).Format(time.DateOnly)}
+		data := view{CanSave: moments != "", Saved: saved, Camera: cameraLabel, WarmTheme: cameraName == "webcam", Date: date, Day: d.Format("Monday, Jan 2"), Yesterday: today.AddDate(0, 0, -1).Format(time.DateOnly)}
 		var rows []row
 		selected := 0
 		play := r.URL.Query().Get("play")
@@ -94,7 +133,7 @@ func viewer(dir string, users []string, zone *time.Location, cameraName, cameraL
 		for i := len(entries) - 1; i >= 0; i-- {
 			entry := entries[i]
 			name := entry.Name()
-			if !entry.Type().IsRegular() || !strings.HasPrefix(name, d.Format("20060102")) || !filename.MatchString(name) {
+			if !entry.Type().IsRegular() || (!saved && !strings.HasPrefix(name, d.Format("20060102"))) || !filename.MatchString(name) {
 				continue
 			}
 			stamp, e := time.Parse("200601021504", name[:12])
@@ -107,6 +146,9 @@ func viewer(dir string, users []string, zone *time.Location, cameraName, cameraL
 			}
 			item := row{name, label}
 			group := stamp.Format("3 PM")
+			if saved {
+				group = stamp.Format("Jan 2, 2006 · 3 PM")
+			}
 			if len(data.Hours) == 0 || data.Hours[len(data.Hours)-1].Label != group {
 				data.Hours = append(data.Hours, hour{Label: group})
 			}
@@ -127,6 +169,10 @@ func viewer(dir string, users []string, zone *time.Location, cameraName, cameraL
 		data.Count = len(rows)
 		if len(rows) > 0 {
 			data.Selected = rows[selected]
+			if saved {
+				stamp, _ := time.Parse("200601021504", data.Selected.Name[:12])
+				data.Day = stamp.Format("Monday, Jan 2, 2006")
+			}
 			data.Autoplay = play != ""
 			if selected > 0 {
 				data.Newer = rows[selected-1]
@@ -154,6 +200,6 @@ func main() {
 			label = "IR camera"
 		}
 	}
-	s := http.Server{Addr: "127.0.0.1:9074", Handler: viewer(os.Getenv("RECORDINGS"), strings.Split(os.Getenv("VIEWERS"), ","), zone, camera, label), ReadHeaderTimeout: 5 * time.Second}
+	s := http.Server{Addr: "127.0.0.1:9074", Handler: http.NewCrossOriginProtection().Handler(viewer(os.Getenv("RECORDINGS"), strings.Split(os.Getenv("VIEWERS"), ","), zone, camera, label, os.Getenv("STATE_DIRECTORY"))), ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(s.ListenAndServe())
 }
