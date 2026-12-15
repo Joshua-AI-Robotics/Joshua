@@ -101,7 +101,10 @@ rejects a reply if the encoder moved more than 0.03 rad since sampling and
 restricts the available actions to the configured operational travel.
 
 [PanTracking](decisions/pan_tracking.py) shares frame preparation, position
-feedback, goal revisions and result records across all three paths. It estimates body centerlines
+feedback, goal revisions and result records across all three paths. Its
+`open_policy` context binds the camera, joint feedback and command sink to
+one [policy runtime](../ai/inference/AGENTS.md#policy-execution) for the run.
+The tool estimates body centerlines
 from the midpoint of contiguous columns with at least half the peak pixel
 count for a hue, reducing the bias from thin handles. It skips neutral colors,
 dominant backgrounds and hues with multiple qualifying bands. For each

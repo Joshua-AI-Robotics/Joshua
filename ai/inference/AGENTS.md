@@ -3,26 +3,48 @@
 Follow the repository [instructions](../../AGENTS.md) and applicable ancestor
 `AGENTS.md` files before changing or running this subsystem.
 
-Model-agnostic ROS2 inference host and launcher. Concrete models live in
-[`ai/models/<model>/`](../models); this package does not import them directly.
-
-**Adding a model:** [`../AGENTS.md`](../AGENTS.md) (workflow and checklists).
-**Adapter API and worked example:** [`../models/AGENTS.md`](../models/AGENTS.md).
+This package defines the shared AI contracts and hosts scalar policies on ROS 2.
+Concrete providers live under [models](../models/). See the
+[registration workflow](../AGENTS.md#adding-a-model) and
+[provider contracts](../models/AGENTS.md#adapter-contract).
 
 ## Architecture
 
-```
-ai/models/<model>/        ai/inference/  (this package)
-  model.textproto ─────▶  manifest.load_manifest()
-  adapter.py      ─────▶  registry ─▶ InferenceHost
+### Agents and goals
 
-ROS2 topics ─▶ InferenceHost (rclpy Node)
-                 │  pub/sub, QoS, decode → Observation
-                 ▼
-              InferenceAdapter (ROS-free, in ai/models/<model>/)
-                 ▼
-              ActionCommand(s) ─▶ host publishes to ROS
-```
+An application offers routes to `select_capability(agent, request)`. An
+`Agent` implements asynchronous `decide(AgentRequest) -> AgentDecision`.
+It receives a copy of the available routes, conversation, capabilities and
+`GoalFeedback`. Selection rejects unknown routes and invalid confidence.
+Only `set_goal` and `act_once` may supply a replacement instruction.
+Providers report routing failures with `AgentError`. The application enforces
+the confidence threshold and decides whether to admit the result. The agent
+has no command sink.
+
+For each independent skill supply a factory returning an async context
+manager to `GoalController`. The controller opens it on demand, starts one
+`Skill.run` task and reuses it for observation and goal changes. Call
+`activate(Goal(...))` for a goal, `observe()` for the next observation,
+`feedback()` for state, revision and outcome, and `stop()` to clear a goal.
+The skill owns its revision and must invalidate pending actions on retarget
+or stop. Await `close()` to cancel the task and release the context.
+For asynchronous planning, capture `stop_generation` before requesting a
+decision and discard a proposed goal if it changed while awaiting the agent.
+A caller can use feedback for its next decision without MCP or a model SDK.
+
+### Policy execution
+
+Construct one `PolicyRuntime` per adapter. It validates and initializes the
+adapter, reads its spec, and closes it even after partial initialization.
+
+- Scalar policies use `start()`, `submit(observation)`, optional `tick()`
+  and `close()`. The host owns ROS subscriptions, decoding, timers, unit
+  conversion and publication. An invalid index, nonfinite value or normalized
+  value outside [-1, 1] rejects the batch before publication.
+- Named policies use `async with runtime.session(...)` with explicit source
+  and command bindings. The runtime binds each question and maps predictions
+  against its own snapshot of the policy and the latest feedback. The scalar
+  host rejects named commands before creating publishers.
 
 ## Key files
 
@@ -31,6 +53,11 @@ ROS2 topics ─▶ InferenceHost (rclpy Node)
 | `inference_launcher.py` | Read config → manifest → build venv → re-exec |
 | `environment_manager.py` | Sync global base + optional model lock into venv |
 | `host_main.py` | Post-re-exec entry: ROS paths + `InferenceHost` |
+| `agent.py` | Offered routes, decisions, goals and structured feedback |
+| `goals.py` | Skill protocol, admission and cancellation |
+| `runtime.py` | Policy lifecycle, scalar sequences and named predictions |
+| `motor_policy.py` | Evidence validation and choice-to-command mapping |
+| `policy_session.py` | Asynchronous scheduling, deadlines and receipts |
 | `host.py` | `InferenceHost` node |
 | `manifest.py` | Load `model.textproto`, resolve workspace paths |
 | `adapter.py` | `InferenceAdapter` base class |
@@ -42,7 +69,23 @@ ROS2 topics ─▶ InferenceHost (rclpy Node)
 ## Trigger modes
 
 - `EVENT` — `on_observation` per decoded message; adapter buffers internally.
-- `TICK` — host also calls `on_tick` at `AdapterSpec.tick_hz`.
+- `TICK` — the host advances the runtime at `AdapterSpec.tick_hz`.
+
+A tick-driven adapter can return an `ActionSequence` of nonempty command
+batches. The runtime checks all steps up front and consumes one per tick.
+A sequence produced on a tick begins on that tick. A new batch or sequence
+replaces pending steps. Returning `None` leaves them queued. The runtime skips
+`on_tick` while consuming the queue. Use `cancel_pending()` to discard it.
+`expires_monotonic_ns` is an absolute local watchdog deadline from
+`time.monotonic_ns()`. It prevents stale queued steps from running after
+RobotTime pauses or jumps. It never replaces source timestamps or sets the
+control rate.
+
+Run the provider-independent and ROS checks inside a Docker development shell.
+
+```bash
+bazel test //ai/inference:agent_test //ai/inference:runtime_test //ai/inference:host_startup_test
+```
 
 ## Motor-policy replay
 
@@ -111,7 +154,7 @@ joint position. The preset declares bounded increments and no-motion choices
 and can describe the physical effect of each. Frame evidence can carry a text
 description derived from the same pixels.
 A no-motion choice can retain the goal, complete it, or ask for clarification.
-The adapter offers the steps within the current range. The session checks
+The policy offers the steps within the current range. The session checks
 freshness and any configured displacement limit when the answer arrives.
 Custom questions continue to use their configured prompt.
 

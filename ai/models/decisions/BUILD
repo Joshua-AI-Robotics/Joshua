@@ -30,14 +30,21 @@ py_library(
 )
 
 py_library(
+    name = "agent",
+    srcs = ["agent.py"],
+    deps = [
+        ":client",
+        "//ai/inference:agent",
+    ],
+)
+
+py_library(
     name = "adapter",
     srcs = ["adapter.py"],
     deps = [
         ":client",
-        "//ai/inference:adapter",
         "//ai/inference:motor_policy",
-        "//ai/inference:policy_session",
-        "//ai/inference:types",
+        "//ai/inference:runtime",
         "//ai/inference/proto:motor_policy_py_proto",
     ] + requirement("pillow") + model_requirement("decisions", "openai"),
 )

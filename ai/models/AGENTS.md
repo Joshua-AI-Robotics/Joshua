@@ -10,12 +10,22 @@ For the full **add-a-model workflow** (base + model locks, Bazel hubs),
 see [`../AGENTS.md`](../AGENTS.md). Model venvs always include the global
 base; optional `requirements_lock` adds model-specific packages.
 
+## Optional agents
+
+Implement [Agent](../inference/agent.py) when a provider should choose among
+offered capabilities. Return an `AgentDecision` with a route, confidence and
+optional provider details. For a goal route the agent may propose an instruction.
+The application supplies the agent independently of the policy manifest.
+[DecisionsAgent](decisions/agent.py) selects a route and leaves the operator's
+instruction intact. The [goal controller](../inference/goals.py) manages
+execution after the application admits the result.
+
 ## Decisions motor adapter
 
 The shared [Decisions client](decisions/client.py) takes caller-supplied evidence,
 a named question and allowed choices with optional descriptions. It returns the
 selection, confidence, per-choice probabilities, provider request ID and token usage. The motor adapter
-and MCP request router both use this function. Each caller applies its own
+and Decisions agent both use this function. Each caller applies its own
 confidence threshold and interprets the answer. See the
 [tracking replay](../../tools/AGENTS.md#camera-head-tracking-replay) for the
 camera preset and recorded input format.
@@ -28,8 +38,9 @@ input dimensions. Omit it to retain lossless PNG. The adapter only encodes
 the supplied pixels and does not select a camera or a tracking target.
 The [rotary indexer test fixture](decisions/tests/testdata/decisions_indexer_replay.pbtxt) uses an in-memory replay sink.
 Validate the complete preset with `joshua_validate_config` before construction.
-The registry loads the [manifest](decisions/model.textproto). Use the adapter's
-async `session` context with named samples and a test sink. The ROS scalar host
+The registry loads the [manifest](decisions/model.textproto). Use `PolicyRuntime(adapter).session(...)`
+with named samples and a test sink. The adapter's `session` convenience method
+uses the same runtime. The ROS scalar host
 rejects this adapter's named command spec before setting up publishers.
 
 The model environment pins `openai==3.57.0` for the [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
@@ -64,7 +75,7 @@ ai/models/
 ```
 ai/models/<your_model>/        ai/inference/ (engine, untouched)
   <your_model>_config.proto ─▶ ai_model.proto oneof
-  model.textproto + adapter.py ─▶ registry ─▶ InferenceHost
+  model.textproto + adapter.py ─▶ registry ─▶ PolicyRuntime
 ```
 
 Your job per model: **config proto** + **adapter** + **manifest**. Registry
@@ -74,7 +85,18 @@ wiring is automatic from `model.textproto`.
 
 ## Adapter contract
 
-Subclass `ai.inference.adapter.InferenceAdapter`.
+For a named choice policy subclass `ChoicePolicyAdapter` in
+[runtime.py](../inference/runtime.py). The `settings` property supplies the
+validated `policy`, `deadline_ms` and `max_receipt_age_ms`. The async context
+manager `predictor(settings, client)` yields an async function of a request
+and bound question. Return `Prediction` containing a `ChoiceAnswer` or
+`NoCommand` plus provider details. Release clients created by the adapter on
+exit. The caller retains ownership of injected clients. The runtime owns
+question binding and command mapping.
+
+For scalar policies subclass `ai.inference.adapter.InferenceAdapter`.
+Tick-driven policies may also return a bounded
+[action sequence](../inference/AGENTS.md#trigger-modes).
 
 | Method | Required | Called | Purpose |
 | --- | --- | --- | --- |
@@ -82,8 +104,8 @@ Subclass `ai.inference.adapter.InferenceAdapter`.
 | `spec() -> AdapterSpec` | **yes** (abstract) | once, after `initialize()` | Declare timing mode + minimum wiring. Validated by the host. |
 | `validate() -> None` | optional | once, before `initialize()` | Check model-specific config. Raise `ValueError` on bad config. |
 | `initialize() -> None` | optional | once, before serving | Heavy setup: load checkpoints, build processors. |
-| `on_observation(observation) -> list[ActionCommand] \| None` | **yes** (abstract) | per decoded input message | Core logic. Return commands to publish now, or `None`. |
-| `on_tick() -> list[ActionCommand] \| None` | optional | at `tick_hz`, only if `TriggerMode.TICK` | Fixed-rate control loop hook. |
+| `on_observation(observation) -> list[ActionCommand] \| ActionSequence \| None` | **yes** (abstract) | per decoded input message | Predict commands or buffer input. |
+| `on_tick() -> list[ActionCommand] \| ActionSequence \| None` | optional | at `tick_hz`, only if `TriggerMode.TICK` | Fixed-rate control loop hook. |
 | `from_config(single_model, config)` | optional classmethod | by the registry | Override only for custom construction. |
 | `close() -> None` | optional | once, on shutdown | Release resources. |
 
@@ -152,18 +174,18 @@ Use `make_adapter_spec()` in `types.py` to default min subs/pubs to `1`.
 1. host selects SingleModel for this node id
 2. generic node validation
 3. registry.create_adapter() -> YourAdapter.from_config -> __init__
-4. adapter.validate()
+4. runtime.start() -> adapter.validate()
 5. adapter.initialize()
 6. spec = adapter.spec(); host validates spec
 7. host creates publishers + subscriptions
 8. if TICK: timer at spec.tick_hz
 
 --- running ---
-  on each message: decode -> Observation -> on_observation -> publish
-  if TICK: on_tick -> publish
+  on each message: decode -> runtime.submit -> checked commands -> publish
+  if TICK: runtime.tick -> checked commands -> publish
 
 --- shutdown ---
-  adapter.close()
+  runtime.close() -> adapter.close()
 ```
 
 Once the registry returns an adapter, a startup failure calls `adapter.close()`
@@ -190,8 +212,9 @@ def spec(self):
 
 ### `TICK` (fixed-rate)
 
-Host also calls `on_tick()` at `tick_hz`. Use when outputs must publish on a
-fixed cadence. Often `on_observation` updates state and returns `None`.
+The runtime emits one queued step or calls `on_tick()` at each host tick.
+Use this mode for a fixed cadence. Often `on_observation` updates state
+and returns `None`.
 
 ```python
 def spec(self):
@@ -358,7 +381,7 @@ py_library(
 )
 ```
 
-Keep heavy deps (torch, lerobot, …) on the model `adapter` target only.
+Keep heavy dependencies such as torch and lerobot on the model targets that use them.
 
 ### Step 5 — manifest and filegroups
 

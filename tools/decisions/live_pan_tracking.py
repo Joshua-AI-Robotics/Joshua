@@ -248,35 +248,14 @@ class LivePanBridge(LivePanTracking):
                     super().record(event)
 
     async def run(self, api):
-        async with self.adapter.session(
-            run=self.trace["run"],
-            config_id=self.config_id,
-            record=self.record,
-            sink=self.dispatch,
-            client=api,
-            latest_feedback=self.completion_feedback,
-            clock=self.now,
-        ) as session:
+        async with self.open_policy(api):
             self.segment_start_ns = self.now()
-            self.generation = session.start(
-                trigger="frame",
-                sources={
-                    "frame": (self.trace["camera_source"], 0),
-                    "goal": ("operator", 0),
-                },
-                feedback=(self.trace["joint_source"], 0),
-            )
-            self.session = session
-            try:
-                while True:
-                    await self._ready.wait()
-                    self._ready.clear()
-                    event, self._receipt = self._receipt, None
-                    self._busy = True
-                    try:
-                        await self._move(event.evaluation.result, event)
-                    finally:
-                        self._busy = False
-            finally:
-                self.session = None
-                session.stop()
+            while True:
+                await self._ready.wait()
+                self._ready.clear()
+                event, self._receipt = self._receipt, None
+                self._busy = True
+                try:
+                    await self._move(event.evaluation.result, event)
+                finally:
+                    self._busy = False

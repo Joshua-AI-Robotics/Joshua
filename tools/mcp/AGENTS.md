@@ -469,9 +469,17 @@ evidence; configured components do not imply a verified composed task.
 ## Operator requests through Decisions
 
 An MCP client sends each whole Joshua turn to `request_decision(text, sequence)`.
-The [chat router](decisions_chat_router.py) offers the session’s capabilities to Decisions, validates the choice and confidence,
-reads runtime status locally or asks Responses to write a general answer, and
-returns the route, outcome, reply and per-call usage. The transcript belongs
+The [chat router](decisions_chat_router.py) offers the session’s routes to an
+[injected agent](../../ai/inference/AGENTS.md#agents-and-goals). The default
+[Decisions agent](../../ai/models/decisions/agent.py) receives capability
+descriptions and goal feedback including the current goal, revision, state
+and outcome. Raw tracking records stay with the skill. The router applies
+the confidence threshold, dispatches the accepted route and returns the
+outcome, reply and per-call usage. [GoalChat](goal_chat.py) derives capabilities
+from the preset and formats status for chat. The shared goal controller owns
+skill startup, retargeting and cancellation.
+
+The transcript belongs
 to the client. Each stdio connection starts at sequence 1, retains four recent
 turns and accepts one active request. A retry of the last completed sequence
 and text returns the cached result. MCP cancellation consumes that sequence.

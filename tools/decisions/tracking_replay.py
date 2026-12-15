@@ -138,26 +138,9 @@ class TrackingReplay(PanTracking):
             else:
                 self.now = playback_now
             session = await stack.enter_async_context(
-                self.adapter.session(
-                    run=self.trace["run"],
-                    config_id=self.config_id,
-                    record=self.record,
-                    sink=self.dispatch,
-                    client=api,
-                    latest_feedback=self.completion_feedback,
-                    clock=self.now,
-                    schedule_at=self.clock.schedule if scripted else None,
+                self.open_policy(
+                    api, schedule_at=self.clock.schedule if scripted else None
                 )
-            )
-            self.session = session
-            stack.callback(setattr, self, "session", None)
-            sources = {self.input_name: (self.trace["camera_source"], 0)}
-            if self.operator_goal:
-                sources["goal"] = ("operator", 0)
-            generation = session.start(
-                trigger=self.input_name,
-                sources=sources,
-                feedback=(self.trace["joint_source"], 0),
             )
             playback_origin = time.monotonic_ns()
             seen = {}
@@ -210,7 +193,7 @@ class TrackingReplay(PanTracking):
                             raise ValueError(
                                 "Use the goal recorded in the scripted trace"
                             )
-                        self.frame(session, generation, packet)
+                        self.frame(session, self.generation, packet)
                 elif kind == "reply":
                     seq = event["request_sequence"]
                     if seq not in self.rows:

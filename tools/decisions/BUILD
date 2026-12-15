@@ -48,6 +48,7 @@ py_library(
         ":samples",
         "//ai/inference:manifest",
         "//ai/inference:motor_policy",
+        "//ai/inference:runtime",
         "//ai/inference/proto:motor_policy_py_proto",
         "//ai/models:registry",
         "//ai/models/decisions:adapter",

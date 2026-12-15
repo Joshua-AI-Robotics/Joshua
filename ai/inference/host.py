@@ -20,6 +20,7 @@ from rclpy.node import Node
 from std_msgs.msg import Float32
 
 from ai.inference.observation_codec import ObservationCodec
+from ai.inference.runtime import PolicyRuntime
 from ai.inference.types import (
     ActionCommand,
     ChannelRole,
@@ -59,10 +60,9 @@ class InferenceHost(Node):
             self._validate_node_config()
 
             self.adapter = registry.create_adapter(self.single_model_config, config)
+            self.runtime = PolicyRuntime(self.adapter)
             startup.callback(self.shutdown)
-            self.adapter.validate()
-            self.adapter.initialize()
-            self._spec = self.adapter.spec()
+            self._spec = self.runtime.start()
             self._validate_against_spec()
 
             self._pub_handles: List[_Publisher] = []
@@ -135,8 +135,6 @@ class InferenceHost(Node):
                 f"Adapter requires >= {self._spec.min_publishers} publishers, "
                 f"got {len(cfg.publishers)}."
             )
-        if self._spec.trigger_mode == TriggerMode.TICK and self._spec.tick_hz <= 0:
-            raise ValueError("TICK trigger mode requires spec.tick_hz > 0.")
 
     def _setup_publishers(self) -> None:
         qos_setting = create_qos_setting(self.single_model_config.node.qos_setting)
@@ -196,8 +194,9 @@ class InferenceHost(Node):
                     payload=payload,
                     timestamp_ns=time.time_ns(),
                 )
-                commands = self.adapter.on_observation(observation)
+                commands = self.runtime.submit(observation)
             except Exception as e:  # noqa: BLE001 - isolate adapter failures
+                self.runtime.cancel_pending()
                 self.get_logger().error(
                     f"Adapter failed handling '{channel.topic}': {e}"
                 )
@@ -209,8 +208,9 @@ class InferenceHost(Node):
 
     def _on_tick(self) -> None:
         try:
-            commands = self.adapter.on_tick()
+            commands = self.runtime.tick()
         except Exception as e:  # noqa: BLE001 - isolate adapter failures
+            self.runtime.cancel_pending()
             self.get_logger().error(f"Adapter tick failed: {e}")
             return
         if commands:
@@ -249,6 +249,7 @@ class InferenceHost(Node):
             ros_msg.data = value
             publisher.instance.publish(ros_msg)
         except Exception as e:  # noqa: BLE001 - never let publish kill the node
+            self.runtime.cancel_pending()
             self.get_logger().error(
                 f"Error publishing to publisher {command.publisher_index}: {e}"
             )
@@ -270,6 +271,6 @@ class InferenceHost(Node):
 
     def shutdown(self) -> None:
         try:
-            self.adapter.close()
+            self.runtime.close()
         except Exception as e:  # noqa: BLE001
             self.get_logger().error(f"Adapter close failed: {e}")

@@ -9,8 +9,8 @@ import httpx2
 from mcp.shared.memory import create_connected_server_and_client_session
 from openai import AsyncOpenAI
 
+from ai.inference.agent import AgentDecision, AgentError
 from ai.inference.manifest import repo_root
-from ai.models.decisions.client import DecisionError
 from tools.decisions.pan_tracking import load_tracking_config
 from tools.decisions.tracking_replay import TrackingReplay
 from tools.mcp.chat_server import make_server
@@ -101,6 +101,40 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 "usage": {"total_tokens": 9},
             },
         )
+
+    async def test_injected_agent_uses_goal_feedback_and_offered_routes(self):
+        goals = GoalChat(None, self.goal_config)
+        goals.start_goal = AsyncMock(return_value="accepted")
+        agent = AsyncMock()
+        agent.decide.side_effect = [
+            AgentDecision("set_goal", 1, instruction="Center the green cup"),
+            AgentDecision("status", 1),
+        ]
+        chat = DecisionsRequests(self.api, None, goals=goals, agent=agent)
+        result = await chat.request("Find the cup", 1)
+        self.assertEqual(result["reply"], "accepted")
+        self.assertEqual(goals.start_goal.await_args.args[0], "Center the green cup")
+        request = agent.decide.await_args.args[0]
+        self.assertEqual(request.feedback.state, "idle")
+        self.assertEqual(request.capabilities, goals.capabilities)
+        self.assertNotIn("status", request.routes)
+        self.assertEqual((await chat.request("Report status", 2))["outcome"], "failed")
+        goals.start_goal.assert_awaited_once()
+        self.assertEqual(self.calls, [])
+
+    async def test_stop_during_planning_invalidates_the_late_goal(self):
+        goals = GoalChat(None, self.goal_config)
+        goals.start_goal = AsyncMock()
+
+        class Planner:
+            async def decide(self, request):
+                goals.stop()
+                return AgentDecision("set_goal", 1)
+
+        chat = DecisionsRequests(self.api, None, goals=goals, agent=Planner())
+        result = await chat.request("Find the cup", 1)
+        self.assertEqual(result["outcome"], "cancelled")
+        goals.start_goal.assert_not_awaited()
 
     async def test_chat_retargets_and_stops_while_frames_are_in_flight(self):
         root = repo_root()
@@ -217,7 +251,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_stop_preempts_an_unrelated_busy_turn(self):
-        replay = Mock(goal_revision=1, goal="red mug")
+        replay = Mock(goal_revision=1, goal="red mug", last_goal_outcome=None)
 
         async def play(api):
             await asyncio.Future()
@@ -376,7 +410,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Future()
             if report["sequence"] == 2:
                 report["routing"] = {"request_id": "failed-request", "tokens": 7}
-                raise DecisionError("malformed_response")
+                raise AgentError("malformed_response")
             report["route"] = "stop_goal"
             return {}
 
@@ -409,7 +443,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 entered.set()
                 await release.wait()
                 return await original(text, report, history)
-            raise DecisionError("malformed_response")
+            raise AgentError("malformed_response")
 
         requests.classify = classify
         answer = asyncio.create_task(requests.request("Answer this first.", 5))
@@ -575,7 +609,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_stop_depends_on_the_validated_capability(self):
         tracking = GoalChat(None, self.goal_config)
-        tracking.session = Mock(goal="mug")
+        tracking.session = Mock(goal="mug", goal_revision=1, last_goal_outcome=None)
         requests = DecisionsRequests(self.api, self.observer, goals=tracking)
         self.route = "stop_goal"
         self.confidence = 0.6
@@ -616,7 +650,9 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
     async def test_status_retry_keeps_original_feedback(self):
         tracking = GoalChat(None, self.goal_config)
         row = {"outcome": "command", "next_measured_feedback": None}
-        tracking.session = Mock(rows={1: row}, goal="mug")
+        tracking.session = Mock(
+            rows={1: row}, goal_revision=1, last_goal_outcome=None, goal="mug"
+        )
         tracking.task = asyncio.get_running_loop().create_future()
         self.addCleanup(tracking.task.cancel)
         requests = DecisionsRequests(self.api, self.observer, goals=tracking)
@@ -736,7 +772,10 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         tracking.task = asyncio.get_running_loop().create_future()
         tracking.task.set_result(None)
         tracking.session = Mock(
-            goal=None, rows={1: {"outcome": "inactive", "private": "row-id"}}
+            goal=None,
+            goal_revision=1,
+            last_goal_outcome=None,
+            rows={1: {"outcome": "inactive", "private": "row-id"}},
         )
         requests = DecisionsRequests(self.api, self.observer, goals=tracking)
         self.route = "goal_status"

@@ -219,14 +219,19 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
         release = threading.Event()
 
-        def encode(settings, request):
+        def encode(settings, request, question):
             loop.call_soon_threadsafe(started.set)
             release.wait(3)
             return None, {}
 
         with patch.object(decisions, "_request_content", encode):
             task = asyncio.create_task(
-                decisions._evaluate(self.settings, self.client, self.request(1))
+                decisions._predict(
+                    self.settings,
+                    self.client,
+                    self.request(1),
+                    self.settings.policy.questions[0],
+                )
             )
             try:
                 await asyncio.wait_for(started.wait(), 1)

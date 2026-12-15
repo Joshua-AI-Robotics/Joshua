@@ -112,24 +112,7 @@ class SimulationGoalSession(PanTracking):
         self.engine.step(ticks)
 
     async def run(self, api):
-        async with self.adapter.session(
-            run=self.trace["run"],
-            config_id=self.config_id,
-            record=self.record,
-            sink=self.dispatch,
-            client=api,
-            latest_feedback=self.completion_feedback,
-            clock=self.now,
-        ) as session:
-            generation = session.start(
-                trigger="frame",
-                sources={
-                    "frame": (self.trace["camera_source"], 0),
-                    "goal": ("operator", 0),
-                },
-                feedback=(self.trace["joint_source"], 0),
-            )
-            self.session = session
+        async with self.open_policy(api) as session:
             sequence = 0
             next_image_ns = 0
             try:
@@ -157,14 +140,13 @@ class SimulationGoalSession(PanTracking):
                         frame.image.encoding = "rgb8"
                         frame.image.data = pixels.tobytes()
                         if deciding:
-                            self.frame(session, generation, frame)
+                            self.frame(session, self.generation, frame)
                             next_image_ns = now + self.sample_period_ns
                         else:
                             self.offer_observation(frame)
                     await asyncio.sleep(0.01)
             finally:
                 self.stop_pan()
-                self.session = None
 
 
 def simulation_chat(config):

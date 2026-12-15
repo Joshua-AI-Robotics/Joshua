@@ -2,30 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import copy
 import io
 import json
-import time
 from contextlib import asynccontextmanager
 from functools import partial
 
 from openai import AsyncOpenAI
 from PIL import Image
 
-from ai.inference.adapter import InferenceAdapter
 from ai.inference.motor_policy import (
     ChoiceAnswer,
     NoCommand,
-    PolicyResult,
-    bind_question,
     goal_capabilities,
-    map_answer,
     question_instructions,
-    sample_ids,
 )
-from ai.inference.policy_session import Evaluation, PolicySession
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
-from ai.inference.types import AdapterSpec
+from ai.inference.runtime import ChoicePolicyAdapter, Prediction
 from ai.models.decisions.client import DecisionError, ask_choice
 
 
@@ -52,11 +44,8 @@ def _image_content(settings, frame):
     return content
 
 
-def _request_content(settings, request):
+def _request_content(settings, request, question):
     policy = settings.policy
-    question = bind_question(policy, request)
-    if isinstance(question, NoCommand):
-        return question, None, {}
     samples = {s.name: s for s in request.evidence}
     choices = {choice.label: choice.description for choice in question.choices}
     if question.HasField("operator_goal"):
@@ -125,19 +114,11 @@ def _request_content(settings, request):
     return question, content, choices
 
 
-async def _evaluate(
-    settings, api, request, *, latest_feedback=None, clock=time.monotonic_ns
-):
+async def _predict(settings, api, request, question):
     details = {"model": settings.model}
 
-    def finish(outcome, choice=None):
-        return Evaluation(
-            PolicyResult(request.id, sample_ids(request), outcome, choice=choice),
-            details,
-        )
-
     encoding = asyncio.create_task(
-        asyncio.to_thread(_request_content, settings, request)
+        asyncio.to_thread(_request_content, settings, request, question)
     )
     try:
         question, body, choices = await asyncio.shield(encoding)
@@ -145,7 +126,7 @@ async def _evaluate(
         await encoding
         raise
     if body is None:
-        return finish(question)
+        return Prediction(question, details)
     try:
         decision = await ask_choice(
             api,
@@ -159,7 +140,7 @@ async def _evaluate(
         details.update(api_request_id=exc.request_id, tokens=exc.tokens)
         if exc.http_status is not None:
             details["http_status"] = exc.http_status
-        return finish(NoCommand(exc.reason))
+        return Prediction(NoCommand(exc.reason), details)
     details.update(
         choice=decision.choice,
         confidence=decision.confidence,
@@ -168,47 +149,17 @@ async def _evaluate(
         tokens=decision.tokens,
     )
     if decision.confidence < settings.min_confidence:
-        return finish(NoCommand.LOW_CONFIDENCE)
-    latest = (
-        latest_feedback() if question.HasField("tracking") and latest_feedback else None
-    )
-    return finish(
-        map_answer(
-            settings.policy,
-            request,
-            question,
-            ChoiceAnswer(request.id, question.id, decision.choice),
-            latest=latest,
-            now_ns=clock(),
-            max_age_ns=settings.max_receipt_age_ms * 1_000_000,
-        ),
-        decision.choice,
-    )
+        return Prediction(NoCommand.LOW_CONFIDENCE, details)
+    return Prediction(ChoiceAnswer(request.id, question.id, decision.choice), details)
 
 
-class DecisionsAdapter(InferenceAdapter):
-    def spec(self):
-        return AdapterSpec(
-            motor_policy=self._single_model.decisions_config.policy.requirements
-        )
-
-    def on_observation(self, observation):
-        raise ValueError("Decisions requires a named motor-policy session")
+class DecisionsAdapter(ChoicePolicyAdapter):
+    @property
+    def settings(self):
+        return self._single_model.decisions_config
 
     @asynccontextmanager
-    async def session(
-        self,
-        *,
-        run,
-        config_id,
-        record,
-        sink,
-        client=None,
-        clock=time.monotonic_ns,
-        latest_feedback=None,
-        schedule_at=None,
-    ):
-        settings = copy.deepcopy(self._single_model.decisions_config)
+    async def predictor(self, settings, client):
         options = dict(
             max_retries=settings.max_attempts - 1, timeout=settings.deadline_ms / 1000
         )
@@ -216,24 +167,8 @@ class DecisionsAdapter(InferenceAdapter):
             AsyncOpenAI(**options) if client is None else client.with_options(**options)
         )
 
-        session = PolicySession(
-            run=run,
-            config=config_id,
-            deadline_ms=settings.deadline_ms,
-            max_receipt_age_ms=settings.max_receipt_age_ms,
-            evaluate=partial(
-                _evaluate, settings, api, latest_feedback=latest_feedback, clock=clock
-            ),
-            record=record,
-            sink=sink,
-            clock=clock,
-            schedule_at=schedule_at,
-        )
         try:
-            yield session
+            yield partial(_predict, settings, api)
         finally:
-            try:
-                await session.close()
-            finally:
-                if client is None:
-                    await api.close()
+            if client is None:
+                await api.close()

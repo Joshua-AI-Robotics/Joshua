@@ -4,6 +4,7 @@ import json
 import math
 import subprocess
 import time
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 
 from google.protobuf import text_format
@@ -21,6 +22,7 @@ from ai.inference.motor_policy import (
     goal_capabilities,
 )
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
+from ai.inference.runtime import ChoicePolicyAdapter, PolicyRuntime
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 from tools.decisions.pan_command import configured_pan_range
@@ -114,7 +116,11 @@ class PanTracking:
 
     def __init__(self, config, trace):
         (model,) = config.ai.models.single_models
-        self.settings = model.decisions_config
+        self.adapter = create_adapter(model, config)
+        if not isinstance(self.adapter, ChoicePolicyAdapter):
+            raise ValueError("Tracking requires a named choice policy")
+        self.runtime = PolicyRuntime(self.adapter)
+        self.settings = self.adapter.settings
         (self.question,) = self.settings.policy.questions
         self.operator_goal = self.question.HasField("operator_goal")
         if self.operator_goal:
@@ -129,7 +135,6 @@ class PanTracking:
             self.focal_widths = tracking.horizontal_focal_length_widths
             if not math.isfinite(self.focal_widths) or self.focal_widths <= 0:
                 raise ValueError("Tracking focal length must be finite and positive")
-        self.adapter = create_adapter(model, config)
         self.config_id = hashlib.sha256(
             config.SerializeToString(deterministic=True)
         ).hexdigest()
@@ -155,6 +160,32 @@ class PanTracking:
         self.pending = {}
         self.changed = asyncio.Event()
         self.awaiting_feedback = []
+
+    @asynccontextmanager
+    async def open_policy(self, client, *, schedule_at=None):
+        sources = {self.input_name: (self.trace["camera_source"], 0)}
+        if self.operator_goal:
+            sources["goal"] = ("operator", 0)
+        async with self.runtime.session(
+            run=self.trace["run"],
+            config_id=self.config_id,
+            record=self.record,
+            sink=self.dispatch,
+            client=client,
+            latest_feedback=self.completion_feedback,
+            clock=self.now,
+            schedule_at=schedule_at,
+        ) as session:
+            self.generation = session.start(
+                trigger=self.input_name,
+                sources=sources,
+                feedback=(self.trace["joint_source"], 0),
+            )
+            self.session = session
+            try:
+                yield session
+            finally:
+                self.session = None
 
     @staticmethod
     def pan_step(delta, previous):

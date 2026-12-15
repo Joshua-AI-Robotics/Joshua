@@ -5,8 +5,9 @@ import time
 
 from openai import APIError, APITimeoutError
 
+from ai.inference.agent import AgentError, AgentRequest, select_capability
 from ai.models.decisions.adapter import rgb_image_url
-from ai.models.decisions.client import DecisionError, ask_choice
+from ai.models.decisions.agent import DecisionsAgent
 
 ROUTES = {
     "answer": "Explain robotics or the available robot capabilities.",
@@ -24,7 +25,7 @@ async def wait_for_result(future, timeout):
 
 
 class DecisionsRequests:
-    def __init__(self, api, observer, deadline=20, goals=None):
+    def __init__(self, api, observer, deadline=20, goals=None, *, agent=None):
         self.api = api
         self.observer = observer
         self.deadline = deadline
@@ -36,6 +37,11 @@ class DecisionsRequests:
         self.turn_finished = None
         self.interrupt_routing = asyncio.Lock()
         self.goals = goals
+        self.agent = (
+            agent
+            if agent is not None
+            else DecisionsAgent(api, goals.model if goals is not None else "gpt-6-luna")
+        )
         self.min_route_confidence = (
             goals.min_route_confidence
             if goals is not None and goals.min_route_confidence is not None
@@ -207,7 +213,7 @@ class DecisionsRequests:
                 raise
             except (asyncio.TimeoutError, APITimeoutError):
                 report.update(outcome="timeout", reply="The request timed out.")
-            except (DecisionError, APIError):
+            except (AgentError, APIError):
                 report.update(
                     outcome="failed", reply="The provider returned no usable result."
                 )
@@ -225,34 +231,10 @@ class DecisionsRequests:
             return report
 
     async def classify(self, text, report, history):
-        name = (
-            "operator_intent"
-            if self.goals is not None
-            else "operator_intent_" + report["turn_id"]
-        )
         routes = dict(ROUTES)
         if self.observer is None:
             del routes["status"]
-        instructions = (
-            "Which capability best handles the current operator message? "
-            "Choose by the operator's intended outcome, including politely worded "
-            "requests. Use history only to resolve a reference. Clarify when the "
-            "intended action or its required object is genuinely unclear."
-        )
-        context = {"previous_turns": history}
         if self.goals is not None:
-            context["capabilities"] = self.goals.capabilities
-            context["active_goal"] = (
-                self.goals.session.goal if self.goals.session else None
-            )
-            instructions = (
-                "Classify the current operator message. Which offered capability does "
-                "the operator request? An ongoing instruction starts a goal. A request "
-                "for information about this image observes it. Choose stop_goal when "
-                "asked to stop moving. Use history to resolve references. Choose "
-                "clarify when a necessary detail is missing and unsupported for "
-                "actions the configured robot cannot perform."
-            )
             routes.update(
                 observe=(
                     "Questions about what the camera currently sees or the joint "
@@ -266,25 +248,22 @@ class DecisionsRequests:
                 stop_goal="Stop, cancel, end or suspend the active goal.",
                 goal_status="Report progress or the latest outcome of a goal.",
             )
-        parts = [
-            {"type": "input_json", "data": context},
-            {"type": "input_text", "text": text},
-        ]
+        request = AgentRequest(
+            report["turn_id"],
+            text,
+            routes,
+            tuple(history),
+            self.goals.capabilities if self.goals is not None else None,
+            self.goals.feedback() if self.goals is not None else None,
+        )
         started = time.monotonic()
         try:
-            decision = await ask_choice(
-                self.api,
-                model=self.goals.model if self.goals is not None else "gpt-6-luna",
-                name=name,
-                instructions=instructions,
-                choices=routes,
-                content=parts,
-            )
-        except DecisionError as exc:
+            decision = await select_capability(self.agent, request)
+        except AgentError as exc:
             report["routing"] = {
                 "ms": round((time.monotonic() - started) * 1000),
-                "request_id": exc.request_id,
-                "tokens": exc.tokens.get("total_tokens"),
+                "request_id": exc.details.get("request_id"),
+                "tokens": exc.details.get("tokens"),
             }
             if exc.reason == "expired":
                 raise asyncio.TimeoutError() from exc
@@ -294,13 +273,18 @@ class DecisionsRequests:
             raise
         report["routing"] = {
             "ms": round((time.monotonic() - started) * 1000),
-            "request_id": decision.request_id,
-            "tokens": decision.tokens.get("total_tokens"),
-            "candidate": decision.choice,
-            "probabilities": decision.probabilities,
+            "request_id": decision.details.get("request_id"),
+            "tokens": decision.details.get("tokens"),
+            "candidate": decision.route,
+            "probabilities": decision.details.get("probabilities"),
             "confidence": decision.confidence,
         }
-        route = decision.choice
+        route = decision.route
+        if (
+            decision.instruction is not None
+            and decision.confidence >= self.min_route_confidence
+        ):
+            report["instruction"] = decision.instruction
         if decision.confidence < self.min_route_confidence:
             report["outcome"] = "low_confidence"
             route = "clarify"
@@ -308,6 +292,7 @@ class DecisionsRequests:
         return routes
 
     async def dispatch(self, text, report, admissible, history):
+        generation = self.goals.stop_generation if self.goals is not None else None
         routes = await self.classify(text, report, history)
         route = report["route"]
         if not admissible():
@@ -334,12 +319,15 @@ class DecisionsRequests:
                 )
             return "That capability is unavailable in this Joshua session."
         if route in {"set_goal", "act_once"}:
+            if generation != self.goals.stop_generation:
+                report["outcome"] = "cancelled"
+                return "The request was cancelled."
             context = tuple(
                 {"message": turn["message"], "reply": turn.get("reply", "")}
                 for turn in history
             )
             return await self.goals.start_goal(
-                text,
+                report.get("instruction", text),
                 report,
                 self.api,
                 admissible,

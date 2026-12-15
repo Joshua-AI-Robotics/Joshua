@@ -236,8 +236,9 @@ py_library(
     srcs = ["decisions_chat_router.py"],
     visibility = ["//tools/decisions:__pkg__"],
     deps = [
+        "//ai/inference:agent",
         "//ai/models/decisions:adapter",
-        "//ai/models/decisions:client",
+        "//ai/models/decisions:agent",
     ] + model_requirement("decisions", "openai"),
 )
 
@@ -246,6 +247,8 @@ py_library(
     srcs = ["goal_chat.py"],
     visibility = ["//tools/decisions:__pkg__"],
     deps = [
+        "//ai/inference:agent",
+        "//ai/inference:goals",
         "//ai/inference:motor_policy",
         "//tools/decisions:pan_command",
     ],
@@ -288,8 +291,8 @@ py_test(
         ":config_validation_lib",
         ":decisions_request",
         ":goal_chat",
+        "//ai/inference:agent",
         "//ai/inference:manifest",
-        "//ai/models/decisions:client",
         "//tools/decisions:pan_tracking",
         "//tools/decisions:tracking_replay",
     ] + mcp_requirement("mcp") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),

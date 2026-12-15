@@ -1,11 +1,12 @@
 import os
 import unittest
+import uuid
 from unittest.mock import call, create_autospec, patch
 
 from ai.proto.ai_model_pb2 import RANDOM_NOISE
 
 from ai.inference.adapter import InferenceAdapter
-from ai.inference.types import AdapterSpec
+from ai.inference.types import ActionCommand, AdapterSpec
 from config.proto.config_pb2 import Config
 from ros2.proto.ros2_data_type_pb2 import FLOAT32
 from ros2.utils.ros_python_paths import setup_import_paths
@@ -13,6 +14,7 @@ from ros2.utils.ros_python_paths import setup_import_paths
 setup_import_paths()
 
 import rclpy  # noqa: E402
+from std_msgs.msg import Float32  # noqa: E402
 
 from ai.inference.host import InferenceHost  # noqa: E402
 
@@ -65,6 +67,28 @@ class HostStartupTest(unittest.TestCase):
             InferenceHost("policy_startup_test", 1, self.config)
         self.adapter.spec.assert_not_called()
         self.adapter.close.assert_called_once_with()
+
+    def test_ros_messages_cross_the_scalar_policy_runtime(self):
+        node = self.config.ai.models.single_models[0].node
+        prefix = "policy_test_" + uuid.uuid4().hex
+        node.subscriptions[0].topic = prefix + "/input"
+        node.publishers[0].topic = prefix + "/output"
+        self.adapter.publisher_count = 1
+        self.adapter.on_observation.return_value = [ActionCommand(0, 0.25)]
+        host = InferenceHost(prefix, 1, self.config)
+        self.addCleanup(host.destroy_node)
+        self.addCleanup(host.shutdown)
+        source = host.create_publisher(Float32, node.subscriptions[0].topic, 10)
+        received = []
+        host.create_subscription(Float32, node.publishers[0].topic, received.append, 10)
+        for _ in range(50):
+            if received:
+                break
+            source.publish(Float32(data=0.75))
+            rclpy.spin_once(host, timeout_sec=0.1)
+            rclpy.spin_once(host, timeout_sec=0.1)
+        self.assertEqual(self.adapter.on_observation.call_args.args[0].payload, 0.75)
+        self.assertEqual(received[0].data, 0.25)
 
     def test_scalar_adapter_stays_open_until_shutdown(self):
         host = InferenceHost("policy_startup_test", 1, self.config)

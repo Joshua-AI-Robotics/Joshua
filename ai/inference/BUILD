@@ -4,6 +4,17 @@ load("//:requirements.bzl", "requirement")
 package(default_visibility = ["//visibility:public"])
 
 py_library(
+    name = "agent",
+    srcs = ["agent.py"],
+)
+
+py_library(
+    name = "goals",
+    srcs = ["goals.py"],
+    deps = [":agent"],
+)
+
+py_library(
     name = "types",
     srcs = ["types.py"],
     deps = [
@@ -51,11 +62,23 @@ py_library(
 )
 
 py_library(
+    name = "runtime",
+    srcs = ["runtime.py"],
+    deps = [
+        ":adapter",
+        ":motor_policy",
+        ":policy_session",
+        ":types",
+    ],
+)
+
+py_library(
     name = "host",
     srcs = ["host.py"],
     deps = [
         ":adapter",
         ":observation_codec",
+        ":runtime",
         ":types",
         "//ai/models:registry",
         "//ai/proto:ai_model_py_proto",
@@ -153,5 +176,29 @@ py_test(
         ":motor_policy",
         ":policy_session",
         "//robot/action/proto:action_packet_py_proto",
+    ],
+)
+
+py_test(
+    name = "agent_test",
+    srcs = ["tests/agent_test.py"],
+    main = "tests/agent_test.py",
+    deps = [
+        ":agent",
+        ":goals",
+    ],
+)
+
+py_test(
+    name = "runtime_test",
+    srcs = ["tests/runtime_test.py"],
+    main = "tests/runtime_test.py",
+    deps = [
+        ":adapter",
+        ":motor_policy",
+        ":runtime",
+        ":types",
+        "//ai/inference/proto:motor_policy_py_proto",
+        "//config/proto:config_py_proto",
     ],
 )
