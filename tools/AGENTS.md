@@ -138,13 +138,30 @@ and simulated motion.
 
 ## Live camera sampling
 
-For a chat tracking goal, the live camera bridge calls
-[`LivePanTracking.sample_frame`](decisions/live_pan_tracking.py) with fresh camera
-and pan feedback. The first eligible frame goes directly to Decisions. Subsequent
-requests start at least 500 ms apart, with one outstanding request. The bridge
-samples the latest frame after a reply, so moving the mug or bringing it into
-view can trigger a new classification. The rate limit uses local monotonic time
-in the same domain as policy submission and expiry.
+The bench client supplies a [RosPanMotor](decisions/ros_pan.py) with the
+configured position topic and the selected board node's actuator service
+prefix. Bind the frame and encoder subscriptions with `subscribe_pan_inputs`.
+Spin the ROS node on the same event loop as
+[LivePanBridge.run](decisions/live_pan_tracking.py) and keep spinning through
+shutdown so the stop service can respond. The launcher and board node retain
+ownership of the devices. Follow the [hardware rules](../AGENTS.md#hardware-safety--read-this-first)
+before starting the physical nodes or sending motion commands.
+
+The bridge retains recent encoder samples, pairs each eligible frame with
+the closest receipt in the same host clock domain, and keeps the newest
+encoder reading for the final motion check. Invalid or unpaired frames do
+not consume a 500 ms request slot. The hardware preset uses JPEG quality 90
+at camera resolution. Color measurements use the original pixels.
+
+One inference and one pan can be active at once. The bridge rechecks the
+goal, feedback and deadline after enable. A command received while a previous
+pan is still running is discarded. Each published step waits asynchronously
+for feedback within six native ticks and requests a stop on arrival, goal
+change, failure or cancellation. The 920 ms arrival timeout and 600 ms ROS
+service waits use local monotonic elapsed time so they remain bounded when
+RobotTime pauses. A failed stop requires operator intervention. Receipts
+distinguish publication, arrival, cancellation and rejection. The command
+watchdog remains active on the board node.
 
 Each request contains the operator's instruction, its initial joint position,
 the current frame and measured position, and the available actions.

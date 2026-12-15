@@ -223,12 +223,12 @@ class TrackingReplay:
         reversing = delta * previous < 0
         return (delta * 0.5 if reversing else delta), reversing
 
-    def _centering_hints(self, image):
+    def _centering_hints(self, image, measured):
         actions = goal_capabilities(
             self.settings.policy,
             self.question,
             self.action_range_rad,
-            measured_rad=self.latest.value if self.latest else None,
+            measured_rad=measured.value if measured else None,
         )["actions"]
         steps = {
             label: action.get("step_rad", 0.0)
@@ -250,9 +250,9 @@ class TrackingReplay:
             hints
         )
 
-    def describe_frame(self, image):
+    def describe_frame(self, image, measured=None):
         if self.focal_widths is not None:
-            return self._centering_hints(image)
+            return self._centering_hints(image, measured or self.latest)
         measurements = []
         for color, columns, area in color_profiles(image, 120):
             total = sum((x + 0.5) * count for x, count in enumerate(columns))
@@ -376,7 +376,8 @@ class TrackingReplay:
             )
         )
 
-    def frame(self, session, generation, packet):
+    def frame(self, session, generation, packet, *, feedback=None):
+        measured, reference = feedback or (self.latest, self.joint_record)
         self.offer_observation(packet)
         seq = len(self.rows) + 1
         identity = RequestId(self.trace["run"], self.config_id, generation, seq)
@@ -384,7 +385,7 @@ class TrackingReplay:
             "request": asdict(identity),
             "clock_id": self.trace["host_clock_id"],
             "frame": _reference(packet),
-            "input_feedback": self.joint_record,
+            "input_feedback": reference,
             "submit_ns": self.now(),
             "command_rad": None,
             "next_measured_feedback": None,
@@ -404,7 +405,11 @@ class TrackingReplay:
         try:
             pixels = _rgb(
                 packet.image,
-                describe=self.describe_frame if self.operator_goal else None,
+                describe=(
+                    (lambda image: self.describe_frame(image, measured))
+                    if self.operator_goal
+                    else None
+                ),
             )
         except ValueError:
             row.update(result_ns=self.now(), outcome="invalid_evidence")
@@ -417,8 +422,8 @@ class TrackingReplay:
         )
         samples = (evidence,)
         if self.operator_goal:
-            if self.goal_origin_rad is None and self.latest is not None:
-                self.goal_origin_rad = self.latest.value
+            if self.goal_origin_rad is None and measured is not None:
+                self.goal_origin_rad = measured.value
             samples += (
                 EvidenceSample(
                     "goal",
@@ -439,7 +444,7 @@ class TrackingReplay:
             identity,
             self.question.id,
             samples,
-            self.latest,
+            measured,
             self.action_range_rad,
         )
         session.submit(request)

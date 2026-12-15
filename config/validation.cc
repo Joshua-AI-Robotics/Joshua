@@ -602,6 +602,9 @@ absl::Status ValidateConfig(const config::Config& config) {
     if (!settings.has_min_confidence() || !std::isfinite(settings.min_confidence()) ||
         settings.min_confidence() < 0 || settings.min_confidence() > 1)
       return absl::InvalidArgumentError("decisions_config.min_confidence must be in [0,1]");
+    if (settings.has_jpeg_quality() &&
+        (settings.jpeg_quality() < 1 || settings.jpeg_quality() > 100))
+      return absl::InvalidArgumentError("decisions_config.jpeg_quality must be in [1,100]");
     if (settings.has_min_route_confidence() &&
         (!std::isfinite(settings.min_route_confidence()) || settings.min_route_confidence() < 0 ||
          settings.min_route_confidence() > 1))

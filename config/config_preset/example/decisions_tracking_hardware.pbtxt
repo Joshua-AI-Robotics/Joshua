@@ -84,6 +84,7 @@ ai {
         max_receipt_age_ms: 500
         deadline_ms: 450
         max_attempts: 1
+        jpeg_quality: 90
         policy {
           requirements {
             version: 1

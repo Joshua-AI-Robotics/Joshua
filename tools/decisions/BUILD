@@ -92,23 +92,32 @@ py_test(
         "//ros2:actuator_subscriber",
     ],
     deps = [
+        ":live_pan_tracking",
         ":pan_command",
         "//ai/inference:motor_policy",
         "//ai/inference/proto:motor_policy_py_proto",
         "//ai/models:registry",
         "//ai/models/decisions:adapter",
         "//config/proto:config_py_proto",
+        "//robot/perception/proto:perception_packet_py_proto",
         "//ros2/utils:ros_python_paths_py",
     ] + requirement("numpy") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )
 
 py_library(
     name = "live_pan_tracking",
-    srcs = ["live_pan_tracking.py"],
+    srcs = [
+        "live_pan_tracking.py",
+        "ros_pan.py",
+    ],
     deps = [
+        ":bag",
         ":head_replay",
         ":pan_command",
+        ":samples",
         "//ai/inference:motor_policy",
+        "//robot/perception/proto:perception_packet_py_proto",
+        "//ros2/utils:ros_python_paths_py",
     ],
 )
 

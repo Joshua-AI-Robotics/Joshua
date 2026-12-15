@@ -16,4 +16,6 @@ message DecisionsConfig {
   uint32 max_attempts = 6;
   // Inclusive goal-chat routing threshold in [0,1]. Omitted uses 0.8.
   optional double min_route_confidence = 7;
+  // Image quality in [1,100]. Omit for lossless PNG.
+  optional uint32 jpeg_quality = 8;
 }

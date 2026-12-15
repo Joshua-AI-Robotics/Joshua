@@ -23,6 +23,9 @@ camera preset and recorded input format.
 Select `DECISIONS` and set the per-instance `decisions_config` in `SingleModel`.
 Its [schema](decisions/decisions_config.proto) owns the fixed-choice policy,
 model ID, confidence threshold, freshness, total deadline and attempt budget.
+For motor-policy images, setting `jpeg_quality` (1–100) selects JPEG at the
+input dimensions. Omit it to retain lossless PNG. The adapter only encodes
+the supplied pixels and does not select a camera or a tracking target.
 The [rotary indexer example](../../config/config_preset/example/decisions_indexer_replay.pbtxt) uses an in-memory replay sink.
 Validate the complete preset with `joshua_validate_config` before construction.
 The registry loads the [manifest](decisions/model.textproto). Use the adapter's

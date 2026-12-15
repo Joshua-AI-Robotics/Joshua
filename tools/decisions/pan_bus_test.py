@@ -14,6 +14,7 @@ from unittest.mock import patch
 import httpx2
 from google.protobuf import text_format
 from openai import AsyncOpenAI
+from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ai.inference.motor_policy import (
     EvidenceSample,
@@ -28,7 +29,9 @@ from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
+from tools.decisions.live_pan_tracking import LivePanBridge
 from tools.decisions.pan_command import stop_pan, verified_pan_tick
+from tools.decisions.ros_pan import RosPanMotor, subscribe_pan_inputs
 from tools.decisions.sts_bus_fixture import SimulatedSts
 
 
@@ -86,6 +89,8 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(rclpy.shutdown)
         self.node = rclpy.create_node(node_name + "_test")
         self.addCleanup(self.node.destroy_node)
+        self.topic = topic
+        self.prefix = f"/{node_name}/pan"
         self.pub = self.node.create_publisher(Float32, topic, 1)
         self.enable = self.node.create_client(Trigger, f"/{node_name}/pan/enable")
         self.stop = self.node.create_client(Trigger, f"/{node_name}/pan/stop")
@@ -253,6 +258,93 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
                 yield session
             finally:
                 self.release.set()
+
+    async def test_live_bridge_samples_while_moving_and_stops_without_arrival(self):
+        self.node.destroy_publisher(self.pub)
+        motor = RosPanMotor(self.node, self.topic, self.prefix)
+        await self.until(motor.ready)
+        trace = dict(
+            run="async-pan",
+            start_ns=time.monotonic_ns(),
+            host_clock_id="fixture",
+            camera_source="camera",
+            joint_source="encoder",
+            goal="Center the mug.",
+        )
+        tracker = LivePanBridge(self.config, trace, motor)
+        self.choice = "pan_left"
+        self.confidence = 1.0
+        tracker.sample_period_ns = 10_000_000
+        from std_msgs.msg import UInt8MultiArray
+
+        bindings = self.config.ai.models.single_models[0].node.subscriptions
+        for sub in bindings:
+            sub.topic = self.prefix + sub.topic
+        subscribe_pan_inputs(self.node, self.config, tracker)
+        camera, encoder = [
+            self.node.create_publisher(UInt8MultiArray, sub.topic, 5)
+            for sub in bindings
+        ]
+        await self.until(
+            lambda: all(pub.get_subscription_count() == 1 for pub in (camera, encoder))
+        )
+
+        def sample(sequence, frame=False):
+            packet = PerceptionPacket()
+            meta = packet.sample_metadata
+            meta.sequence = sequence
+            meta.host_receipt_steady_ns = time.monotonic_ns()
+            meta.host_clock_id = "fixture"
+            meta.measurement_valid = True
+            if frame:
+                meta.source_instance_id = "camera"
+                packet.image.width = packet.image.height = 1
+                packet.image.channels = 3
+                packet.image.encoding = "rgb8"
+                packet.image.data = bytes([0, 0, 255])
+                camera.publish(UInt8MultiArray(data=packet.SerializeToString()))
+                return
+            meta.source_instance_id = "encoder"
+            meta.native_unit = "sts3215_tick"
+            packet.position.position = self.bus.position
+            encoder.publish(UInt8MultiArray(data=packet.SerializeToString()))
+
+        async with AsyncOpenAI(
+            api_key="fixture",
+            http_client=httpx2.AsyncClient(
+                transport=httpx2.MockTransport(self.respond)
+            ),
+        ) as api:
+            task = asyncio.create_task(tracker.run(api))
+            try:
+                await self.until(lambda: tracker.session is not None)
+                sample(1)
+                await self.until(lambda: tracker.latest is not None)
+                sample(1, True)
+                await self.until(lambda: self.bus.goal == 1983)
+                self.assertTrue(self.bus.torque)
+                self.choice = None
+                for seq in range(2, 6):
+                    await asyncio.sleep(0.01)
+                    self.bus.advance(2)
+                    sample(seq)
+                    await self.until(lambda: tracker.latest.id.sequence == seq)
+                sample(2, True)
+                await self.until(self.entered.is_set)
+                self.assertEqual(tracker.rows[2]["input_feedback"]["sequence"], 5)
+                tracker.set_goal(None)
+                await self.until(lambda: not self.bus.torque)
+                for _ in range(5):
+                    self.ros.spin_once(self.node, timeout_sec=0)
+                    await asyncio.sleep(0.005)
+                self.assertEqual(self.bus.goals, [2048, 1983])
+                self.assertEqual(self.bus.advance(100), 2040)
+                self.assertEqual(tracker.rows[1]["motor_status"], "cancelled")
+            finally:
+                self.release.set()
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
 
     async def test_calibrated_tracking_and_operator_stop(self):
         async with self.tracking_session() as session:

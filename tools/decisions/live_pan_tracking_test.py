@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import unittest
+from unittest.mock import AsyncMock, Mock
 
 import httpx2
 from google.protobuf import json_format, text_format
@@ -12,7 +13,7 @@ from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ai.inference.manifest import repo_root
 from config.proto.config_pb2 import Config
-from tools.decisions.live_pan_tracking import LivePanTracking
+from tools.decisions.live_pan_tracking import LivePanBridge, LivePanTracking
 
 
 class LivePanTest(unittest.IsolatedAsyncioTestCase):
@@ -58,6 +59,8 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             "horizontal_focal_length_widths",
         ):
             tracking.ClearField(field)
+        self.assertEqual(tracker.settings.jpeg_quality, 90)
+        tracker.settings.ClearField("jpeg_quality")
         self.assertEqual(self.config.ai, simulation.ai)
 
     def test_calibrated_centerline_and_uncalibrated_fallback(self):
@@ -95,6 +98,101 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         actions.add().actuator.CopyFrom(pan)
         with self.assertRaisesRegex(ValueError, "one actuator"):
             LivePanTracking(self.config, self.trace)
+
+    def test_nearest_feedback_without_rewinding_or_spending_a_sample_slot(self):
+        tracker = LivePanTracking(self.config, self.trace)
+        position, frame = [
+            json_format.ParseDict(event["packet"], PerceptionPacket())
+            for event in self.trace["events"][:2]
+        ]
+        tracker.now = lambda: self.trace["start_ns"] + 180_000_000
+        position.position.position = 0.0
+        tracker.position(position)
+        session = Mock()
+        frame.sample_metadata.host_receipt_steady_ns += 80_000_000
+        self.assertFalse(tracker.sample_frame(session, 1, frame))
+        self.assertFalse(tracker.rows)
+        for sequence, offset in ((2, 80), (3, 90), (4, 170)):
+            position.sample_metadata.sequence = sequence
+            position.sample_metadata.host_receipt_steady_ns = (
+                self.trace["start_ns"] + offset * 1_000_000
+            )
+            position.position.position = 0.1 if sequence == 4 else 0.0
+            tracker.position(position)
+        self.assertTrue(tracker.sample_frame(session, 1, frame))
+        request = session.submit.call_args.args[0]
+        self.assertEqual(request.measured.id.sequence, 2)
+        self.assertEqual(tracker.rows[1]["input_feedback"]["sequence"], 2)
+        self.assertEqual(tracker.latest.id.sequence, 4)
+        self.assertAlmostEqual(tracker.latest.value, 0.1)
+        position.sample_metadata.host_clock_id = "other-boot"
+        with self.assertRaisesRegex(ValueError, "clock"):
+            tracker.position(position)
+
+    async def test_stop_or_expiry_during_enable_prevents_publication(self):
+        for reason in ("stop", "expire", "moved"):
+            with self.subTest(reason=reason):
+                entered = asyncio.Event()
+                release = asyncio.Event()
+                stopped = asyncio.Event()
+
+                async def enable():
+                    entered.set()
+                    await release.wait()
+
+                motor = Mock(enable=enable, stop=AsyncMock(side_effect=stopped.set))
+                tracker = LivePanBridge(self.config, self.trace, motor)
+                tracker.now = lambda: tracker.clock.now
+                tracker.clock.advance(self.trace["start_ns"])
+                position, frame = [
+                    json_format.ParseDict(event["packet"], PerceptionPacket())
+                    for event in self.trace["events"][:2]
+                ]
+                position.position.position = 0
+
+                async def answer(request):
+                    choice = "pan_left"
+                    result = dict(self.trace["events"][3]["answer"], choice=choice)
+                    result["probabilities"] = [
+                        {"value": c.label, "probability": float(c.label == choice)}
+                        for c in tracker.question.choices
+                    ]
+                    return httpx2.Response(
+                        200, json={"model": tracker.settings.model, "answers": [result]}
+                    )
+
+                async with AsyncOpenAI(
+                    api_key="fixture",
+                    http_client=httpx2.AsyncClient(
+                        transport=httpx2.MockTransport(answer)
+                    ),
+                ) as api:
+                    task = asyncio.create_task(tracker.run(api))
+                    try:
+                        await asyncio.sleep(0)
+                        tracker.clock.advance(
+                            frame.sample_metadata.host_receipt_steady_ns
+                        )
+                        tracker.position(position)
+                        self.assertTrue(tracker.receive_frame(frame))
+                        await asyncio.wait_for(entered.wait(), 2)
+                        if reason == "stop":
+                            tracker.set_goal(None)
+                        elif reason == "expire":
+                            tracker.clock.advance(tracker.now() + 500_000_000)
+                        else:
+                            position.sample_metadata.sequence += 1
+                            position.position.position = 0.1
+                            tracker.position(position)
+                        release.set()
+                        await asyncio.wait_for(stopped.wait(), 2)
+                        motor.publish.assert_not_called()
+                        motor.stop.assert_awaited_once()
+                        self.assertIsNone(tracker.rows[1]["command_rad"])
+                    finally:
+                        task.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await task
 
     async def test_only_fresh_goal_steps_reach_the_servo(self):
         config, trace = self.config, self.trace
@@ -152,6 +250,9 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             with Image.open(
                 io.BytesIO(base64.b64decode(image.split(",")[1]))
             ) as decoded:
+                self.assertTrue(image.startswith("data:image/jpeg;base64,"))
+                self.assertEqual(decoded.format, "JPEG")
+                self.assertEqual(decoded.size, (5, 1))
                 calls.append(decoded.convert("RGB").tobytes())
             summary = content[-1]["text"]
             if len(calls) in (1, 5):
@@ -227,7 +328,9 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(tracker.changed.wait(), 2)
                 if index:
                     self.assertFalse(tracker.sample_frame(session, generation, frame))
-            self.assertEqual(calls, images)
+            self.assertEqual(len(calls), len(images))
+            for original, received in zip(images, calls):
+                self.assertEqual(any(original), any(received))
             self.assertEqual(ticks, [1983, 2048, 2081, 2113, 2032, 2064])
             self.assertIsNone(tracker.pan_tick(decisions[-1], feedback))
             tracker.set_goal(None)

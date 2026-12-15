@@ -29,17 +29,24 @@ from ai.inference.types import AdapterSpec
 from ai.models.decisions.client import DecisionError, ask_choice
 
 
-def rgb_image_url(frame):
+def rgb_image_url(frame, *, jpeg_quality=None):
     buffer = io.BytesIO()
     with Image.frombytes("RGB", (frame.width, frame.height), frame.pixels) as image:
-        image.save(buffer, format="PNG")
-    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode(
-        "ascii"
-    )
+        if jpeg_quality is None:
+            image.save(buffer, format="PNG")
+            mime = "image/png"
+        else:
+            if not 1 <= jpeg_quality <= 100:
+                raise ValueError("JPEG quality must be in [1,100]")
+            image.save(buffer, format="JPEG", quality=jpeg_quality)
+            mime = "image/jpeg"
+    return f"data:{mime};base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def _image_content(frame):
-    content = [{"type": "input_image", "image_url": rgb_image_url(frame)}]
+def _image_content(settings, frame):
+    quality = settings.jpeg_quality if settings.HasField("jpeg_quality") else None
+    url = rgb_image_url(frame, jpeg_quality=quality)
+    content = [{"type": "input_image", "image_url": url}]
     if frame.description:
         content.append({"type": "input_text", "text": frame.description})
     return content
@@ -80,7 +87,7 @@ def _request_content(settings, request):
                 "type": "input_text",
                 "text": "Operator instruction: " + goal["instruction"],
             },
-            *_image_content(samples["frame"].payload),
+            *_image_content(settings, samples["frame"].payload),
         ]
         return question, content, available
     kinds = {item.name: item.kind for item in policy.requirements.evidence}
@@ -89,7 +96,7 @@ def _request_content(settings, request):
         value = samples[name].payload
         content.append({"type": "input_text", "text": name})
         if kinds[name] == MotorPolicy.Evidence.RGB8:
-            content.extend(_image_content(value))
+            content.extend(_image_content(settings, value))
         elif kinds[name] == MotorPolicy.Evidence.JSON:
             data = json.loads(value)
             if not (

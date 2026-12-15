@@ -283,6 +283,12 @@ TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
                 ->mutable_decisions_config());
     EXPECT_FALSE(ValidateConfig(candidate).ok());
   };
+  invalid([](auto& s) { s.set_jpeg_quality(0); });
+  invalid([](auto& s) { s.set_jpeg_quality(101); });
+  for (unsigned quality : {1u, 100u}) {
+    settings->set_jpeg_quality(quality);
+    EXPECT_TRUE(ValidateConfig(config).ok());
+  }
   invalid([](auto& s) { s.set_min_route_confidence(-0.1); });
   invalid([](auto& s) { s.set_min_route_confidence(1.1); });
   invalid([](auto& s) { s.set_min_route_confidence(std::numeric_limits<double>::quiet_NaN()); });

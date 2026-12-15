@@ -1,11 +1,15 @@
+import asyncio
 import time
+from collections import deque
 
 from ai.inference.motor_policy import NoCommand
+from tools.decisions.bag import require_same_clock
 from tools.decisions.pan_command import (
     position_tick,
     tracking_actuator,
     verified_pan_tick,
 )
+from tools.decisions.sample_validation import validate_sample
 from tools.decisions.tracking_replay import TrackingReplay
 
 
@@ -21,6 +25,7 @@ class LivePanTracking(TrackingReplay):
             if j.name == self.question.joint_name
         )
         self._previous_delta = 0.0
+        self._history = deque(maxlen=256)
         self.now = time.monotonic_ns
         self._request = None
         self._next_sample_ns = 0
@@ -45,13 +50,54 @@ class LivePanTracking(TrackingReplay):
                     else 0.0
                 )
 
+    def position(self, packet):
+        validate_sample(packet, "position", self.question.joint_name)
+        meta = packet.sample_metadata
+        require_same_clock(self.trace["host_clock_id"], meta.host_clock_id)
+        if meta.source_instance_id != self.trace["joint_source"]:
+            raise ValueError("Encoder source changed during tracking")
+        previous = self.joint_record
+        super().position(packet)
+        if self.joint_record is previous:
+            return
+        self._history.append((self.latest, self.joint_record))
+        cutoff = (
+            meta.host_receipt_steady_ns - self.settings.max_receipt_age_ms * 1_000_000
+        )
+        while self._history and self._history[0][1]["receipt_ns"] <= cutoff:
+            self._history.popleft()
+
     def sample_frame(self, session, generation, packet):
         now = self.now()
-        if self.pending or now < self._next_sample_ns:
+        if self.pending or now < self._next_sample_ns or self.latest is None:
             return False
-        self._request = super().frame(session, generation, packet)
-        if self._request is not None:
-            self._next_sample_ns = now + self.sample_period_ns
+        validate_sample(packet, "image", self.input_name)
+        meta = packet.sample_metadata
+        require_same_clock(self.trace["host_clock_id"], meta.host_clock_id)
+        if meta.source_instance_id != self.trace["camera_source"]:
+            raise ValueError("Camera source changed during tracking")
+        stamp = meta.host_receipt_steady_ns
+        age = self.settings.max_receipt_age_ms * 1_000_000
+        if not meta.measurement_valid or not 0 <= now - stamp < age:
+            return False
+        measured, reference = min(
+            self._history, key=lambda pair: abs(pair[1]["receipt_ns"] - stamp)
+        )
+        if (
+            measured is None
+            or not 0 <= now - reference["receipt_ns"] < age
+            or min(stamp, reference["receipt_ns"]) < self.segment_start_ns
+            or abs(reference["receipt_ns"] - stamp)
+            > self.question.tracking.max_sample_skew_ms * 1_000_000
+        ):
+            return False
+        request = super().frame(
+            session, generation, packet, feedback=(measured, reference)
+        )
+        if request is None or request.id.sequence not in self.pending:
+            return False
+        self._request = request
+        self._next_sample_ns = now + self.sample_period_ns
         return True
 
     def pan_tick(self, result, latest_feedback):
@@ -88,3 +134,156 @@ class LivePanTracking(TrackingReplay):
                 pan_target_rad=target, pan_delta_rad=delta
             )
         return tick
+
+
+class LivePanBridge(LivePanTracking):
+    def __init__(self, config, trace, motor):
+        super().__init__(config, trace)
+        self.motor = motor
+        self._ready = asyncio.Event()
+        self._feedback = asyncio.Event()
+        self._busy = False
+        self._receipt = None
+
+    def position(self, packet):
+        super().position(packet)
+        self._feedback.set()
+
+    def set_goal(self, goal, **kwargs):
+        super().set_goal(goal, **kwargs)
+        self._feedback.set()
+
+    def receive_frame(self, packet):
+        if self.session is None:
+            return False
+        if not self.goal:
+            self.offer_observation(packet)
+            return False
+        return self.sample_frame(self.session, self.generation, packet)
+
+    def dispatch(self, result):
+        row = self.rows[result.request_id.sequence]
+        row["motor_status"] = "busy" if self._busy else "queued"
+
+    def record(self, event):
+        row = self.rows[event.request_id.sequence]
+        if event.phase == "result" and row.get("motor_status") == "queued":
+            self._receipt = event
+            self._ready.set()
+            return
+        super().record(event)
+        if event.phase == "result" and row.get("motor_status") == "busy":
+            row["outcome"] = "not_published"
+
+    async def _arrival(self, row, tick, revision):
+        cal = self.question.tracking.calibration
+        while revision == self.goal_revision:
+            self._feedback.clear()
+            sample = self.latest
+            if (
+                sample is None
+                or not 0
+                <= self.now() - sample.received_monotonic_ns
+                < self.settings.max_receipt_age_ms * 1_000_000
+            ):
+                raise RuntimeError("Pan feedback invalid during motion")
+            if sample.received_monotonic_ns > row["sent_ns"]:
+                position = cal.zero + sample.value / cal.radians_per_unit
+                if abs(position - row["from_ticks"]) > 2:
+                    row.setdefault("motion_ns", sample.received_monotonic_ns)
+                if abs(position - tick) <= 6:
+                    row.update(
+                        arrived_ns=sample.received_monotonic_ns, motor_status="reached"
+                    )
+                    return
+            await asyncio.wait_for(
+                self._feedback.wait(), self.settings.max_receipt_age_ms / 1000
+            )
+        row["motor_status"] = "cancelled"
+
+    async def _move(self, result, event):
+        row = self.rows[result.request_id.sequence]
+        revision = row["goal_revision"]
+        row["motor_status"] = "rejected"
+        armed = False
+        try:
+            tick = self.pan_tick(result, self.completion_feedback)
+            if tick is None or revision != self.goal_revision:
+                return
+            armed = True
+            await self.motor.enable()
+            if (
+                revision != self.goal_revision
+                or self.pan_tick(result, self.completion_feedback) != tick
+                or self.now() >= result.expires_monotonic_ns
+            ):
+                return
+            cal = self.question.tracking.calibration
+            origin = cal.zero + self.latest.value / cal.radians_per_unit
+            self.motor.publish(tick)
+            sent = self.now()
+            row.update(
+                command_rad=result.outcome.position,
+                published_tick=tick,
+                from_ticks=origin,
+                sent_ns=sent,
+                motor_status="moving",
+                frame_to_send_ms=(sent - row["frame"]["receipt_ns"]) / 1e6,
+            )
+            if not self.single_step:
+                super().record(event)
+            await asyncio.wait_for(self._arrival(row, tick, revision), 0.92)
+        except asyncio.CancelledError:
+            row["motor_status"] = "cancelled"
+            raise
+        except Exception:
+            row["motor_status"] = "failed"
+            raise
+        finally:
+            try:
+                if armed:
+                    stop = asyncio.create_task(self.motor.stop())
+                    try:
+                        await asyncio.shield(stop)
+                    except asyncio.CancelledError:
+                        await stop
+                        raise
+            finally:
+                if result.request_id.sequence in self.pending:
+                    super().record(event)
+                    if row["command_rad"] is None:
+                        row["outcome"] = "not_published"
+
+    async def run(self, api):
+        async with self.adapter.session(
+            run=self.trace["run"],
+            config_id=self.config_id,
+            record=self.record,
+            sink=self.dispatch,
+            client=api,
+            latest_feedback=self.completion_feedback,
+            clock=self.now,
+        ) as session:
+            self.segment_start_ns = self.now()
+            self.generation = session.start(
+                trigger="frame",
+                sources={
+                    "frame": (self.trace["camera_source"], 0),
+                    "goal": ("operator", 0),
+                },
+                feedback=(self.trace["joint_source"], 0),
+            )
+            self.session = session
+            try:
+                while True:
+                    await self._ready.wait()
+                    self._ready.clear()
+                    event, self._receipt = self._receipt, None
+                    self._busy = True
+                    try:
+                        await self._move(event.evaluation.result, event)
+                    finally:
+                        self._busy = False
+            finally:
+                self.session = None
+                session.stop()
