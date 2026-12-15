@@ -156,12 +156,18 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 async def handle(request):
                     while tracker.latest.id.sequence < 2:
                         await asyncio.sleep(0.001)
+                    answer = fixture["events"][3]["answer"]
+                    answer["probabilities"] = [
+                        {
+                            "value": option["value"],
+                            "probability": float(option["value"] == answer["choice"]),
+                        }
+                        for option in json.loads(request.content)["questions"][0][
+                            "choices"
+                        ]
+                    ]
                     return httpx2.Response(
-                        200,
-                        json={
-                            "model": settings.model,
-                            "answers": [fixture["events"][3]["answer"]],
-                        },
+                        200, json={"model": settings.model, "answers": [answer]}
                     )
 
                 async with AsyncOpenAI(

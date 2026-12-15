@@ -6,6 +6,7 @@ from unittest.mock import patch
 import httpx2
 import numpy as np
 from openai import AsyncOpenAI
+from PIL import Image
 from robot.action.proto.action_packet_pb2 import JointCommand
 
 from ai.inference.manifest import repo_root
@@ -59,6 +60,55 @@ class PanMotionTest(unittest.TestCase):
         for _ in range(steps):
             self.runner.step()
         return self.engine.data.ctrl[self.runner.actuator]
+
+    def test_body_midline_ignores_handles_and_tracks_inside_the_silhouette(self):
+        for x, action in (
+            (60, "pan_left"),
+            (108, "half_left"),
+            (114, "fine_left"),
+            (116, "fine_left"),
+            (117, "hold"),
+            (120, "hold"),
+            (123, "hold"),
+            (124, "fine_right"),
+            (126, "fine_right"),
+            (132, "half_right"),
+            (175, "pan_right"),
+        ):
+            for handle in (-1, 1):
+                with self.subTest(x=x, handle=handle):
+                    image = Image.new("RGB", (240, 80))
+                    image.paste("red", (x - 20, 10, x + 20, 70))
+                    edge = x + handle * 20
+                    outer = x + handle * 35
+                    image.paste("red", (min(edge, outer), 30, max(edge, outer), 50))
+                    self.assertIn(
+                        f'"red": "{action}"', self.runner.describe_frame(image)
+                    )
+
+    def test_hints_exclude_steps_beyond_current_joint_limits(self):
+        image = Image.new("RGB", (240, 80))
+        image.paste("blue", (175, 10, 215, 70))
+        for i, (position, expected) in enumerate(
+            (
+                (0, "pan_right"),
+                (0.44, "half_right"),
+                (0.46, "fine_right"),
+                (0.49, "hold"),
+            ),
+            1,
+        ):
+            packet = self.runner.packet(i, "joint_source", "rad", self.runner.now())
+            packet.position.position = position
+            self.runner.position(packet)
+            self.assertIn(f'"blue": "{expected}"', self.runner.describe_frame(image))
+
+    def test_separate_regions_do_not_create_a_false_midpoint(self):
+        image = Image.new("RGB", (240, 80))
+        image.paste("blue", (25, 10, 55, 70))
+        image.paste("blue", (185, 10, 215, 70))
+        summary = self.runner.describe_frame(image)
+        self.assertTrue(summary.endswith("{}"), summary)
 
     def test_pan_renews_without_a_jump_and_slows_only_on_reversal(self):
         first = self.decide(0.1)
@@ -142,6 +192,8 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
                 200, json={"model": goals.model, "answers": [result]}
             )
 
+        pixels = np.zeros((320, 480, 3), dtype=np.uint8)
+        pixels[100:220, 188:268, 0] = 255
         async with AsyncOpenAI(
             api_key="fixture",
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(answer)),
@@ -149,7 +201,7 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(
                 MuJoCoEngine,
                 "render",
-                return_value=np.zeros((320, 480, 3), dtype=np.uint8),
+                return_value=pixels,
             ):
                 try:
                     _, metadata = await asyncio.wait_for(
@@ -170,6 +222,9 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
 
                     await asyncio.wait_for(wait_for_motion(), 2)
                     self.assertEqual(len(answers), 1)
+                    evidence = answers[0]["input"][0]["content"]
+                    self.assertIn('"red": "fine_left"', evidence[-1]["text"])
+                    self.assertAlmostEqual(runner.rows[1]["command_rad"], -0.1)
                 finally:
                     await goals.close()
 
@@ -204,9 +259,13 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
             for i, (joint_id, _) in enumerate(engine.model.actuator_trnid)
             if joint_id == engine.model.joint(joint).id
         ]
-        for goal, choice, closer in (
-            ("Keep the mug centered.", "pan_left", True),
-            ("Frame the mug farther to the left.", "pan_right", False),
+        for goal, choice, shift, closer in (
+            ("Keep the mug centered.", "pan_left", 0.1, True),
+            ("Half a step left.", "half_left", 0.05, True),
+            ("Move a little toward the mug.", "fine_left", 0.025, True),
+            ("Frame the mug farther to the left.", "pan_right", 0.1, False),
+            ("Half a step right.", "half_right", 0.05, False),
+            ("Move slightly right.", "fine_right", 0.025, False),
         ):
             with self.subTest(goal=goal):
                 engine.reset()
@@ -227,7 +286,7 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
                 engine.set_ctrl(actuator, decision["command_rad"])
                 engine.step(round(0.5 / engine.timestep))
                 offset = horizontal_offset()
-                self.assertAlmostEqual(abs(offset - initial), 0.10, delta=0.015)
+                self.assertAlmostEqual(abs(offset - initial), shift, delta=shift * 0.15)
                 if closer:
                     self.assertLess(abs(offset), abs(initial))
                 else:

@@ -91,13 +91,21 @@ The operator supplies the goal through chat in both environments.
   `libegl1` and use `MUJOCO_GL=egl`. Ask “What can you see?”
   or “Keep the red mug near the left edge.” The simulator supplies the camera
   pixels and measured joint angle and applies admitted steps to its pan actuator.
-  Near the center of this simulated camera, a 0.1 rad pan shifts a stationary
-  subject by about 10% of the image width. The preset describes that shift
-  and asks Decisions to hold within half a step of the center for centering goals.
+  For centering, the simulation session estimates the main body axis of each
+  distinct color in the image. It takes the midpoint of the contiguous columns
+  with at least half the peak pixel count for that hue, which reduces the bias
+  from a thin handle. It skips neutral colors, dominant backgrounds and hues
+  with multiple qualifying bands. Using the camera field of view and the
+  currently available steps, it sends the nearest centering action for each
+  remaining hue with the frame. Decisions identifies the requested subject
+  and chooses the action. The hints do not use simulator object poses.
+  The preset offers 0.1, 0.05 and 0.025 rad pans. Near center these shift a
+  stationary subject about 48, 24 and 12 pixels respectively on a 480-pixel
+  image. Hold is closest within about 6 pixels of the centerline.
   For ongoing goals, [SimulationGoalSession](decisions/simulation_chat.py)
   ramps the actuator setpoint over half a sampling period (250 ms of simulated
-  time, or 0.4 rad/s with this preset). This leaves the other half for
-  inference and settling before the next image. It samples fresh frames at
+  time, or 0.4, 0.2 and 0.1 rad/s respectively). This leaves the other half
+  for inference and settling before the next image. It samples fresh frames at
   most twice per second using the same local monotonic clock as the API deadline.
   The [tracking policy](../ai/inference/AGENTS.md#asynchronous-motor-policy-sessions)
   uses the latest joint angle when the reply arrives. The simulation preset

@@ -1,5 +1,7 @@
 import argparse
 import asyncio
+import json
+import math
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -9,13 +11,29 @@ import mujoco
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ai.inference.manifest import repo_root
-from ai.inference.motor_policy import NoCommand
+from ai.inference.motor_policy import NoCommand, goal_capabilities
 from config.proto.config_pb2 import General
 from simulation.mujoco.engine import MuJoCoEngine
 from simulation.proto import simulation_pb2
-from tools.decisions.tracking_replay import TrackingReplay, load_tracking_config
+from tools.decisions.tracking_replay import (
+    TrackingReplay,
+    color_profiles,
+    load_tracking_config,
+)
 from tools.mcp.decisions_server import serve_chat
 from tools.mcp.goal_chat import GoalChat
+
+
+def _body_centers(columns):
+    peak = max(columns)
+    start = None
+    for x, count in enumerate(columns + [0]):
+        if 2 * count >= peak:
+            if start is None:
+                start = x
+        elif start is not None:
+            yield (start + x) / (2 * len(columns))
+            start = None
 
 
 class SimulationGoalSession(TrackingReplay):
@@ -36,6 +54,10 @@ class SimulationGoalSession(TrackingReplay):
         self.now = now
         self.engine = engine
         self.camera = config.simulation.offscreen
+        fovy = engine.model.camera(self.camera.camera_name).fovy.item()
+        self.focal_widths = self.camera.height / (
+            2 * self.camera.width * math.tan(math.radians(fovy) / 2)
+        )
         self.joint = self.question.joint_name
         joint_id = engine.model.joint(self.joint).id
         (self.actuator,) = [
@@ -46,6 +68,30 @@ class SimulationGoalSession(TrackingReplay):
         ]
         self.pan_target = None
         self.pan_velocity = 0.0
+
+    def describe_frame(self, image):
+        actions = goal_capabilities(
+            self.settings.policy,
+            self.question,
+            measured_rad=self.latest.value if self.latest else None,
+        )["actions"]
+        steps = {
+            label: action.get("step_rad", 0.0)
+            for label, action in actions.items()
+            if "step_rad" in action or action.get("goal_effect") == "KEEP_GOAL"
+        }
+        hints = {}
+        for color, columns, area in color_profiles(image, 240):
+            if color == "neutral" or area > 0.5:
+                continue
+            centers = list(_body_centers(columns))
+            if len(centers) != 1:
+                continue
+            angle = math.atan((centers[0] - 0.5) / self.focal_widths)
+            hints[color] = min(steps, key=lambda label: abs(steps[label] - angle))
+        return "Measured centering actions for this frame, by color: " + json.dumps(
+            hints
+        )
 
     def stop_pan(self):
         if self.pan_target is not None:

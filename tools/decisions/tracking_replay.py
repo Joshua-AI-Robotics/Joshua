@@ -44,7 +44,7 @@ def _packet(record, kind, clock_id):
     return packet
 
 
-def _frame_description(image):
+def color_profiles(image, max_width):
     hues = (
         "red",
         "orange",
@@ -59,36 +59,25 @@ def _frame_description(image):
         "magenta",
         "rose",
     )
-    width, height = min(image.width, 120), min(image.height, 80)
+    width, height = min(image.width, max_width), min(image.height, 80)
     thumbnail = image.resize((width, height)).convert("HSV")
-    counts = {}
-    offsets = {}
+    profiles = {}
     for index, (hue, saturation, value) in enumerate(thumbnail.getdata()):
         color = (
             hues[((hue * 12 + 128) // 256) % 12]
             if saturation >= 56 and value >= 12
             else "neutral"
         )
-        counts[color] = counts.get(color, 0) + 1
-        offsets[color] = offsets.get(color, 0) + index % width + 0.5
-    measurements = []
-    for color, count in sorted(counts.items()):
-        area = count / (width * height)
-        if area < 0.001:
-            continue
-        x = round(offsets[color] / count / width, 2)
-        region = "left" if x < 0.45 else "right" if x > 0.55 else "center"
-        measurements.append(
-            f"{color} pixels average {round(100 * x)}% from the left edge "
-            f"({region}, {area:.1%} of the frame)"
-        )
-    return (
-        "Current camera measurements (pixel colors, not object detections): "
-        + "; ".join(measurements)
-    )
+        if color not in profiles:
+            profiles[color] = [0] * width
+        profiles[color][index % width] += 1
+    for color, columns in sorted(profiles.items()):
+        area = sum(columns) / (width * height)
+        if area >= 0.001:
+            yield color, columns, area
 
 
-def _rgb(image, *, describe=False):
+def _rgb(image, *, describe=None):
     if image.encoding not in ("bgr8", "rgb8") or image.channels != 3:
         raise ValueError("Replay requires a three-channel rgb8 or bgr8 frame")
     if (
@@ -107,7 +96,7 @@ def _rgb(image, *, describe=False):
             image.width,
             image.height,
             decoded.tobytes(),
-            _frame_description(decoded) if describe else "",
+            describe(decoded) if describe else "",
         )
 
 
@@ -207,6 +196,21 @@ class TrackingReplay:
         self.replies = {}
         self.changed = asyncio.Event()
         self.awaiting_feedback = []
+
+    def describe_frame(self, image):
+        measurements = []
+        for color, columns, area in color_profiles(image, 120):
+            total = sum((x + 0.5) * count for x, count in enumerate(columns))
+            x = round(total / sum(columns) / len(columns), 2)
+            region = "left" if x < 0.45 else "right" if x > 0.55 else "center"
+            measurements.append(
+                f"{color} pixels average {round(100 * x)}% from the left edge "
+                f"({region}, {area:.1%} of the frame)"
+            )
+        return (
+            "Current camera measurements (pixel colors, not object detections): "
+            + "; ".join(measurements)
+        )
 
     def set_goal(self, goal, *, single_step=False, context=()):
         if not self.operator_goal:
@@ -343,7 +347,10 @@ class TrackingReplay:
             row.update(result_ns=self.now(), outcome="invalid_evidence")
             return
         try:
-            pixels = _rgb(packet.image, describe=self.operator_goal)
+            pixels = _rgb(
+                packet.image,
+                describe=self.describe_frame if self.operator_goal else None,
+            )
         except ValueError:
             row.update(result_ns=self.now(), outcome="invalid_evidence")
             return

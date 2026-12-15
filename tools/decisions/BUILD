@@ -158,5 +158,5 @@ py_test(
         "//config/proto:config_py_proto",
         "//robot/action/proto:action_packet_py_proto",
         "//simulation/mujoco:engine",
-    ],
+    ] + requirement("pillow"),
 )

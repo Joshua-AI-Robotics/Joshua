@@ -193,14 +193,11 @@ def goal_capabilities(policy, question, action_range_rad=None, measured_rad=None
 def question_instructions(question):
     if question.HasField("operator_goal"):
         return (
-            "Which advertised action best advances the operator's current goal? "
-            "Use the current image to identify the subject. The current frame color "
-            "measurements give mean horizontal position (x=0 left edge, 0.5 center, "
-            "1 right edge) and fractional area for each hue. These are measurements "
-            "of pixels, and different objects can share a hue. For a centering goal "
-            "pan toward the subject's current image region, holding if centered or "
-            "missing. For other goals choose the step that improves the requested "
-            "framing or motion. History only resolves references."
+            "For a centering goal, identify the requested object in the image. "
+            "If visible, choose its color's centering action when supplied and "
+            "unambiguous. Otherwise align its main body centerline with the frame "
+            "center. Hold when missing or ambiguous. For other goals, select "
+            "the action that best fulfills the instruction."
         )
     return question.prompt
 
