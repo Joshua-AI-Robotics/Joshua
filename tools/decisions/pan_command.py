@@ -86,7 +86,11 @@ def verified_pan_tick(
         or cal.radians_per_unit == 0
     ):
         return None
-    native = cal.zero + expected.position / cal.radians_per_unit
+    return position_tick(actuator, joint, cal, expected.position)
+
+
+def position_tick(actuator, joint, cal, position):
+    native = cal.zero + position / cal.radians_per_unit
     if not 0 <= native <= 4095:
         return None
     tick = round(native)

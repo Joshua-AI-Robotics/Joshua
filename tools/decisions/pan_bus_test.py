@@ -59,6 +59,11 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         )
         bus_config.robot.boards[0].comm.serial_config.port = self.bus.port
         self.actuator = bus_config.robot.actions.single_actions[0].actuator
+        self.actuator.sts3215_config.move_speed = (
+            self.config.robot.actions.single_actions[
+                0
+            ].actuator.sts3215_config.move_speed
+        )
         path = Path(self.temp.name) / "bus.pbtxt"
         path.write_text(text_format.MessageToString(bus_config))
         environment = patch.dict(
@@ -257,6 +262,10 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIsInstance(result.outcome, NoCommand)
             self.assertEqual(self.checked, [])
             for seq, choice, x, tick in [
+                (3, "fine_left", 0.475, 2032),
+                (4, "fine_right", 0.525, 2064),
+                (5, "half_left", 0.45, 2015),
+                (6, "half_right", 0.55, 2081),
                 (10, "pan_left", 0.1, 1983),
                 (11, "pan_right", 0.9, 2113),
             ]:
@@ -264,7 +273,7 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
                 result = await asyncio.wait_for(self.result.get(), 2)
                 self.assertEqual(self.checked[-1], tick)
                 await self.until(lambda: self.bus.goals and self.bus.goals[-1] == tick)
-            self.assertEqual(self.bus.goals, [2048, 1983, 2113])
+            self.assertEqual(self.bus.goals, [2048, 2032, 2064, 2015, 2081, 1983, 2113])
             self.check_admission(result)
             self.assertEqual(self.bus.advance(8), 2056)
             self.submit(session, 12, None, (0.9,))
@@ -275,8 +284,8 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stopped.outcome, NoCommand.INACTIVE)
             self.assertEqual(self.bus.advance(100), 2056)
             self.assertEqual(self.bus.torque_writes, [False, True, False])
-        self.assertEqual(self.bus.goals, [2048, 1983, 2113])
-        self.assertEqual(len(self.checked), 2)
+        self.assertEqual(self.bus.goals, [2048, 2032, 2064, 2015, 2081, 1983, 2113])
+        self.assertEqual(len(self.checked), 6)
 
     async def test_single_jog_from_stale_goal(self):
         self.bus.position = 1812

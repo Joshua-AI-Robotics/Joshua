@@ -254,6 +254,15 @@ TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
   config.mutable_general()->set_operation_mode(General::MODE_INFERENCE);
   limits->set_max_displacement_rad(0);
   EXPECT_TRUE(ValidateConfig(config).ok());
+  for (double invalid_focal_length : {0.,
+                                      -1.,
+                                      std::numeric_limits<double>::infinity(),
+                                      std::numeric_limits<double>::quiet_NaN()}) {
+    limits->set_horizontal_focal_length_widths(invalid_focal_length);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+  }
+  limits->set_horizontal_focal_length_widths(1.08);
+  EXPECT_TRUE(ValidateConfig(config).ok());
   auto* calibration = limits->mutable_calibration();
   EXPECT_FALSE(ValidateConfig(config).ok());
   calibration->set_native_unit("ticks");

@@ -24,6 +24,7 @@ from ai.inference.motor_policy import (
     RequestId,
     Rgb8,
     SampleId,
+    goal_capabilities,
 )
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.models.registry import create_adapter
@@ -75,6 +76,18 @@ def color_profiles(image, max_width):
         area = sum(columns) / (width * height)
         if area >= 0.001:
             yield color, columns, area
+
+
+def _body_centers(columns):
+    peak = max(columns)
+    start = None
+    for x, count in enumerate(columns + [0]):
+        if 2 * count >= peak:
+            if start is None:
+                start = x
+        elif start is not None:
+            yield (start + x) / (2 * len(columns))
+            start = None
 
 
 def _rgb(image, *, describe=None):
@@ -156,6 +169,8 @@ async def _events(source):
 
 
 class TrackingReplay:
+    sample_period_ns = 500_000_000
+
     def __init__(self, config, trace):
         (model,) = config.ai.models.single_models
         self.settings = model.decisions_config
@@ -167,6 +182,12 @@ class TrackingReplay:
             (self.input_name,) = self.question.inputs
         if not self.question.HasField("tracking"):
             raise ValueError("Select a tracking policy preset")
+        tracking = self.question.tracking
+        self.focal_widths = None
+        if tracking.HasField("horizontal_focal_length_widths"):
+            self.focal_widths = tracking.horizontal_focal_length_widths
+            if not math.isfinite(self.focal_widths) or self.focal_widths <= 0:
+                raise ValueError("Tracking focal length must be finite and positive")
         self.adapter = create_adapter(model, config)
         self.config_id = hashlib.sha256(
             config.SerializeToString(deterministic=True)
@@ -197,7 +218,41 @@ class TrackingReplay:
         self.changed = asyncio.Event()
         self.awaiting_feedback = []
 
+    @staticmethod
+    def pan_step(delta, previous):
+        reversing = delta * previous < 0
+        return (delta * 0.5 if reversing else delta), reversing
+
+    def _centering_hints(self, image):
+        actions = goal_capabilities(
+            self.settings.policy,
+            self.question,
+            self.action_range_rad,
+            measured_rad=self.latest.value if self.latest else None,
+        )["actions"]
+        steps = {
+            label: action.get("step_rad", 0.0)
+            for label, action in actions.items()
+            if "step_rad" in action or action.get("goal_effect") == "KEEP_GOAL"
+        }
+        if not steps:
+            return ""
+        hints = {}
+        for color, columns, area in color_profiles(image, 240):
+            if color == "neutral" or area > 0.5:
+                continue
+            centers = list(_body_centers(columns))
+            if len(centers) != 1:
+                continue
+            angle = math.atan((centers[0] - 0.5) / self.focal_widths)
+            hints[color] = min(steps, key=lambda label: abs(steps[label] - angle))
+        return "Measured centering actions for this frame, by color: " + json.dumps(
+            hints
+        )
+
     def describe_frame(self, image):
+        if self.focal_widths is not None:
+            return self._centering_hints(image)
         measurements = []
         for color, columns, area in color_profiles(image, 120):
             total = sum((x + 0.5) * count for x, count in enumerate(columns))

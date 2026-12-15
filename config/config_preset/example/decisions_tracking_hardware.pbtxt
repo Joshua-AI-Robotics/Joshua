@@ -64,7 +64,7 @@ robot {
         operational_lower_limit: 1869
         operational_upper_limit: 2129
         control_policy { command_timeout_ms: 1500 }
-        sts3215_config { servo_id: 1 move_speed: 100 hold_position_on_enable: true idle_position: 1999 }
+        sts3215_config { servo_id: 1 move_speed: 260 hold_position_on_enable: true idle_position: 1999 }
       }
     }
   }
@@ -79,9 +79,10 @@ ai {
       }
       decisions_config {
         model: "gpt-6-luna"
-        min_confidence: 0.8
+        min_route_confidence: 0.7
+        min_confidence: 0.5
         max_receipt_age_ms: 500
-        deadline_ms: 300
+        deadline_ms: 450
         max_attempts: 1
         policy {
           requirements {
@@ -97,13 +98,46 @@ ai {
               max_sample_skew_ms: 30
               max_displacement_rad: 0.03
               calibration { native_unit: "sts3215_tick" zero: 2048 radians_per_unit: 0.0015339807878856412 }
+              horizontal_focal_length_widths: 1.08
             }
             inputs: "frame"
             inputs: "goal"
             joint_name: "pan"
-            choices { label: "pan_left" description: "Rotate the camera left. Stationary objects shift right in the image. For centering, use when the subject is left of center." position_delta: -0.1 }
-            choices { label: "pan_right" description: "Rotate the camera right. Stationary objects shift left in the image. For centering, use when the subject is right of center." position_delta: 0.1 }
-            choices { label: "hold" description: "Keep the camera still and the goal active when the requested framing is satisfied or the subject is missing." no_command {} }
+            choices {
+              label: "pan_left"
+              description: "Pan left by a full step. Shifts the subject right about 10% of the image width."
+              position_delta: -0.1
+            }
+            choices {
+              label: "pan_right"
+              description: "Pan right by a full step. Shifts the subject left about 10% of the image width."
+              position_delta: 0.1
+            }
+            choices {
+              label: "half_left"
+              description: "Pan left by half a step. Shifts the subject right about 5% of the image width."
+              position_delta: -0.05
+            }
+            choices {
+              label: "half_right"
+              description: "Pan right by half a step. Shifts the subject left about 5% of the image width."
+              position_delta: 0.05
+            }
+            choices {
+              label: "fine_left"
+              description: "Pan slightly left. Shifts the subject right about 2.5% of the image width."
+              position_delta: -0.025
+            }
+            choices {
+              label: "fine_right"
+              description: "Pan slightly right. Shifts the subject left about 2.5% of the image width."
+              position_delta: 0.025
+            }
+            choices {
+              label: "hold"
+              description: "Hold when the subject is missing or uncertain, or the requested framing is satisfied. For centering, hold only if even a fine pan would not improve alignment of the body centerline."
+              no_command {}
+            }
             choices { label: "finished" description: "End a completed one-time task." no_command { goal_effect: COMPLETE_GOAL } }
             choices { label: "ask_operator" description: "Pause for clarification when the instruction or subject is ambiguous." no_command { goal_effect: ASK_OPERATOR } }
           }

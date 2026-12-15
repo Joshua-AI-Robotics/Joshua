@@ -91,40 +91,50 @@ The operator supplies the goal through chat in both environments.
   `libegl1` and use `MUJOCO_GL=egl`. Ask “What can you see?”
   or “Keep the red mug near the left edge.” The simulator supplies the camera
   pixels and measured joint angle and applies admitted steps to its pan actuator.
-  For centering, the simulation session estimates the main body axis of each
-  distinct color in the image. It takes the midpoint of the contiguous columns
-  with at least half the peak pixel count for that hue, which reduces the bias
-  from a thin handle. It skips neutral colors, dominant backgrounds and hues
-  with multiple qualifying bands. Using the camera field of view and the
-  currently available steps, it sends the nearest centering action for each
-  remaining hue with the frame. Decisions identifies the requested subject
-  and chooses the action. The hints do not use simulator object poses.
-  The preset offers 0.1, 0.05 and 0.025 rad pans. Near center these shift a
-  stationary subject about 48, 24 and 12 pixels respectively on a 480-pixel
-  image. Hold is closest within about 6 pixels of the centerline.
-  For ongoing goals, [SimulationGoalSession](decisions/simulation_chat.py)
-  ramps the actuator setpoint over half a sampling period (250 ms of simulated
-  time, or 0.4, 0.2 and 0.1 rad/s respectively). This leaves the other half
-  for inference and settling before the next image. It samples fresh frames at
-  most twice per second using the same local monotonic clock as the API deadline.
-  The [tracking policy](../ai/inference/AGENTS.md#asynchronous-motor-policy-sessions)
-  uses the latest joint angle when the reply arrives. The simulation preset
-  allows the joint to move during inference.
-  A consecutive direction reversal halves the correction speed and distance.
-  This can also happen when the subject changes direction. A second decision
-  in the new direction restores full speed. A hold, rejection or goal change
-  stops the ramp at measured feedback. A one-time step goes directly to the
-  admitted target. Receipts retain the policy target in `command_rad` and
-  report the ramp endpoint and signed rate in `pan_target_rad` and
-  `pan_velocity_rad_s`.
-  The simulation preset accepts chat routes at confidence 0.70 and frame decisions at
-  confidence 0.50 with a 450 ms deadline and a 500 ms receipt-age limit.
-  The STS preset requires 0.80 confidence with a 300 ms deadline. Run
-  `bazel test //tools/decisions:tracking_simulation_test` in a Docker dev
-  shell to exercise a scripted left decision and check that the simulated
-  camera turns toward the red mug.
 
-The live bench bridge runs separately from the Joshua launcher.
+Both presets offer 0.1, 0.05 and 0.025 rad pans in either direction. They
+accept chat routes at confidence 0.70 and frame decisions at confidence 0.50
+with a 450 ms deadline and a 500 ms receipt-age limit. Both sample at most
+twice per second. The [tracking policy](../ai/inference/AGENTS.md#asynchronous-motor-policy-sessions)
+uses the latest measured angle when the reply arrives. The hardware preset
+rejects a reply if the encoder moved more than 0.03 rad since sampling and
+restricts the available actions to the configured operational travel.
+
+[TrackingReplay](decisions/tracking_replay.py) estimates body centerlines
+from the midpoint of contiguous columns with at least half the peak pixel
+count for a hue, reducing the bias from thin handles. It skips neutral colors,
+dominant backgrounds and hues with multiple qualifying bands. For each
+remaining hue, it suggests the available step closest to the angle from
+the image center. Decisions uses the original image and operator goal to
+identify the subject and choose the action. No simulator poses are used.
+
+MuJoCo derives the projection from the scene camera. The hardware preset's
+`horizontal_focal_length_widths` is the horizontal focal length in pixels divided
+by the image width. The XWF estimate of 1.08 comes from three pairs of saved
+640 × 480 frames and encoder angles. Recheck this estimate after changing the
+lens or crop. Omit the field for uncalibrated cameras to report color averages
+instead of angular hints.
+
+For ongoing goals, the first reversal halves the correction distance.
+Another step in the same direction restores the requested distance. A hold,
+rejection or goal change clears direction history. A one-time step goes
+directly to the admitted target. The receipt keeps the policy target in
+`command_rad` and the corrected endpoint in `pan_target_rad`.
+
+- [SimulationGoalSession](decisions/simulation_chat.py) ramps the setpoint
+  over 250 ms of simulated time and records the signed rate in
+  `pan_velocity_rad_s`. A hold, rejection or goal change stops the ramp at
+  measured feedback. The simulation preset allows movement during inference.
+- [LivePanTracking](decisions/live_pan_tracking.py) checks the full requested
+  step before shortening a reversal and converting to the final encoder tick.
+  The STS position interface uses a fixed speed. At 260 ticks/s a full step
+  of 65 ticks nominally takes 250 ms. Smaller steps finish sooner. Measure
+  actual travel and settling on the bench before relying on this timing.
+  The live bench bridge runs separately from the Joshua launcher.
+
+Run `bazel test //tools/decisions:tracking_simulation_test //tools/decisions:live_pan_tracking_test`
+in a Docker dev shell to check the shared policy, centerline hints, corrections
+and simulated motion.
 
 ## Live camera sampling
 
@@ -137,13 +147,9 @@ view can trigger a new classification. The rate limit uses local monotonic time
 in the same domain as policy submission and expiry.
 
 Each request contains the operator's instruction, its initial joint position,
-the current frame and measured position, and the available actions. The camera
-demo also summarizes the area and mean horizontal position of each hue in a
-thumbnail of that frame. Multiple objects can contribute to one hue. Decisions
-uses the original image to identify the subject and the operator’s instruction
-to choose the action. A change
-of goal cancels pending decisions. A hold keeps the goal active. Completion
-and requests for clarification release it. The model supplies visual judgment.
+the current frame and measured position, and the available actions.
+A change of goal cancels pending decisions. A hold keeps the goal active.
+Completion and requests for clarification release it.
 
 ## Simulated pan bus
 

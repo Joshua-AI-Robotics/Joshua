@@ -65,6 +65,8 @@ message MotorPolicy {
     // may omit this check. Zero requires an unchanged position.
     optional double max_displacement_rad = 2;
     PositionCalibration calibration = 3;
+    // Positive horizontal focal length in image widths. Omit for an uncalibrated camera.
+    optional double horizontal_focal_length_widths = 4;
   }
 
   message PositionCalibration {

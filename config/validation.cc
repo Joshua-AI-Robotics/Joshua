@@ -513,6 +513,10 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy, bool 
             cal.radians_per_unit() == 0)
           return absl::InvalidArgumentError("Invalid tracking encoder calibration");
       }
+      if (tracking.has_horizontal_focal_length_widths() &&
+          (!std::isfinite(tracking.horizontal_focal_length_widths()) ||
+           tracking.horizontal_focal_length_widths() <= 0))
+        return absl::InvalidArgumentError("Tracking focal length must be finite and positive");
       if (!tracking.max_sample_skew_ms())
         return absl::InvalidArgumentError("Tracking requires positive sample skew");
       if (!simulation_only && !tracking.has_max_displacement_rad())

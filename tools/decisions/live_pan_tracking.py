@@ -2,6 +2,7 @@ import time
 
 from ai.inference.motor_policy import NoCommand
 from tools.decisions.pan_command import (
+    position_tick,
     tracking_actuator,
     verified_pan_tick,
 )
@@ -14,6 +15,12 @@ class LivePanTracking(TrackingReplay):
         if not self.operator_goal:
             raise ValueError("Live pan tracking requires an operator goal")
         self.actuator = tracking_actuator(config, self.question.joint_name)
+        self.joint = next(
+            j
+            for j in self.settings.policy.requirements.joints
+            if j.name == self.question.joint_name
+        )
+        self._previous_delta = 0.0
         self.now = time.monotonic_ns
         self._request = None
         self._next_sample_ns = 0
@@ -24,6 +31,19 @@ class LivePanTracking(TrackingReplay):
         if self.goal_revision != revision:
             self._request = None
             self._next_sample_ns = 0
+            self._previous_delta = 0.0
+
+    def record(self, event):
+        super().record(event)
+        if event.phase == "result":
+            row = self.rows[event.request_id.sequence]
+            if row.get("goal_revision") == self.goal_revision:
+                self._request = None
+                self._previous_delta = (
+                    row.get("pan_delta_rad", 0.0)
+                    if row["outcome"] == "command"
+                    else 0.0
+                )
 
     def sample_frame(self, session, generation, packet):
         now = self.now()
@@ -31,7 +51,7 @@ class LivePanTracking(TrackingReplay):
             return False
         self._request = super().frame(session, generation, packet)
         if self._request is not None:
-            self._next_sample_ns = now + 500_000_000
+            self._next_sample_ns = now + self.sample_period_ns
         return True
 
     def pan_tick(self, result, latest_feedback):
@@ -45,7 +65,7 @@ class LivePanTracking(TrackingReplay):
         ):
             return None
         latest = latest_feedback()
-        return verified_pan_tick(
+        tick = verified_pan_tick(
             self.settings,
             self.actuator,
             request,
@@ -53,3 +73,18 @@ class LivePanTracking(TrackingReplay):
             latest,
             self.now(),
         )
+        if tick is None or self.single_step:
+            return tick
+        delta, reversing = self.pan_step(
+            result.outcome.position - latest.value, self._previous_delta
+        )
+        target = latest.value + delta
+        if reversing:
+            tick = position_tick(
+                self.actuator, self.joint, self.question.tracking.calibration, target
+            )
+        if tick is not None:
+            self.rows[request.id.sequence].update(
+                pan_target_rad=target, pan_delta_rad=delta
+            )
+        return tick
