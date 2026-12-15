@@ -72,6 +72,12 @@ class TrackingReplay(PanTracking):
         self.now = lambda: self.clock.now
         self.next_event_ns = math.inf
         self.replies = {}
+        self._input_ended = False
+
+    def set_goal(self, goal, **kwargs):
+        if goal is not None and self._input_ended:
+            raise ValueError("Replay input has ended")
+        super().set_goal(goal, **kwargs)
 
     def record(self, event):
         super().record(event)
@@ -143,7 +149,6 @@ class TrackingReplay(PanTracking):
                 )
             )
             playback_origin = time.monotonic_ns()
-            seen = {}
             previous = start_ns
             async for event in _events(self.trace["events"]):
                 kind = event["kind"]
@@ -172,14 +177,7 @@ class TrackingReplay(PanTracking):
                     ]
                     if meta.source_instance_id != source:
                         raise ValueError(f"Unexpected {kind} source")
-                    if meta.discontinuity and seen.get(kind) != meta.sequence:
-                        session.cancel_pending()
-                        self.segment_start_ns = max(
-                            self.segment_start_ns, meta.host_receipt_steady_ns
-                        )
-                        self.latest = self.joint_record = None
-                        self.awaiting_feedback.clear()
-                    seen[kind] = meta.sequence
+                    self.check_segment(kind, meta)
                     if kind == "position":
                         if meta.host_receipt_steady_ns >= self.segment_start_ns:
                             self.position(packet)
@@ -215,6 +213,7 @@ class TrackingReplay(PanTracking):
                     raise ValueError(f"Unknown replay event: {kind}")
                 if scripted:
                     await self.settle()
+            self._input_ended = True
             self.next_event_ns = math.inf
             while self.pending and not scripted:
                 self.changed.clear()

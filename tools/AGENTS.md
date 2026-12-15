@@ -165,16 +165,18 @@ bazel-bin/tools/decisions/hardware_demo --config "$preset" \
   --goal "Keep the blue mug centered."
 ```
 
-The demo waits up to six seconds for fresh packets on one host clock, a
-single publisher per input, and a single command subscriber on the selected
-board. ROS graph checks detect conflicting endpoints and cannot authenticate
-devices. The [ROS client](decisions/ros_pan.py) uses the preset’s position
-topic and actuator name for the board’s enable, recover and stop services.
+The demo waits up to six seconds for fresh packets from the local Linux boot
+clock and one publisher per input. The encoder publisher and sole command
+subscriber must belong to the selected board node. ROS graph checks detect
+conflicting endpoints and cannot authenticate devices. The
+[ROS client](decisions/ros_pan.py) requires the board’s enable, disable and
+stop services. Rebuild both binaries together. Normal steps use disable.
+The bridge never requests recovery after a latched stop or fault.
 The board owns the serial bus and the camera node owns image capture.
 
 The duration starts after discovery and includes routing. The demo ends on
 goal completion, timeout, Ctrl+C or endpoint loss. It continues spinning ROS
-during shutdown for stop acknowledgments. Discovery and the run limit use
+during shutdown for disable or stop acknowledgments. Discovery and the run limit use
 local monotonic time so paused RobotTime cannot extend them. A successful
 run prints the routing receipt followed by frame results as JSON Lines.
 Stop the board and camera nodes separately after the run.
@@ -185,11 +187,15 @@ encoder reading for the final motion check. Invalid or unpaired frames do
 not consume a 500 ms request slot. The hardware preset uses JPEG quality 90
 at camera resolution. Color measurements use the original pixels.
 
-One inference and one pan can be active at once. The bridge rechecks the
-goal, feedback and deadline after enable. A command received while a previous
-pan is still running is discarded. Each published step waits asynchronously
-for feedback within six native ticks and requests a stop on arrival, goal
-change, failure or cancellation. The 920 ms arrival timeout and 600 ms ROS
+One inference and one pan can be active at once. After enable the bridge
+requires a new encoder receipt later than the enable acknowledgment. It
+rechecks the goal, target and original deadline before publishing. A camera
+or encoder discontinuity cancels pending work, invalidates the cached pair
+and ends the current step. Tracking can resume on a fresh pair. A command
+received while a previous pan is still running is discarded. Each published
+step waits asynchronously for feedback within six native ticks. Arrival,
+goal change and cancellation disable the actuator. A motion failure requests
+a latched stop. The 920 ms arrival timeout and 600 ms ROS
 service waits use local monotonic elapsed time so they remain bounded when
 RobotTime pauses. A failed stop requires operator intervention. Receipts
 distinguish publication, arrival, cancellation and rejection. The command
@@ -203,8 +209,11 @@ Completion and requests for clarification release it.
 ## Simulated pan bus
 
 Run `bazel test //tools/decisions:pan_bus_test` in a dev shell to exercise the
-Decisions adapter, ROS actuator subscriber and STS3215 driver through a fresh
-pseudo-terminal. The test supplies synthetic frames and scripted step, hold and completion replies. It uses a five-second model deadline for CI scheduling.
+Decisions adapter, ROS board node, standalone actuator subscriber and
+STS3215 driver through a fresh pseudo-terminal. The board test exercises
+normal disable, re-enable and rejection after a separate board emergency stop.
+The test supplies synthetic frames and scripted step, hold and completion
+replies. It uses a five-second model deadline for CI scheduling.
 Serial packets are checked on the simulated bus. A startup regression starts
 with torque off, 1,812 measured ticks, a stored goal of zero and servo limits
 of 655–3,269. The ROS enable must first hold at 1,812. A single jog commands

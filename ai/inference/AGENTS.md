@@ -27,7 +27,11 @@ manager to `GoalController`. The controller opens it on demand, starts one
 `activate(Goal(...))` for a goal, `observe()` for the next observation,
 `feedback()` for state, revision and outcome, and `stop()` to clear a goal.
 The skill owns its revision and must invalidate pending actions on retarget
-or stop. Await `close()` to cancel the task and release the context.
+or stop. A worker that fails during startup propagates its error to the
+caller. A new goal waits for an exiting skill to release its context. Await
+`close()` to cancel the task and release the context even if resetting the
+goal fails. A normal end of input preserves completion or clarification in
+feedback. A failure takes precedence over both outcomes.
 For asynchronous planning, capture `stop_generation` before requesting a
 decision and discard a proposed goal if it changed while awaiting the agent.
 A caller can use feedback for its next decision without MCP or a model SDK.
@@ -141,7 +145,9 @@ For a question with `tracking` limits, supply a synchronous `latest_feedback`
 reader on the session's event loop. The policy checks the skew of the original
 samples and reads the current joint sample after a choice succeeds. A step uses
 that position only while its source, sequence, unit, receipt age and resulting
-joint target satisfy the preset. Missing feedback suppresses motion.
+joint target satisfy the preset. Missing feedback suppresses motion. Hold,
+completion and clarification also require fresh, consistent feedback before
+the skill may end or pause a goal.
 `max_displacement_rad` bounds movement between capture and reply. Zero
 requires unchanged feedback. Only `MODE_SIMULATION` without a `robot` block
 may omit the field to accept any displacement during inference.

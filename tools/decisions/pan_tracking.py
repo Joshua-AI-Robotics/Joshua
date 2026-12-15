@@ -152,6 +152,8 @@ class PanTracking:
         self.goal_since_ns = trace["start_ns"]
         self.session = None
         self.segment_start_ns = trace["start_ns"]
+        self._last_sequences = {}
+        self.segment = 0
         self.latest = None
         self.joint_record = None
         self.observation_waiter = None
@@ -256,6 +258,19 @@ class PanTracking:
         self.goal_context = context
         self.goal_origin_rad = None
         self.goal_revision += 1
+
+    def check_segment(self, kind, meta):
+        previous = self._last_sequences.get(kind)
+        self._last_sequences[kind] = meta.sequence
+        if meta.discontinuity and previous != meta.sequence:
+            self.segment += 1
+            self.segment_start_ns = max(
+                self.segment_start_ns, meta.host_receipt_steady_ns
+            )
+            if self.session is not None:
+                self.session.cancel_pending()
+            self.latest = self.joint_record = None
+            self.awaiting_feedback.clear()
 
     def position(self, packet):
         meta = packet.sample_metadata
@@ -443,8 +458,7 @@ class PanTracking:
                     NoCommand.CLARIFICATION_REQUIRED,
                 )
                 stepped = self.single_step and (
-                    not isinstance(outcome, NoCommand)
-                    or outcome == NoCommand.NO_COMMAND
+                    row["outcome"] == "command" or outcome == NoCommand.NO_COMMAND
                 )
                 if ended or stepped:
                     self.set_goal(None)

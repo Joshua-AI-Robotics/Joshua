@@ -130,8 +130,44 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "clock"):
             tracker.position(position)
 
+    def test_gap_cancels_inference_and_resumes_on_a_fresh_pair(self):
+        tracker = LivePanBridge(self.config, self.trace, Mock())
+        tracker.session = session = Mock()
+        tracker.generation = 1
+        position, frame = [
+            json_format.ParseDict(event["packet"], PerceptionPacket())
+            for event in self.trace["events"][:2]
+        ]
+        position.position.position = 0
+        tracker.now = lambda: frame.sample_metadata.host_receipt_steady_ns
+        self.assertIsNone(tracker.latest)
+        tracker.position(position)
+        self.assertTrue(tracker.receive_frame(frame))
+        session.cancel_pending.side_effect = tracker.pending.clear
+        frame.sample_metadata.discontinuity = True
+        frame.sample_metadata.sequence += 1
+        frame.sample_metadata.host_receipt_steady_ns += 10_000_000
+        self.assertFalse(tracker.receive_frame(frame))
+        session.cancel_pending.assert_called_once()
+        self.assertIsNone(tracker.latest)
+        tracker.position(position)
+        self.assertIsNone(tracker.latest)
+        position.sample_metadata.sequence += 1
+        position.sample_metadata.host_receipt_steady_ns = tracker.now()
+        tracker.position(position)
+        self.assertTrue(tracker.receive_frame(frame))
+        session.cancel_pending.assert_called_once()
+        self.assertEqual(session.submit.call_args.args[0].measured.id.sequence, 2)
+
     async def test_stop_or_expiry_during_enable_prevents_publication(self):
-        for reason in ("stop", "expire", "moved"):
+        for reason in (
+            "stop",
+            "expire",
+            "moved",
+            "stalled",
+            "encoder_gap",
+            "camera_gap",
+        ):
             with self.subTest(reason=reason):
                 entered = asyncio.Event()
                 release = asyncio.Event()
@@ -141,7 +177,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                     entered.set()
                     await release.wait()
 
-                motor = Mock(enable=enable, stop=AsyncMock(side_effect=stopped.set))
+                motor = Mock(enable=enable, disable=AsyncMock(side_effect=stopped.set))
                 tracker = LivePanBridge(self.config, self.trace, motor)
                 clock = ReplayClock()
                 tracker.now = lambda: clock.now
@@ -180,14 +216,30 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                             tracker.set_goal(None)
                         elif reason == "expire":
                             clock.advance(tracker.now() + 500_000_000)
-                        else:
+                        elif reason == "camera_gap":
+                            frame.sample_metadata.sequence += 1
+                            frame.sample_metadata.discontinuity = True
+                            self.assertFalse(tracker.receive_frame(frame))
+                            self.assertIsNone(tracker.latest)
+                        elif reason == "encoder_gap":
                             position.sample_metadata.sequence += 1
-                            position.position.position = 0.1
+                            position.sample_metadata.discontinuity = True
                             tracker.position(position)
                         release.set()
+                        if reason in ("moved", "camera_gap", "encoder_gap"):
+                            await asyncio.sleep(0)
+                            clock.advance(tracker.now() + 1_000_000)
+                            position.sample_metadata.sequence += 1
+                            position.sample_metadata.host_receipt_steady_ns = (
+                                tracker.now()
+                            )
+                            position.sample_metadata.discontinuity = False
+                            if reason == "moved":
+                                position.position.position = 0.1
+                            tracker.position(position)
                         await asyncio.wait_for(stopped.wait(), 2)
                         motor.publish.assert_not_called()
-                        motor.stop.assert_awaited_once()
+                        motor.disable.assert_awaited_once()
                         self.assertIsNone(tracker.rows[1]["command_rad"])
                     finally:
                         task.cancel()

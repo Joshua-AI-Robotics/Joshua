@@ -60,6 +60,26 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(replay.goal)
                 self.assertEqual(replay.last_goal_outcome, reason)
 
+    async def test_stale_tracking_feedback_cannot_finish_or_pause_a_goal(self):
+        for label in ("finished", "ask_operator", "hold"):
+            with self.subTest(label=label):
+                config, trace = self.inputs("hardware")
+                trace["events"] = trace["events"][:4]
+                trace["events"][0]["packet"]["position"]["position"] = 0.0
+                trace["events"][2]["packet"]["position"]["position"] = 0.04
+                answer = trace["events"][3]["answer"]
+                answer["choice"] = label
+                for item in answer["probabilities"]:
+                    item["probability"] = float(item["value"] == label)
+                replay = TrackingReplay(config, trace)
+                replay.set_goal(trace["goal"], single_step=label == "hold")
+                (row,) = await replay.run()
+                self.assertEqual(row["outcome"], "feedback_moved")
+                self.assertEqual(replay.goal, trace["goal"])
+                self.assertIsNone(replay.last_goal_outcome)
+                with self.assertRaisesRegex(ValueError, "input has ended"):
+                    replay.set_goal("New goal")
+
     async def test_timed_playback_uses_provider_answer_and_newest_feedback(self):
         config, trace = self.inputs()
         settings = config.ai.models.single_models[0].decisions_config

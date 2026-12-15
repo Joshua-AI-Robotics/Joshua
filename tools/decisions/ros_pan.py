@@ -4,33 +4,42 @@ from tools.decisions.sample_validation import tracking_topics
 
 
 class RosPanMotor:
-    def __init__(self, node, topic, service_prefix):
+    def __init__(self, node, topic, service_prefix, *, feedback_topic=None):
         from std_msgs.msg import Float32
         from std_srvs.srv import Trigger
 
         self._node = node
+        self._feedback_topic = feedback_topic
         self._board, _ = service_prefix.rsplit("/", 1)
         self._message = Float32
         self._request = Trigger.Request
         self._publisher = node.create_publisher(Float32, topic, 1)
         self._enable = node.create_client(Trigger, f"{service_prefix}/enable")
-        self._recover = node.create_client(Trigger, f"{service_prefix}/recover")
+        self._disable = node.create_client(Trigger, f"{service_prefix}/disable")
         self._stop = node.create_client(Trigger, f"{service_prefix}/stop")
-        self._stopped = False
+
+    def _on_board(self, endpoints):
+        if len(endpoints) != 1:
+            return False
+        (endpoint,) = endpoints
+        return (
+            f"{endpoint.node_namespace.rstrip('/')}/{endpoint.node_name}" == self._board
+        )
 
     def ready(self):
+        if self._feedback_topic is not None and not self._on_board(
+            self._node.get_publishers_info_by_topic(self._feedback_topic)
+        ):
+            return False
         topic = self._publisher.topic_name
         subscribers = self._node.get_subscriptions_info_by_topic(topic)
-        if len(subscribers) != 1 or self._node.count_publishers(topic) != 1:
-            return False
-        (endpoint,) = subscribers
-        name = f"{endpoint.node_namespace.rstrip('/')}/{endpoint.node_name}"
         return (
-            name == self._board
+            self._on_board(subscribers)
+            and self._node.count_publishers(topic) == 1
             and self._publisher.get_subscription_count() == 1
             and all(
                 client.service_is_ready()
-                for client in (self._enable, self._recover, self._stop)
+                for client in (self._enable, self._disable, self._stop)
             )
         )
 
@@ -53,9 +62,6 @@ class RosPanMotor:
     async def enable(self):
         if not self.ready():
             raise RuntimeError("Pan endpoint unavailable or ambiguous")
-        if self._stopped:
-            await self._call(self._recover)
-            self._stopped = False
         await self._call(self._enable)
 
     def publish(self, tick):
@@ -63,9 +69,15 @@ class RosPanMotor:
             raise RuntimeError("Pan endpoint unavailable or ambiguous")
         self._publisher.publish(self._message(data=float(tick)))
 
+    async def disable(self):
+        try:
+            await self._call(self._disable)
+        except Exception:
+            await self.stop()
+            raise
+
     async def stop(self):
         await self._call(self._stop)
-        self._stopped = True
 
 
 def subscribe_pan_inputs(node, config, receive_frame, position):

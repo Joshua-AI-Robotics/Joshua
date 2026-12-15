@@ -22,18 +22,19 @@ class LivePanTracking(PanTracking):
             for j in self.settings.policy.requirements.joints
             if j.name == self.question.joint_name
         )
-        self._previous_delta = 0.0
         self._history = deque(maxlen=256)
+        self._reset_motion()
+
+    def _reset_motion(self):
         self._request = None
         self._next_sample_ns = 0
+        self._previous_delta = 0.0
 
     def set_goal(self, goal, **kwargs):
         revision = self.goal_revision
         super().set_goal(goal, **kwargs)
         if self.goal_revision != revision:
-            self._request = None
-            self._next_sample_ns = 0
-            self._previous_delta = 0.0
+            self._reset_motion()
 
     def record(self, event):
         super().record(event)
@@ -47,12 +48,22 @@ class LivePanTracking(PanTracking):
                     else 0.0
                 )
 
+    def check_segment(self, kind, meta):
+        segment = self.segment
+        super().check_segment(kind, meta)
+        if segment != self.segment:
+            self._history.clear()
+            self._reset_motion()
+
     def position(self, packet):
         validate_sample(packet, "position", self.question.joint_name)
         meta = packet.sample_metadata
         require_same_clock(self.trace["host_clock_id"], meta.host_clock_id)
         if meta.source_instance_id != self.trace["joint_source"]:
             raise ValueError("Encoder source changed during tracking")
+        self.check_segment("position", meta)
+        if meta.host_receipt_steady_ns < self.segment_start_ns:
+            return
         previous = self.joint_record
         super().position(packet)
         if self.joint_record is previous:
@@ -65,14 +76,18 @@ class LivePanTracking(PanTracking):
             self._history.popleft()
 
     def sample_frame(self, session, generation, packet):
-        now = self.now()
-        if self.pending or now < self._next_sample_ns or self.latest is None:
-            return False
         validate_sample(packet, "image", self.input_name)
         meta = packet.sample_metadata
         require_same_clock(self.trace["host_clock_id"], meta.host_clock_id)
         if meta.source_instance_id != self.trace["camera_source"]:
             raise ValueError("Camera source changed during tracking")
+        self.check_segment("frame", meta)
+        if not self.goal:
+            self.offer_observation(packet)
+            return False
+        now = self.now()
+        if self.pending or now < self._next_sample_ns or self.latest is None:
+            return False
         stamp = meta.host_receipt_steady_ns
         age = self.settings.max_receipt_age_ms * 1_000_000
         if not meta.measurement_valid or not 0 <= now - stamp < age:
@@ -153,10 +168,11 @@ class LivePanBridge(LivePanTracking):
     def receive_frame(self, packet):
         if self.session is None:
             return False
-        if not self.goal:
-            self.offer_observation(packet)
-            return False
-        return self.sample_frame(self.session, self.generation, packet)
+        segment = self.segment
+        accepted = self.sample_frame(self.session, self.generation, packet)
+        if self.segment != segment:
+            self._feedback.set()
+        return accepted
 
     def dispatch(self, result):
         row = self.rows[result.request_id.sequence]
@@ -170,9 +186,25 @@ class LivePanBridge(LivePanTracking):
             return
         super().record(event)
 
-    async def _arrival(self, row, tick, revision):
+    async def _confirm_position(self, result, tick):
+        enabled_ns = self.now()
+        self.rows[result.request_id.sequence]["enabled_ns"] = enabled_ns
+        while self._request is not None and self._request.id == result.request_id:
+            remaining = result.expires_monotonic_ns - self.now()
+            if remaining <= 0 or self.latest is None:
+                return False
+            if self.latest.received_monotonic_ns > enabled_ns:
+                return self.pan_tick(result, self.completion_feedback) == tick
+            self._feedback.clear()
+            try:
+                await asyncio.wait_for(self._feedback.wait(), remaining / 1e9)
+            except asyncio.TimeoutError:
+                return False
+        return False
+
+    async def _arrival(self, row, tick, revision, segment):
         cal = self.question.tracking.calibration
-        while revision == self.goal_revision:
+        while revision == self.goal_revision and segment == self.segment:
             self._feedback.clear()
             sample = self.latest
             if (
@@ -201,6 +233,7 @@ class LivePanBridge(LivePanTracking):
         revision = row["goal_revision"]
         row["motor_status"] = "rejected"
         armed = False
+        segment = self.segment
         try:
             tick = self.pan_tick(result, self.completion_feedback)
             if tick is None or revision != self.goal_revision:
@@ -208,8 +241,9 @@ class LivePanBridge(LivePanTracking):
             armed = True
             await self.motor.enable()
             if (
-                revision != self.goal_revision
-                or self.pan_tick(result, self.completion_feedback) != tick
+                not await self._confirm_position(result, tick)
+                or revision != self.goal_revision
+                or segment != self.segment
                 or self.now() >= result.expires_monotonic_ns
             ):
                 return
@@ -227,7 +261,7 @@ class LivePanBridge(LivePanTracking):
             )
             if not self.single_step:
                 super().record(event)
-            await asyncio.wait_for(self._arrival(row, tick, revision), 0.92)
+            await asyncio.wait_for(self._arrival(row, tick, revision, segment), 0.92)
         except asyncio.CancelledError:
             row["motor_status"] = "cancelled"
             raise
@@ -237,7 +271,12 @@ class LivePanBridge(LivePanTracking):
         finally:
             try:
                 if armed:
-                    stop = asyncio.create_task(self.motor.stop())
+                    release = (
+                        self.motor.stop
+                        if row["motor_status"] == "failed"
+                        else self.motor.disable
+                    )
+                    stop = asyncio.create_task(release())
                     try:
                         await asyncio.shield(stop)
                     except asyncio.CancelledError:

@@ -29,6 +29,7 @@ class GoalController:
         self.closing = False
         self._stopped = False
         self._cancellations = 0
+        self._reset_error = None
 
     @property
     def stop_generation(self):
@@ -36,31 +37,58 @@ class GoalController:
 
     def stop(self):
         self._cancellations += 1
+        if self.session is not None and self._reset_error is None:
+            try:
+                self.session.set_goal(None)
+            except BaseException as error:
+                self._reset_error = error
+                self._cancel_worker()
+                raise
         self._stopped = True
-        if self.session is not None:
-            self.session.set_goal(None)
+
+    def _cancel_worker(self):
+        if self.task is not None and not self.closing:
+            self.closing = True
+            self.task.cancel()
+
+    @property
+    def failure(self):
+        if self._reset_error is not None:
+            return self._reset_error
+        task = self.task
+        if task is not None and task.done() and not task.cancelled():
+            return task.exception()
+        return None
 
     def feedback(self) -> GoalFeedback:
         session = self.session
         revision = session.goal_revision if session is not None else 0
         outcome = session.last_goal_outcome if session is not None else None
         task = self.task
-        if task is not None and task.done() and not task.cancelled():
-            error = task.exception()
-            if self._stopped and isinstance(error, asyncio.TimeoutError):
+        error = self.failure
+        if error is not None:
+            if (
+                self._stopped
+                and isinstance(error, asyncio.TimeoutError)
+                and self._reset_error is None
+            ):
                 state = "cancelled"
             else:
-                state = "failed" if error is not None else "closed"
-        elif self.closing or self._stopped or (task is not None and task.cancelled()):
+                state = "failed"
+        elif task is not None and task.cancelled():
+            state = "cancelled"
+        elif outcome == "clarification_required":
+            state = "clarification_required"
+        elif outcome == "goal_complete":
+            state = "completed"
+        elif task is not None and task.done():
+            state = "closed"
+        elif self.closing or self._stopped:
             state = "cancelled"
         elif session is None:
             state = "opening" if task is not None else "idle"
         elif session.goal:
             state = "active"
-        elif outcome == "clarification_required":
-            state = "clarification_required"
-        elif outcome == "goal_complete":
-            state = "completed"
         else:
             state = "idle"
         return GoalFeedback(
@@ -115,6 +143,7 @@ class GoalController:
             if self.task is not None and not self.task.cancelled():
                 self.task.exception()
             self.session = None
+            self._reset_error = None
             self.closing = False
             ready = asyncio.get_running_loop().create_future()
             task = self.task = asyncio.create_task(
@@ -122,11 +151,14 @@ class GoalController:
             )
             try:
                 await asyncio.wait((task, ready), return_when=asyncio.FIRST_COMPLETED)
+                if self.closing and not task.done():
+                    await asyncio.shield(task)
             except asyncio.CancelledError:
                 await self.close()
                 raise
-            if not ready.done():
+            if task.done():
                 task.result()
+            if not ready.done():
                 raise ValueError("The observation source closed before admission")
             return ready.result()
 
@@ -139,13 +171,15 @@ class GoalController:
             result = admit(skill)
             self.session = skill
             ready.set_result(result)
-            return await skill.run(client)
+            try:
+                return await skill.run(client)
+            finally:
+                self.closing = True
 
     async def close(self):
-        self.stop()
-        task = self.task
-        if task is not None:
-            if not self.closing:
-                self.closing = True
-                task.cancel()
-            await asyncio.shield(asyncio.gather(task, return_exceptions=True))
+        try:
+            self.stop()
+        finally:
+            self._cancel_worker()
+            if self.task is not None:
+                await asyncio.shield(asyncio.gather(self.task, return_exceptions=True))

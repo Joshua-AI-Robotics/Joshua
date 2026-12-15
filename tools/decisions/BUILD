@@ -120,6 +120,7 @@ py_test(
         "//ai/models/decisions:model.textproto",
         "//config/config_preset:config_presets",
         "//ros2:actuator_subscriber",
+        "//ros2:board_pubsub",
     ],
     deps = [
         ":hardware_demo",

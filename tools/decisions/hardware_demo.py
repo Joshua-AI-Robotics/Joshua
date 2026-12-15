@@ -22,6 +22,13 @@ from tools.mcp.decisions_chat_router import DecisionsRequests
 from tools.mcp.goal_chat import GoalChat
 
 
+def local_receipt_clock():
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    if not boot:
+        raise ValueError("Missing local boot clock")
+    return "linux-monotonic:" + boot
+
+
 def pan_endpoint(config, board_node):
     if config.general.operation_mode != General.MODE_TEST or config.HasField(
         "simulation"
@@ -45,13 +52,15 @@ def pan_endpoint(config, board_node):
 async def connect_pan(node, config, board_node, stop):
     import rclpy
 
-    motor = RosPanMotor(node, *pan_endpoint(config, board_node))
+    clock = local_receipt_clock()
+    endpoint = pan_endpoint(config, board_node)
     bridge = None
     samples = {}
 
     def receive(kind, packet):
         if bridge is None:
             validate_sample(packet, kind, kind)
+            require_same_clock(clock, packet.sample_metadata.host_clock_id)
             samples[kind] = packet
         elif kind == "image":
             bridge.receive_frame(packet)
@@ -62,10 +71,11 @@ async def connect_pan(node, config, board_node, stop):
         node, config, lambda p: receive("image", p), lambda p: receive("position", p)
     )
 
+    camera, encoder = inputs
+    motor = RosPanMotor(node, *endpoint, feedback_topic=encoder.topic_name)
+
     def ready():
-        return motor.ready() and all(
-            node.count_publishers(s.topic_name) == 1 for s in inputs
-        )
+        return motor.ready() and node.count_publishers(camera.topic_name) == 1
 
     age = (
         config.ai.models.single_models[0].decisions_config.max_receipt_age_ms
@@ -88,13 +98,12 @@ async def connect_pan(node, config, board_node, stop):
         ):
             frame = samples["image"].sample_metadata
             joint = samples["position"].sample_metadata
-            require_same_clock(frame.host_clock_id, joint.host_clock_id)
             trace = dict(
                 run=uuid.uuid4().hex,
                 start_ns=now,
                 camera_source=frame.source_instance_id,
                 joint_source=joint.source_instance_id,
-                host_clock_id=joint.host_clock_id,
+                host_clock_id=clock,
             )
             bridge = LivePanBridge(config, trace, motor)
             bridge.position(samples["position"])
@@ -127,16 +136,18 @@ async def run_hardware(node, config, board_node, api, goal, duration, stop):
                     break
             await asyncio.sleep(0.001)
     finally:
-        goals.stop()
-        turn.cancel()
-        for sub in inputs:
-            node.destroy_subscription(sub)
-        shutdown = asyncio.create_task(goals.close())
-        while not shutdown.done():
-            rclpy.spin_once(node, timeout_sec=0)
-            await asyncio.sleep(0.001)
-        await shutdown
-        await asyncio.gather(turn, return_exceptions=True)
+        try:
+            goals.stop()
+        finally:
+            turn.cancel()
+            for sub in inputs:
+                node.destroy_subscription(sub)
+            shutdown = asyncio.create_task(goals.close())
+            while not shutdown.done():
+                rclpy.spin_once(node, timeout_sec=0)
+                await asyncio.sleep(0.001)
+            await shutdown
+            await asyncio.gather(turn, return_exceptions=True)
         if goals.task is not None and not goals.task.cancelled():
             goals.task.result()
     if turn.cancelled():

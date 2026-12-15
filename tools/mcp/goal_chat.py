@@ -28,13 +28,17 @@ class GoalChat(GoalController):
         feedback = self.feedback()
         if feedback.state == "failed":
             report["outcome"] = "failed"
-            return f"Observation source failed: {self.task.exception()}"
+            return f"Observation source failed: {self.failure}"
         if self.session is not None:
             report["last_result"] = next(
                 (
                     copy.deepcopy(row)
                     for row in reversed(self.session.rows.values())
                     if "outcome" in row
+                    and (
+                        feedback.state not in {"completed", "clarification_required"}
+                        or row["outcome"] == feedback.outcome
+                    )
                 ),
                 None,
             )

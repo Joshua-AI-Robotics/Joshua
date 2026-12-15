@@ -464,6 +464,33 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             [*expected, "Answer this first."],
         )
 
+    async def test_replay_preserves_terminal_outcome_after_inactive_frames(self):
+        root = repo_root()
+        config = load_tracking_config(
+            root / "config/config_preset/example/decisions_tracking_simulation.pbtxt"
+        )
+        for label, outcome, reply in (
+            ("finished", "goal_complete", "Goal completed."),
+            ("ask_operator", "clarification_required", "Please clarify"),
+        ):
+            trace = json.loads(
+                (root / "tools/decisions/tracking_trace.json").read_text()
+            )
+            trace["events"] = trace["events"][:5]
+            answer = trace["events"][3]["answer"]
+            answer["choice"] = label
+            for item in answer["probabilities"]:
+                item["probability"] = float(item["value"] == label)
+            replay = TrackingReplay(config, trace)
+            goals = GoalChat(lambda: nullcontext(replay), config)
+            await goals.start_goal(trace["goal"], {}, None, lambda: True)
+            rows = await asyncio.wait_for(goals.task, 2)
+            self.assertEqual(rows[-1]["outcome"], "inactive")
+            report = {}
+            self.assertIn(reply, goals.status(report))
+            self.assertEqual(report["last_result"]["outcome"], outcome)
+            await goals.close()
+
     async def test_read_camera_and_joint_without_activating_motion(self):
         trace = json.loads(
             (repo_root() / "tools/decisions/tracking_trace.json").read_text()

@@ -273,12 +273,6 @@ def map_answer(
     choice = next((c for c in question.choices if c.label == answer.label), None)
     if choice is None:
         return NoCommand.UNKNOWN_CHOICE
-    if choice.HasField("no_command"):
-        if choice.no_command.goal_effect == MotorPolicy.NoCommand.COMPLETE_GOAL:
-            return NoCommand.GOAL_COMPLETE
-        if choice.no_command.goal_effect == MotorPolicy.NoCommand.ASK_OPERATOR:
-            return NoCommand.CLARIFICATION_REQUIRED
-        return NoCommand.NO_COMMAND
     joint = next(j for j in policy.requirements.joints if j.name == question.joint_name)
     measured = request.measured
     if question.HasField("tracking"):
@@ -314,6 +308,12 @@ def map_answer(
         ):
             return NoCommand.FEEDBACK_MOVED
         measured = latest
+    if choice.HasField("no_command"):
+        if choice.no_command.goal_effect == MotorPolicy.NoCommand.COMPLETE_GOAL:
+            return NoCommand.GOAL_COMPLETE
+        if choice.no_command.goal_effect == MotorPolicy.NoCommand.ASK_OPERATOR:
+            return NoCommand.CLARIFICATION_REQUIRED
+        return NoCommand.NO_COMMAND
     if choice.HasField("position_delta"):
         target = measured.value + choice.position_delta
     else:

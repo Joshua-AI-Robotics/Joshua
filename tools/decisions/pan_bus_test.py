@@ -29,14 +29,20 @@ from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
-from tools.decisions.hardware_demo import pan_endpoint, run_hardware
+from tools.decisions.hardware_demo import (
+    local_receipt_clock,
+    pan_endpoint,
+    run_hardware,
+)
 from tools.decisions.live_pan_tracking import LivePanBridge
 from tools.decisions.pan_command import verified_pan_tick
 from tools.decisions.ros_pan import RosPanMotor, subscribe_pan_inputs
 from tools.decisions.sts_bus_fixture import SimulatedSts
 
 
-class PanBusTest(unittest.IsolatedAsyncioTestCase):
+class PanBusFixture(unittest.IsolatedAsyncioTestCase):
+    board_node = False
+
     async def asyncSetUp(self):
         self.root = Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"]
         self.config = text_format.Parse(
@@ -56,13 +62,28 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         node_name = "pan_trial_" + secrets.token_hex(6)
-        topic = f"/{node_name}/pan/position"
-        bus_config = text_format.Parse(
-            (self.root / "tools/decisions/testdata/pan_bus.pbtxt").read_text(),
-            Config(),
-        )
+        topic = "/pan/position" if self.board_node else f"/{node_name}/pan/position"
+        if self.board_node:
+            bus_config = self.config
+            bindings = model.node.subscriptions
+            for sensor, sub in zip(
+                bus_config.robot.perceptions.single_perceptions, bindings
+            ):
+                sub.topic = f"/{node_name}/pan" + sub.topic
+                sensor.node.publishers[0].topic = sub.topic
+            bus_config.robot.actions.single_actions[0].node.subscriptions[
+                0
+            ].topic = topic
+            executable = "ros2/board_pubsub"
+        else:
+            bus_config = text_format.Parse(
+                (self.root / "tools/decisions/testdata/pan_bus.pbtxt").read_text(),
+                Config(),
+            )
+            executable = "ros2/actuator_subscriber"
         bus_config.robot.boards[0].comm.serial_config.port = self.bus.port
-        self.actuator = bus_config.robot.actions.single_actions[0].actuator
+        action = bus_config.robot.actions.single_actions[0]
+        self.actuator = action.actuator
         self.actuator.sts3215_config.move_speed = (
             self.config.robot.actions.single_actions[
                 0
@@ -97,9 +118,9 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         self.stop = self.node.create_client(Trigger, f"/{node_name}/pan/stop")
         self.process = subprocess.Popen(
             [
-                self.root / "ros2/actuator_subscriber",
+                self.root / executable,
                 node_name,
-                "1",
+                str(action.node.id),
                 path,
                 "--ros-args",
                 "-r",
@@ -259,19 +280,23 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         from std_msgs.msg import UInt8MultiArray
 
         bindings = self.config.ai.models.single_models[0].node.subscriptions
-        for sub in bindings:
-            sub.topic = self.prefix + sub.topic
-        camera, encoder = [
-            self.node.create_publisher(UInt8MultiArray, sub.topic, 5)
-            for sub in bindings
-        ]
+        if not self.board_node:
+            for sub in bindings:
+                sub.topic = self.prefix + sub.topic
+        camera = self.node.create_publisher(UInt8MultiArray, bindings[0].topic, 5)
+        encoder = (
+            None
+            if self.board_node
+            else self.node.create_publisher(UInt8MultiArray, bindings[1].topic, 5)
+        )
+        clock = local_receipt_clock() if self.board_node else "fixture"
 
         def sample(sequence, frame=False):
             packet = PerceptionPacket()
             meta = packet.sample_metadata
             meta.sequence = sequence
             meta.host_receipt_steady_ns = time.monotonic_ns()
-            meta.host_clock_id = "fixture"
+            meta.host_clock_id = clock
             meta.measurement_valid = True
             if frame:
                 meta.source_instance_id = "camera"
@@ -287,6 +312,10 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
             encoder.publish(UInt8MultiArray(data=packet.SerializeToString()))
 
         return camera, encoder, sample
+
+
+class HardwareDemoTest(PanBusFixture):
+    board_node = True
 
     def test_hardware_demo_requires_opt_in_and_hold(self):
         command = [
@@ -333,9 +362,6 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
 
     async def run_demo(self, choice, interrupt=False):
         self.node.destroy_publisher(self.pub)
-        self.config.robot.actions.single_actions[0].node.subscriptions[
-            0
-        ].topic = self.topic
         _, _, sample = self.sensor_publishers()
         self.choice = choice
         async with AsyncOpenAI(
@@ -361,7 +387,6 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
                         return await task
                     if interrupt and self.bus.goal == 1983:
                         break
-                    sample(seq)
                     sample(seq, True)
                     await asyncio.sleep(0.01)
                 self.assertEqual(self.bus.goal, 1983)
@@ -372,6 +397,87 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+    async def test_wrong_feedback_publisher_is_rejected(self):
+        self.node.destroy_publisher(self.pub)
+        camera, _, _ = self.sensor_publishers()
+        motor = RosPanMotor(
+            self.node, self.topic, self.prefix, feedback_topic=camera.topic_name
+        )
+        await self.until(lambda: motor._publisher.get_subscription_count() == 1)
+        self.assertFalse(motor.ready())
+        with self.assertRaisesRegex(RuntimeError, "endpoint"):
+            await motor.enable()
+        self.assertFalse(self.bus.torque)
+
+    async def test_foreign_clock_rejected_before_motion(self):
+        with patch(
+            "tools.decisions.hardware_demo.local_receipt_clock",
+            return_value="other-boot",
+        ):
+            with self.assertRaisesRegex(ValueError, "clock"):
+                await self.run_demo("pan_left")
+        self.assertFalse(self.bus.torque)
+        self.assertEqual(self.bus.goals, [])
+
+    async def test_routine_disable_does_not_clear_an_operator_stop(self):
+        self.node.destroy_publisher(self.pub)
+        motor = RosPanMotor(self.node, self.topic, self.prefix)
+        await self.until(motor.ready)
+
+        async def call(method):
+            task = asyncio.create_task(method())
+            await self.until(task.done)
+            return await task
+
+        for _ in range(2):
+            await call(motor.enable)
+            self.assertTrue(self.bus.torque)
+            await call(motor.disable)
+            self.assertFalse(self.bus.torque)
+
+        estop = self.node.create_client(
+            self.trigger, self.prefix.rsplit("/", 1)[0] + "/estop"
+        )
+        await self.until(estop.service_is_ready)
+        self.assertTrue((await self.service(estop)).success)
+        await call(motor.disable)
+        with self.assertRaisesRegex(RuntimeError, "recovery"):
+            await call(motor.enable)
+        self.assertFalse(self.bus.torque)
+
+    def test_tracking_preset_rejects_mismatched_endpoints(self):
+        path = Path(self.temp.name) / "wiring.pbtxt"
+
+        def validate():
+            path.write_text(text_format.MessageToString(self.config))
+            return subprocess.run(
+                [self.root / "config/joshua_validate_config", "--config", path],
+                capture_output=True,
+                text=True,
+            )
+
+        channel = self.config.robot.boards[0].channels.add()
+        channel.CopyFrom(self.config.robot.boards[0].channels[0])
+        channel.index = channel.servo_bus.servo_id = 2
+        valid = validate()
+        self.assertEqual(valid.returncode, 0, valid.stdout)
+        encoder = self.config.robot.perceptions.single_perceptions[
+            1
+        ].sts3215_encoder_config
+        encoder.channel = 2
+        bad = validate()
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("board and channel", bad.stdout)
+        encoder.channel = 1
+        command = self.config.robot.actions.single_actions[0].node.subscriptions[0]
+        for suffix in ("speed", "torque"):
+            command.topic = "pan/" + suffix
+            bad = validate()
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("position command", bad.stdout)
+
+
+class PanBusTest(PanBusFixture):
     async def test_live_bridge_samples_while_moving_and_stops_without_arrival(self):
         self.node.destroy_publisher(self.pub)
         motor = RosPanMotor(self.node, self.topic, self.prefix)
@@ -407,17 +513,20 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
                 sample(1)
                 await self.until(lambda: tracker.latest is not None)
                 sample(1, True)
+                await self.until(lambda: "enabled_ns" in tracker.rows.get(1, {}))
+                self.assertEqual(self.bus.goal, 2048)
+                sample(2)
                 await self.until(lambda: self.bus.goal == 1983)
                 self.assertTrue(self.bus.torque)
                 self.choice = None
-                for seq in range(2, 6):
+                for seq in range(3, 7):
                     await asyncio.sleep(0.01)
                     self.bus.advance(2)
                     sample(seq)
                     await self.until(lambda: tracker.latest.id.sequence == seq)
                 sample(2, True)
                 await self.until(self.entered.is_set)
-                self.assertEqual(tracker.rows[2]["input_feedback"]["sequence"], 5)
+                self.assertEqual(tracker.rows[2]["input_feedback"]["sequence"], 6)
                 tracker.set_goal(None)
                 await self.until(lambda: not self.bus.torque)
                 for _ in range(5):

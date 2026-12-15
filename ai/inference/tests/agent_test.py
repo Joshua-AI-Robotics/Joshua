@@ -89,6 +89,73 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(skill.goal)
         self.assertEqual(goals.feedback().state, "cancelled")
 
+    async def test_startup_error_is_not_acknowledged_as_a_goal(self):
+        skill = LocalSkill()
+        skill.run = AsyncMock(side_effect=ValueError("startup failed"))
+        goals = GoalController(lambda: nullcontext(skill), {})
+        with self.assertRaisesRegex(ValueError, "startup failed"):
+            await goals.activate(Goal("Move"))
+        self.assertEqual(goals.feedback().state, "failed")
+        self.assertTrue(goals.task.done())
+
+    async def test_admission_waits_for_exiting_skill_and_reopens(self):
+        finish = asyncio.Event()
+        exiting = asyncio.Event()
+        release = asyncio.Event()
+        first, second = LocalSkill(), LocalSkill()
+
+        async def run(client):
+            await finish.wait()
+
+        first.run = run
+        skills = iter((first, second))
+
+        @asynccontextmanager
+        async def opening():
+            skill = next(skills)
+            yield skill
+            if skill is first:
+                exiting.set()
+                await release.wait()
+
+        goals = GoalController(opening, {})
+        self.addAsyncCleanup(goals.close)
+        await goals.activate(Goal("First"))
+        finish.set()
+        await asyncio.wait_for(exiting.wait(), 1)
+        attempt = asyncio.create_task(goals.activate(Goal("Second")))
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.wait_for(attempt, 1)
+        self.assertEqual(first.goal, "First")
+        self.assertEqual(second.goal, "Second")
+        self.assertIs(goals.session, second)
+
+    async def test_reset_error_releases_skill_and_reports_failure(self):
+        skill = LocalSkill()
+        released = asyncio.Event()
+
+        @asynccontextmanager
+        async def opening():
+            try:
+                yield skill
+            finally:
+                released.set()
+
+        goals = GoalController(opening, {})
+        await goals.activate(Goal("Move"))
+
+        def fail_reset(goal):
+            raise RuntimeError("reset failed")
+
+        skill.set_goal = fail_reset
+        with self.assertRaisesRegex(RuntimeError, "reset failed"):
+            await goals.close()
+        self.assertTrue(released.is_set())
+        self.assertTrue(goals.task.done())
+        self.assertEqual(goals.feedback().state, "failed")
+        self.assertEqual(str(goals.failure), "reset failed")
+
     async def test_unoffered_route_invalid_confidence_and_goal_are_rejected(self):
         request = AgentRequest("one", "Observe", {"observe": "Show state"})
         for decision in (

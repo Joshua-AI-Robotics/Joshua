@@ -456,7 +456,7 @@ buffer sizes after recovery, and bounded work for always-ready sources.
 ## Shared control lifecycle
 
 All ROS actuators start disabled. Enable deliberately through the torque topic
-or `~/<actuator>/enable`. Each actuator also exposes `stop`, `recover`, and
+or `~/<actuator>/enable`. Each actuator also exposes `disable`, `stop`, `recover`, and
 `select_<source_id>` as Trigger services under the same private path. One
 `ControlGate` admits motion from the selected source. Use separate JointState
 topics for multiple producers. Source selection requires disabled state.
@@ -467,6 +467,11 @@ every 10 ms, and the gate checks again at command admission. A paused or backwar
 RobotTime cannot extend command authority. When input-age checking is configured, reject zero, future,
 expired, repeated and pre-selection or pre-recovery stamps in the receiver's
 ROS clock domain. See [control policy settings](../config/AGENTS.md#control-policy).
+
+Use `disable` to finish a normal movement. It uses the same transition as
+a torque-disable command. A later enable may start another movement if
+the gate is clear. Disabling preserves any pending or latched stop, fault
+or expired lease. Use `stop` for a latched operator stop.
 
 A stop, fault or lease expiry requires explicit recovery and enable. On shared
 boards, `~/estop` has a separate callback group and executor thread. It
