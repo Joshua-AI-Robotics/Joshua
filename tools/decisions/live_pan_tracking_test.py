@@ -85,6 +85,88 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         legacy = LivePanTracking(self.config, self.trace)
         self.assertIn("blue pixels average", legacy.describe_frame(image))
 
+    def test_measured_target_ignores_dark_background_and_respects_single_step(self):
+        tracker = LivePanTracking(self.config, self.trace)
+        position = json_format.ParseDict(
+            self.trace["events"][0]["packet"], PerceptionPacket()
+        )
+        position.position.position = 0
+        tracker.position(position)
+        image = Image.new("RGB", (240, 80), (12, 20, 35))
+        image.paste((20, 35, 90), (20, 10, 60, 65))
+        targets = []
+        summary = tracker.describe_frame(image, targets=targets)
+        self.assertIn('"blue": "center_blue"', summary)
+        self.assertEqual(len(targets), 1)
+        self.assertAlmostEqual(targets[0].position, tracker.action_range_rad[0])
+        image.paste((20, 35, 90), (180, 10, 220, 65))
+        self.assertNotIn("center_blue", tracker.describe_frame(image))
+        image.paste((12, 20, 35), (180, 10, 220, 65))
+        tracker.set_goal("Pan once.", single_step=True)
+        self.assertIn('"blue": "pan_left"', tracker.describe_frame(image))
+
+    async def test_feedback_and_shutdown_in_same_turn_preserve_cancellation(self):
+        tracker = LivePanBridge(self.config, self.trace, Mock())
+        task = asyncio.create_task(tracker._wait_for_feedback(500_000_000))
+        await asyncio.sleep(0)
+        tracker._feedback.set()
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+    async def test_idle_release_and_motion_deadlines_are_bounded(self):
+        for case in ("idle", "stalled", "hold", "gap", "stale"):
+            with self.subTest(case=case):
+                tracker = LivePanBridge(self.config, self.trace, Mock())
+                clock = ReplayClock()
+                tracker.now = lambda: clock.now
+                position = json_format.ParseDict(
+                    self.trace["events"][0]["packet"], PerceptionPacket()
+                )
+                start = self.trace["start_ns"]
+                clock.advance(start)
+                position.position.position = 0
+                tracker.position(position)
+                row = dict(
+                    goal_revision=tracker.goal_revision,
+                    sent_ns=start,
+                    motor_status="moving",
+                    from_ticks=2048,
+                    published_tick=1983,
+                )
+                task = asyncio.create_task(tracker._track(row, tracker.segment))
+                await asyncio.sleep(0)
+                for n in range(1, 5):
+                    clock.advance(start + n * 310_000_000)
+                    if case == "idle":
+                        position.position.position = -0.1
+                    if case == "hold":
+                        tracker._hold = True
+                    if case == "gap":
+                        position.sample_metadata.discontinuity = True
+                    position.sample_metadata.sequence += 1
+                    if case != "stale":
+                        position.sample_metadata.host_receipt_steady_ns = clock.now
+                    tracker.position(position)
+                    while not task.done() and tracker._feedback.is_set():
+                        await asyncio.sleep(0)
+                    if task.done():
+                        break
+                if case in ("stale", "stalled"):
+                    with self.assertRaises((RuntimeError, TimeoutError)):
+                        await task
+                    self.assertEqual(row["motor_status"], "failed")
+                else:
+                    await asyncio.wait_for(task, 0.25)
+                    self.assertEqual(
+                        row["motor_status"],
+                        "reached" if case == "idle" else "cancelled",
+                    )
+                if case == "idle":
+                    self.assertLess(clock.now - start, 1_500_000_000)
+                    tracker.motor.publish.assert_not_called()
+
     def test_resolves_exactly_one_configured_actuator_by_joint_name(self):
         actions = self.config.robot.actions.single_actions
         actions[0].actuator.actuator_name = "tilt"

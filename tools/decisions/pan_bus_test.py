@@ -62,7 +62,8 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         node_name = "pan_trial_" + secrets.token_hex(6)
-        topic = "/pan/position" if self.board_node else f"/{node_name}/pan/position"
+        topic = f"/{node_name}/pan/position"
+        remap = ["--ros-args", "-r", f"/pan/position:={topic}"]
         if self.board_node:
             bus_config = self.config
             bindings = model.node.subscriptions
@@ -71,9 +72,6 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
             ):
                 sub.topic = f"/{node_name}/pan" + sub.topic
                 sensor.node.publishers[0].topic = sub.topic
-            bus_config.robot.actions.single_actions[0].node.subscriptions[
-                0
-            ].topic = topic
             executable = "ros2/board_pubsub"
         else:
             bus_config = text_format.Parse(
@@ -109,7 +107,7 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
         self.trigger = Trigger
         rclpy.init()
         self.addCleanup(rclpy.shutdown)
-        self.node = rclpy.create_node(node_name + "_test")
+        self.node = rclpy.create_node(node_name + "_test", cli_args=remap)
         self.addCleanup(self.node.destroy_node)
         self.topic = topic
         self.prefix = f"/{node_name}/pan"
@@ -122,9 +120,7 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
                 node_name,
                 str(action.node.id),
                 path,
-                "--ros-args",
-                "-r",
-                f"/pan/position:={topic}",
+                *remap,
             ]
         )
         self.addCleanup(self.shutdown_process)
@@ -478,7 +474,13 @@ class HardwareDemoTest(PanBusFixture):
 
 
 class PanBusTest(PanBusFixture):
+    async def test_live_bridge_retargets_during_motion_and_after_arrival(self):
+        await self.live_bridge(retarget=True)
+
     async def test_live_bridge_samples_while_moving_and_stops_without_arrival(self):
+        await self.live_bridge(retarget=False)
+
+    async def live_bridge(self, retarget):
         self.node.destroy_publisher(self.pub)
         motor = RosPanMotor(self.node, self.topic, self.prefix)
         await self.until(motor.ready)
@@ -524,6 +526,30 @@ class PanBusTest(PanBusFixture):
                     self.bus.advance(2)
                     sample(seq)
                     await self.until(lambda: tracker.latest.id.sequence == seq)
+                if retarget:
+                    self.choice = "pan_left"
+                    sample(2, True)
+                    await self.until(lambda: self.bus.goal == 1975)
+                    self.assertEqual(tracker.rows[1]["motor_status"], "superseded")
+                    self.bus.advance(100)
+                    sample(7)
+                    await self.until(
+                        lambda: tracker.rows[2]["motor_status"] == "reached"
+                    )
+                    self.assertTrue(self.bus.torque)
+                    self.assertEqual(self.bus.torque_writes, [False, True])
+                    await asyncio.sleep(0.012)
+                    self.choice = "fine_right"
+                    sample(8)
+                    await self.until(lambda: tracker.latest.id.sequence == 8)
+                    sample(3, True)
+                    await self.until(lambda: self.bus.goal == 1983)
+                    self.assertEqual(self.bus.goals, [2048, 1983, 1975, 1983])
+                    self.assertEqual(self.bus.torque_writes, [False, True])
+                    tracker.set_goal(None)
+                    await self.until(lambda: not self.bus.torque)
+                    self.assertEqual(self.bus.torque_writes, [False, True, False])
+                    return
                 sample(2, True)
                 await self.until(self.entered.is_set)
                 self.assertEqual(tracker.rows[2]["input_feedback"]["sequence"], 6)
@@ -538,6 +564,7 @@ class PanBusTest(PanBusFixture):
             finally:
                 self.release.set()
                 task.cancel()
+                await self.until(task.done)
                 with self.assertRaises(asyncio.CancelledError):
                     await task
 

@@ -28,7 +28,6 @@ class LivePanTracking(PanTracking):
     def _reset_motion(self):
         self._request = None
         self._next_sample_ns = 0
-        self._previous_delta = 0.0
 
     def set_goal(self, goal, **kwargs):
         revision = self.goal_revision
@@ -42,11 +41,6 @@ class LivePanTracking(PanTracking):
             row = self.rows[event.request_id.sequence]
             if row.get("goal_revision") == self.goal_revision:
                 self._request = None
-                self._previous_delta = (
-                    row.get("pan_delta_rad", 0.0)
-                    if row["outcome"] == "command"
-                    else 0.0
-                )
 
     def check_segment(self, kind, meta):
         segment = self.segment
@@ -152,10 +146,11 @@ class LivePanBridge(LivePanTracking):
     def __init__(self, config, trace, motor):
         super().__init__(config, trace)
         self.motor = motor
-        self._ready = asyncio.Event()
         self._feedback = asyncio.Event()
-        self._busy = False
         self._receipt = None
+        self._hold = False
+        timeout_ms = self.actuator.control_policy.command_timeout_ms or 1000
+        self._idle_ns = timeout_ms * 1_000_000 * 4 // 5
 
     def position(self, packet):
         super().position(packet)
@@ -176,68 +171,170 @@ class LivePanBridge(LivePanTracking):
 
     def dispatch(self, result):
         row = self.rows[result.request_id.sequence]
-        row["motor_status"] = "busy" if self._busy else "queued"
+        row["motor_status"] = "queued"
 
     def record(self, event):
         row = self.rows[event.request_id.sequence]
         if event.phase == "result" and row.get("motor_status") == "queued":
             self._receipt = event
-            self._ready.set()
+            self._feedback.set()
             return
+        if (
+            event.phase == "result"
+            and event.evaluation.result.outcome == NoCommand.NO_COMMAND
+        ):
+            self._hold = True
+            self._feedback.set()
         super().record(event)
+
+    async def _wait_for_feedback(self, timeout_ns):
+        waiter = asyncio.create_task(self._feedback.wait())
+        try:
+            done, _ = await asyncio.wait((waiter,), timeout=timeout_ns / 1e9)
+            if not done:
+                raise asyncio.TimeoutError()
+        finally:
+            waiter.cancel()
 
     async def _confirm_position(self, result, tick):
         enabled_ns = self.now()
         self.rows[result.request_id.sequence]["enabled_ns"] = enabled_ns
         while self._request is not None and self._request.id == result.request_id:
-            remaining = result.expires_monotonic_ns - self.now()
+            remaining = (
+                min(result.expires_monotonic_ns, enabled_ns + self._idle_ns)
+                - self.now()
+            )
             if remaining <= 0 or self.latest is None:
                 return False
             if self.latest.received_monotonic_ns > enabled_ns:
                 return self.pan_tick(result, self.completion_feedback) == tick
             self._feedback.clear()
             try:
-                await asyncio.wait_for(self._feedback.wait(), remaining / 1e9)
+                await self._wait_for_feedback(remaining)
             except asyncio.TimeoutError:
                 return False
         return False
 
-    async def _arrival(self, row, tick, revision, segment):
+    def _publish(self, event, tick):
+        result = event.evaluation.result
+        row = self.rows[result.request_id.sequence]
         cal = self.question.tracking.calibration
-        while revision == self.goal_revision and segment == self.segment:
-            self._feedback.clear()
-            sample = self.latest
-            if (
-                sample is None
-                or not 0
-                <= self.now() - sample.received_monotonic_ns
-                < self.settings.max_receipt_age_ms * 1_000_000
-            ):
-                raise RuntimeError("Pan feedback invalid during motion")
-            if sample.received_monotonic_ns > row["sent_ns"]:
-                position = cal.zero + sample.value / cal.radians_per_unit
-                if abs(position - row["from_ticks"]) > 2:
-                    row.setdefault("motion_ns", sample.received_monotonic_ns)
-                if abs(position - tick) <= 6:
-                    row.update(
-                        arrived_ns=sample.received_monotonic_ns, motor_status="reached"
-                    )
-                    return
-            await asyncio.wait_for(
-                self._feedback.wait(), self.settings.max_receipt_age_ms / 1000
-            )
-        row["motor_status"] = "cancelled"
+        origin = cal.zero + self.latest.value / cal.radians_per_unit
+        self.motor.publish(tick)
+        sent = self.now()
+        row.update(
+            command_rad=result.outcome.position,
+            published_tick=tick,
+            from_ticks=origin,
+            sent_ns=sent,
+            motor_status="moving",
+            frame_to_send_ms=(sent - row["frame"]["receipt_ns"]) / 1e6,
+        )
+        if not self.single_step:
+            super().record(event)
+        return row
 
-    async def _move(self, result, event):
+    def _check_arrival(self, row):
+        sample = self.latest
+        if (
+            row["motor_status"] != "moving"
+            or sample.received_monotonic_ns <= row["sent_ns"]
+        ):
+            return
+        cal = self.question.tracking.calibration
+        position = cal.zero + sample.value / cal.radians_per_unit
+        if abs(position - row["from_ticks"]) > 2:
+            row.setdefault("motion_ns", sample.received_monotonic_ns)
+        if abs(position - row["published_tick"]) <= 6:
+            row.update(arrived_ns=sample.received_monotonic_ns, motor_status="reached")
+
+    def _retarget(self, row):
+        event, self._receipt = self._receipt, None
+        result = event.evaluation.result
+        update = self.rows[result.request_id.sequence]
+        update["motor_status"] = "rejected"
+        try:
+            tick = self.pan_tick(result, self.completion_feedback)
+            if tick is None or update["goal_revision"] != self.goal_revision:
+                return row
+            moving = row["motor_status"] == "moving"
+            if tick == row["published_tick"] and moving:
+                update["motor_status"] = "unchanged"
+                return row
+            replacement = self._publish(event, tick)
+            if moving:
+                row["motor_status"] = "superseded"
+            return replacement
+        finally:
+            if result.request_id.sequence in self.pending:
+                super().record(event)
+
+    async def _track(self, row, segment):
+        revision = row["goal_revision"]
+        age_ns = self.settings.max_receipt_age_ms * 1_000_000
+        speed = self.actuator.sts3215_config.move_speed
+        progress_ns = row["sent_ns"]
+        progress_position = self.latest.value
+        tolerance = 2 * abs(self.question.tracking.calibration.radians_per_unit)
+        try:
+            while revision == self.goal_revision and segment == self.segment:
+                self._feedback.clear()
+                now = self.now()
+                sample = self.latest
+                if (
+                    sample is None
+                    or not 0 <= now - sample.received_monotonic_ns < age_ns
+                ):
+                    raise RuntimeError("Pan feedback invalid while enabled")
+                self._check_arrival(row)
+                moving = row["motor_status"] == "moving"
+                if (self.single_step and not moving) or (self._hold and moving):
+                    return
+                self._hold = False
+                if not moving or abs(sample.value - progress_position) > tolerance:
+                    progress_ns = now
+                    progress_position = sample.value
+                deadline = row["sent_ns"] + self._idle_ns
+                if moving:
+                    duration = abs(row["published_tick"] - row["from_ticks"]) / speed
+                    deadline = min(
+                        deadline,
+                        progress_ns + 920_000_000,
+                        row["sent_ns"] + max(0.92, duration + 0.25) * 1e9,
+                    )
+                if now >= deadline:
+                    if moving:
+                        raise TimeoutError("Pan target not reached before deadline")
+                    return
+                if self._receipt is not None:
+                    row = self._retarget(row)
+                    continue
+                wake = min(deadline, sample.received_monotonic_ns + age_ns)
+                try:
+                    await self._wait_for_feedback(wake - now)
+                except asyncio.TimeoutError:
+                    if not moving and wake == deadline:
+                        return
+                    raise
+        except Exception:
+            row["motor_status"] = "failed"
+            raise
+        finally:
+            if row["motor_status"] == "moving":
+                row["motor_status"] = "cancelled"
+
+    async def _move(self, event):
+        result = event.evaluation.result
         row = self.rows[result.request_id.sequence]
         revision = row["goal_revision"]
         row["motor_status"] = "rejected"
-        armed = False
         segment = self.segment
+        armed = failed = False
         try:
             tick = self.pan_tick(result, self.completion_feedback)
             if tick is None or revision != self.goal_revision:
                 return
+            self._hold = False
             armed = True
             await self.motor.enable()
             if (
@@ -247,35 +344,17 @@ class LivePanBridge(LivePanTracking):
                 or self.now() >= result.expires_monotonic_ns
             ):
                 return
-            cal = self.question.tracking.calibration
-            origin = cal.zero + self.latest.value / cal.radians_per_unit
-            self.motor.publish(tick)
-            sent = self.now()
-            row.update(
-                command_rad=result.outcome.position,
-                published_tick=tick,
-                from_ticks=origin,
-                sent_ns=sent,
-                motor_status="moving",
-                frame_to_send_ms=(sent - row["frame"]["receipt_ns"]) / 1e6,
-            )
-            if not self.single_step:
-                super().record(event)
-            await asyncio.wait_for(self._arrival(row, tick, revision, segment), 0.92)
-        except asyncio.CancelledError:
-            row["motor_status"] = "cancelled"
-            raise
+            self._publish(event, tick)
+            await self._track(row, segment)
         except Exception:
-            row["motor_status"] = "failed"
+            failed = True
+            if row["motor_status"] == "rejected":
+                row["motor_status"] = "failed"
             raise
         finally:
             try:
                 if armed:
-                    release = (
-                        self.motor.stop
-                        if row["motor_status"] == "failed"
-                        else self.motor.disable
-                    )
+                    release = self.motor.stop if failed else self.motor.disable
                     stop = asyncio.create_task(release())
                     try:
                         await asyncio.shield(stop)
@@ -290,11 +369,9 @@ class LivePanBridge(LivePanTracking):
         async with self.open_policy(api):
             self.segment_start_ns = self.now()
             while True:
-                await self._ready.wait()
-                self._ready.clear()
+                if self._receipt is None:
+                    self._feedback.clear()
+                    await self._feedback.wait()
+                    continue
                 event, self._receipt = self._receipt, None
-                self._busy = True
-                try:
-                    await self._move(event.evaluation.result, event)
-                finally:
-                    self._busy = False
+                await self._move(event)

@@ -56,7 +56,10 @@ message MotorPolicy {
     TrackingLimits tracking = 6;
   }
 
-  message OperatorGoal {}
+  message OperatorGoal {
+    // Permit the observation producer to offer measured absolute targets for this frame only.
+    bool allow_measured_targets = 1;
+  }
 
   message TrackingLimits {
     // Maximum skew between evidence and joint receipt times in the same clock domain.

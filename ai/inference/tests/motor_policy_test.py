@@ -13,6 +13,7 @@ from ai.inference.motor_policy import (
     ChoiceAnswer,
     EvidenceSample,
     MeasuredPosition,
+    MeasuredTarget,
     NoCommand,
     PolicyRequest,
     PolicyResult,
@@ -83,6 +84,36 @@ class MotorPolicyTest(unittest.TestCase):
             request or self.request,
             lambda q, req: ChoiceAnswer(req.id, q.id, label),
         )
+
+    def test_measured_targets_require_opt_in_and_cannot_override_policy(self):
+        policy = copy.deepcopy(self.policy)
+        question = next(q for q in policy.questions if q.id == self.request.question_id)
+        question.tracking.max_sample_skew_ms = 10
+        target = MeasuredTarget("align", 0.55, "Align the workpiece")
+        request = replace(
+            self.request,
+            measured_targets=(target,),
+            action_range_rad=(0.4, 0.6),
+            evidence=tuple(
+                replace(s, received_monotonic_ns=5) for s in self.request.evidence
+            ),
+            measured=replace(self.measured, received_monotonic_ns=5),
+        )
+        self.assertEqual(bind_question(policy, request), NoCommand.INVALID_EVIDENCE)
+        question.operator_goal.allow_measured_targets = True
+        bound = bind_question(policy, request)
+        self.assertEqual(bound.choices[-1].position, 0.55)
+        self.assertNotIn("align", [c.label for c in question.choices])
+        for invalid in (
+            replace(target, label="close"),
+            replace(target, position=float("nan")),
+            replace(target, position=0.7),
+            replace(target, label=""),
+        ):
+            self.assertEqual(
+                bind_question(policy, replace(request, measured_targets=(invalid,))),
+                NoCommand.INVALID_EVIDENCE,
+            )
 
     def test_non_head_replay(self):
         sink = []

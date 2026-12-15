@@ -51,6 +51,13 @@ class MeasuredPosition:
 
 
 @dataclass(frozen=True)
+class MeasuredTarget:
+    label: str
+    position: float
+    description: str
+
+
+@dataclass(frozen=True)
 class PolicyRequest:
     version: int
     id: RequestId
@@ -58,6 +65,7 @@ class PolicyRequest:
     evidence: tuple[EvidenceSample, ...]
     measured: MeasuredPosition | None = None
     action_range_rad: tuple[float, float] | None = None
+    measured_targets: tuple[MeasuredTarget, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -173,6 +181,9 @@ def goal_capabilities(policy, question, action_range_rad=None, measured_rad=None
                 or lower <= measured_rad + choice.position_delta <= upper
             ):
                 actions[choice.label] = {"step_rad": choice.position_delta}
+        elif choice.HasField("position"):
+            if lower <= choice.position <= upper:
+                actions[choice.label] = {"position_rad": choice.position}
         else:
             actions[choice.label] = {
                 "motion": "none",
@@ -190,6 +201,15 @@ def goal_capabilities(policy, question, action_range_rad=None, measured_rad=None
 
 def question_instructions(question):
     if question.HasField("operator_goal"):
+        if any(c.HasField("position") for c in question.choices):
+            return (
+                "For centering, identify the requested subject in the image. "
+                "Use its measured centering action only if the region at the stated "
+                "horizontal location matches the subject's main body. Color names "
+                "are approximate. Otherwise use a step to align the body centerline. "
+                "Hold when centered, missing or ambiguous. For other goals use "
+                "the action that best fulfills the instruction."
+            )
         return (
             "For a centering goal, identify the requested object in the image. "
             "If visible, choose its color's centering action when supplied and "
@@ -251,6 +271,41 @@ def bind_question(
             return NoCommand.INVALID_EVIDENCE
         if max(stamps) - min(stamps) > question.tracking.max_sample_skew_ms * 1_000_000:
             return NoCommand.MISALIGNED
+    if request.measured_targets:
+        if (
+            not question.operator_goal.allow_measured_targets
+            or not question.HasField("tracking")
+            or len(request.measured_targets) + len(question.choices) > 255
+        ):
+            return NoCommand.INVALID_EVIDENCE
+        labels = {choice.label for choice in question.choices}
+        bound = MotorPolicy.Question()
+        bound.CopyFrom(question)
+        for target in request.measured_targets:
+            if (
+                not isinstance(target, MeasuredTarget)
+                or not isinstance(target.label, str)
+                or not target.label.strip()
+                or target.label in labels
+                or not isinstance(target.description, str)
+                or not target.description.strip()
+                or type(target.position) not in (int, float)
+                or not joint.minimum <= target.position <= joint.maximum
+                or (
+                    request.action_range_rad is not None
+                    and not request.action_range_rad[0]
+                    <= target.position
+                    <= request.action_range_rad[1]
+                )
+            ):
+                return NoCommand.INVALID_EVIDENCE
+            labels.add(target.label)
+            bound.choices.add(
+                label=target.label,
+                position=target.position,
+                description=target.description,
+            )
+        return bound
     return question
 
 

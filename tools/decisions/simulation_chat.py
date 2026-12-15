@@ -92,13 +92,18 @@ class SimulationGoalSession(PanTracking):
             self.engine.set_ctrl(self.actuator, target)
             return
         position = self.engine.get_qpos(self.joint)
-        delta, reversing = self.pan_step(target - position, self.pan_velocity)
+        delta, reversing = self.pan_step(target - position, self._previous_delta)
         if self.pan_target is None or reversing:
             self.engine.set_ctrl(self.actuator, position)
         self.pan_target = position + delta
         ramp_seconds = self.sample_period_ns / 1e9 / 2
-        self.pan_velocity = delta / ramp_seconds
-        row.update(pan_target_rad=self.pan_target, pan_velocity_rad_s=self.pan_velocity)
+        full_step = max(abs(c.position_delta) for c in self.question.choices)
+        self.pan_velocity = max(-full_step, min(full_step, delta)) / ramp_seconds
+        row.update(
+            pan_target_rad=self.pan_target,
+            pan_delta_rad=delta,
+            pan_velocity_rad_s=self.pan_velocity,
+        )
 
     def step(self):
         ticks = max(1, round(0.01 / self.engine.timestep))

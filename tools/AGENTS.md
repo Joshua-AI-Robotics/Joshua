@@ -92,7 +92,8 @@ demo takes one goal on the command line. MuJoCo accepts multiple chat turns.
   or “Keep the red mug near the left edge.” The simulator supplies the camera
   pixels and measured joint angle and applies admitted steps to its pan actuator.
 
-Both presets offer 0.1, 0.05 and 0.025 rad pans in either direction. They
+Both presets enable measured centering targets and offer 0.1, 0.05 and
+0.025 rad fallback pans in either direction. They
 accept chat routes at confidence 0.70 and frame decisions at confidence 0.50
 with a 450 ms deadline and a 500 ms receipt-age limit. Both sample at most
 twice per second. The [tracking policy](../ai/inference/AGENTS.md#asynchronous-motor-policy-sessions)
@@ -107,10 +108,16 @@ one [policy runtime](../ai/inference/AGENTS.md#policy-execution) for the run.
 The tool estimates body centerlines
 from the midpoint of contiguous columns with at least half the peak pixel
 count for a hue, reducing the bias from thin handles. It skips neutral colors,
-dominant backgrounds and hues with multiple qualifying bands. For each
-remaining hue, it suggests the available step closest to the angle from
-the image center. Decisions uses the original image and operator goal to
-identify the subject and choose the action. No simulator poses are used.
+dominant backgrounds and hues with multiple qualifying bands. With measured
+targets enabled, it filters out pixels with less than 40 levels of chroma to
+reduce low-light color noise. For an ongoing goal, a distinct band at least
+three columns wide and three pixels high can offer a correction beyond the
+largest step. The target is the sampled angle plus the measured offset,
+clipped to the remaining joint travel. Near a limit a smaller residual may
+also be offered when no step fits. Single-step goals use only fixed choices.
+The receipt includes the frame description and any measured targets.
+Decisions uses the image and goal to select an action. The color measurement
+alone cannot command motion. No simulator poses are used.
 
 MuJoCo derives the projection from the scene camera. The hardware preset's
 `horizontal_focal_length_widths` is the horizontal focal length in pixels divided
@@ -120,13 +127,15 @@ lens or crop. Omit the field for uncalibrated cameras to report color averages
 instead of angular hints.
 
 For ongoing goals, the first reversal halves the correction distance.
-Another step in the same direction restores the requested distance. A hold,
-rejection or goal change clears direction history. A one-time step goes
+Another step in the same direction restores the requested distance. Rejected
+answers preserve direction history. A hold, sensor gap or goal change clears
+it. A one-time step goes
 directly to the admitted target. The receipt keeps the policy target in
 `command_rad` and the corrected endpoint in `pan_target_rad`.
 
 - [SimulationGoalSession](decisions/simulation_chat.py) ramps the setpoint
-  over 250 ms of simulated time and records the signed rate in
+  over 250 ms for fixed steps, caps longer moves at the full-step speed
+  of 0.4 rad/s and records the signed rate in
   `pan_velocity_rad_s`. A hold, rejection or goal change stops the ramp at
   measured feedback. The simulation preset allows movement during inference.
 - [LivePanTracking](decisions/live_pan_tracking.py) checks the full requested
@@ -189,13 +198,19 @@ at camera resolution. Color measurements use the original pixels.
 
 One inference and one pan can be active at once. After enable the bridge
 requires a new encoder receipt later than the enable acknowledgment. It
-rechecks the goal, target and original deadline before publishing. A camera
-or encoder discontinuity cancels pending work, invalidates the cached pair
-and ends the current step. Tracking can resume on a fresh pair. A command
-received while a previous pan is still running is discarded. Each published
-step waits asynchronously for feedback within six native ticks. Arrival,
-goal change and cancellation disable the actuator. A motion failure requests
-a latched stop. The 920 ms arrival timeout and 600 ms ROS
+rechecks the goal, target and original deadline before publishing. An
+admitted update can replace a moving target with torque still enabled.
+Repeated identical moving targets do not renew the deadline. Arrival means
+feedback within six ticks. Torque remains enabled between commands until
+80% of the board lease has elapsed (1.2 seconds with the hardware preset).
+The bridge sends no synthetic keepalive. A hold during motion, single-step
+completion, cancellation, goal change or sensor gap releases torque.
+A camera or encoder gap also invalidates pending work and cached samples.
+
+Invalid feedback, stalled travel or an arrival timeout triggers a latched
+stop. The arrival budget is 920 ms or nominal travel time plus 250 ms,
+whichever is longer, bounded by the same 80% lease deadline. Movement
+must show progress within 920 ms. Motion deadlines and the 600 ms ROS
 service waits use local monotonic elapsed time so they remain bounded when
 RobotTime pauses. A failed stop requires operator intervention. Receipts
 distinguish publication, arrival, cancellation and rejection. The command

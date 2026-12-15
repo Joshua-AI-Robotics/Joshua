@@ -1,6 +1,8 @@
 import asyncio
+import base64
 import copy
 import json
+import math
 import os
 import struct
 import subprocess
@@ -59,6 +61,45 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(later["outcome"], "inactive")
                 self.assertIsNone(replay.goal)
                 self.assertEqual(replay.last_goal_outcome, reason)
+
+    async def test_one_frame_target_is_absolute_and_limited_to_remaining_travel(self):
+        for measured, latest, expected in (
+            (0, 0.01, -0.2745825610315298),
+            (0.1, 0.09, 0.1 - math.atan(0.4 / 1.08)),
+            (0, 0.04, None),
+        ):
+            with self.subTest(measured=measured, latest=latest):
+                config, trace = self.inputs("hardware")
+                trace["events"] = trace["events"][:4]
+                initial, frame, feedback, reply = trace["events"]
+                initial["packet"]["position"]["position"] = measured
+                feedback["packet"]["position"]["position"] = latest
+                line = bytes(15) + bytes([255, 0, 0]) * 10 + bytes(255)
+                frame["packet"]["image"].update(
+                    width=100, height=10, data=base64.b64encode(line * 10).decode()
+                )
+                answer = reply["answer"]
+                answer["choice"] = "center_red"
+                replay = TrackingReplay(config, trace)
+                answer["probabilities"] = [
+                    {"value": c.label, "probability": 0}
+                    for c in replay.question.choices
+                    if not c.HasField("position_delta")
+                    or measured + c.position_delta <= replay.action_range_rad[1]
+                ] + [{"value": "center_red", "probability": 1}]
+                (row,) = await replay.run()
+                if expected is None:
+                    self.assertEqual(row["outcome"], "feedback_moved")
+                    self.assertIsNone(row["command_rad"])
+                else:
+                    self.assertEqual(row["outcome"], "command")
+                    self.assertAlmostEqual(row["command_rad"], expected)
+                    self.assertAlmostEqual(
+                        row["measured_targets"]["center_red"], expected
+                    )
+                    self.assertNotIn(
+                        "center_red", [c.label for c in replay.question.choices]
+                    )
 
     async def test_stale_tracking_feedback_cannot_finish_or_pause_a_goal(self):
         for label in ("finished", "ask_operator", "hold"):

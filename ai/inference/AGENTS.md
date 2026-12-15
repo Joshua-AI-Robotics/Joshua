@@ -162,7 +162,12 @@ description derived from the same pixels.
 A no-motion choice can retain the goal, complete it, or ask for clarification.
 The policy offers the steps within the current range. The session checks
 freshness and any configured displacement limit when the answer arrives.
-Custom questions continue to use their configured prompt.
+When `operator_goal.allow_measured_targets` is enabled, the observation
+producer may add named absolute positions to one `PolicyRequest`. The policy
+binds these choices to that frame, rejects duplicates and invalid ranges,
+and preserves the sampled absolute target when newer feedback arrives.
+The predictor selects an offered label. Presets that omit this option retain
+their fixed choices. Custom questions continue to use their configured prompt.
 
 The previous target-location question and its field number 7 are retired.
 Migrate tracking presets to `operator_goal` (field 8), full goal evidence,

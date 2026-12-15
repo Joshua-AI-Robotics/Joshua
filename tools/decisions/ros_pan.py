@@ -46,13 +46,13 @@ class RosPanMotor:
     async def _call(self, client):
         future = client.call_async(self._request())
         try:
-
-            async def response():
-                while not future.done():
-                    await asyncio.sleep(0.001)
-                return future.result()
-
-            reply = await asyncio.wait_for(response(), 0.6)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 0.6
+            while not future.done():
+                if loop.time() >= deadline:
+                    raise asyncio.TimeoutError()
+                await asyncio.sleep(0.001)
+            reply = future.result()
         finally:
             if not future.done():
                 future.cancel()

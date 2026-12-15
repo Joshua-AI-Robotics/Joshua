@@ -92,7 +92,7 @@ class PanMotionTest(unittest.TestCase):
         image.paste("blue", (175, 10, 215, 70))
         for i, (position, expected) in enumerate(
             (
-                (0, "pan_right"),
+                (0, "center_blue"),
                 (0.44, "half_right"),
                 (0.46, "fine_right"),
                 (0.49, "hold"),
@@ -128,6 +128,12 @@ class PanMotionTest(unittest.TestCase):
         self.assertAlmostEqual(renewed["pan_velocity_rad_s"], -0.4)
         self.assertAlmostEqual(self.advance(100), renewed["command_rad"])
 
+    def test_large_offset_keeps_the_full_step_speed(self):
+        row = self.decide(-0.3)
+        self.assertAlmostEqual(row["pan_velocity_rad_s"], -0.4)
+        self.assertAlmostEqual(self.advance(25), -0.1)
+        self.assertAlmostEqual(self.advance(60), -0.3)
+
     def test_late_second_pan_crosses_subject_then_half_step_recenters(self):
         bearing = 0.145
         self.decide(0.1)
@@ -141,7 +147,7 @@ class PanMotionTest(unittest.TestCase):
         self.advance(80)
         self.assertAlmostEqual(self.engine.get_qpos("pan"), bearing, delta=0.01)
 
-    def test_hold_rejection_and_goal_change_stop_at_feedback_and_reset_speed(self):
+    def test_only_rejections_preserve_reversal_history(self):
         for reason in (
             NoCommand.NO_COMMAND,
             NoCommand.LOW_CONFIDENCE,
@@ -163,7 +169,12 @@ class PanMotionTest(unittest.TestCase):
                     )
                 self.assertAlmostEqual(self.advance(80), position)
                 self.runner.set_goal("Center the mug.")
-                self.assertAlmostEqual(self.decide(-0.1)["pan_velocity_rad_s"], -0.4)
+                rejected = (
+                    isinstance(reason, NoCommand) and reason != NoCommand.NO_COMMAND
+                )
+                self.assertAlmostEqual(
+                    self.decide(-0.1)["pan_velocity_rad_s"], -0.2 if rejected else -0.4
+                )
                 self.runner.set_goal(None)
 
 

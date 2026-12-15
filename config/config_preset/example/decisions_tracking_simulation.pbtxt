@@ -33,7 +33,7 @@ ai {
           }
           questions {
             id: "next_action"
-            operator_goal {}
+            operator_goal { allow_measured_targets: true }
             tracking {
               max_sample_skew_ms: 30
             }
