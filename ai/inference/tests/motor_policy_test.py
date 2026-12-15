@@ -1,8 +1,10 @@
+import copy
 import os
 import subprocess
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from typing import Callable
 
 from google.protobuf import text_format
 from robot.action.proto.action_packet_pb2 import JointCommand
@@ -11,16 +13,36 @@ from ai.inference.motor_policy import (
     ChoiceAnswer,
     EvidenceSample,
     MeasuredPosition,
+    NoCommand,
     PolicyRequest,
+    PolicyResult,
     RequestId,
     Rgb8,
     SampleId,
-    evaluate_choice,
+    bind_question,
+    map_answer,
+    sample_ids,
 )
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.inference.types import ActionCommand, ChannelRole, Observation
 from ai.models.random_noise.adapter import RandomNoiseAdapter
 from config.proto.config_pb2 import Config
+
+
+def evaluate_choice(
+    policy: MotorPolicy,
+    request: PolicyRequest,
+    provider: Callable[[MotorPolicy.Question, PolicyRequest], ChoiceAnswer],
+) -> PolicyResult:
+    question = bind_question(policy, request)
+    outcome = (
+        question
+        if isinstance(question, NoCommand)
+        else map_answer(
+            policy, request, question, provider(copy.deepcopy(question), request)
+        )
+    )
+    return PolicyResult(request.id, sample_ids(request), outcome)
 
 
 class MotorPolicyTest(unittest.TestCase):

@@ -8,12 +8,7 @@ from contextlib import asynccontextmanager
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ai.inference.manifest import repo_root
-from ros2.proto import ros2_data_type_pb2
-
-
-def require_same_clock(clock, other):
-    if not clock or clock == "unavailable" or clock != other:
-        raise ValueError("Samples must share a known host receipt clock")
+from tools.decisions.sample_validation import require_same_clock, tracking_topics
 
 
 async def _read_message(stream):
@@ -37,23 +32,12 @@ async def _read_message(stream):
 async def bag_trace(config, path):
     (model,) = config.ai.models.single_models
     (question,) = model.decisions_config.policy.questions
-    bindings = model.node.subscriptions
-    if (
-        len(bindings) != 2
-        or bindings[0].topic == bindings[1].topic
-        or any(
-            not sub.topic or sub.ros2_data_type != ros2_data_type_pb2.UINT8_MULTI_ARRAY
-            for sub in bindings
-        )
-    ):
-        raise ValueError(
-            "Expected distinct frame and joint packet subscriptions in the preset"
-        )
+    camera, encoder = tracking_topics(model)
     reader = await asyncio.create_subprocess_exec(
         repo_root() / "tools/decisions/bag_reader",
         path,
-        bindings[0].topic,
-        bindings[1].topic,
+        camera,
+        encoder,
         question.tracking.calibration.native_unit,
         env={**os.environ, "RCUTILS_LOGGING_USE_STDOUT": "0"},
         stdin=asyncio.subprocess.DEVNULL,

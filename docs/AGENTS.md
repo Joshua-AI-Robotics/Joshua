@@ -83,7 +83,6 @@ still-relevant work to issues/PRs, keep implemented contracts with their owners,
 then remove these documents and their index entries.
 
 - [Camera-head and R2S2R demo plan](CAMERA_HEAD_DEMO.md)
-- [OpenAI Decisions API camera-head demo plan](OPENAI_DECISIONS_CAMERA_HEAD_DEMO.md)
 - [Robot nervous-system demo plan](ROBOT_NERVOUS_SYSTEM_DEMO.md)
 
 ## Directory navigation

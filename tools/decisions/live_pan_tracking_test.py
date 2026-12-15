@@ -14,6 +14,7 @@ from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 from ai.inference.manifest import repo_root
 from config.proto.config_pb2 import Config
 from tools.decisions.live_pan_tracking import LivePanBridge, LivePanTracking
+from tools.decisions.tracking_replay import ReplayClock
 
 
 class LivePanTest(unittest.IsolatedAsyncioTestCase):
@@ -142,8 +143,9 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
 
                 motor = Mock(enable=enable, stop=AsyncMock(side_effect=stopped.set))
                 tracker = LivePanBridge(self.config, self.trace, motor)
-                tracker.now = lambda: tracker.clock.now
-                tracker.clock.advance(self.trace["start_ns"])
+                clock = ReplayClock()
+                tracker.now = lambda: clock.now
+                clock.advance(self.trace["start_ns"])
                 position, frame = [
                     json_format.ParseDict(event["packet"], PerceptionPacket())
                     for event in self.trace["events"][:2]
@@ -170,16 +172,14 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                     task = asyncio.create_task(tracker.run(api))
                     try:
                         await asyncio.sleep(0)
-                        tracker.clock.advance(
-                            frame.sample_metadata.host_receipt_steady_ns
-                        )
+                        clock.advance(frame.sample_metadata.host_receipt_steady_ns)
                         tracker.position(position)
                         self.assertTrue(tracker.receive_frame(frame))
                         await asyncio.wait_for(entered.wait(), 2)
                         if reason == "stop":
                             tracker.set_goal(None)
                         elif reason == "expire":
-                            tracker.clock.advance(tracker.now() + 500_000_000)
+                            clock.advance(tracker.now() + 500_000_000)
                         else:
                             position.sample_metadata.sequence += 1
                             position.position.position = 0.1
@@ -199,7 +199,8 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         settings = config.ai.models.single_models[0].decisions_config
         settings.deadline_ms = settings.max_receipt_age_ms = 1000
         tracker = LivePanTracking(config, trace)
-        tracker.now = lambda: tracker.clock.now
+        clock = ReplayClock()
+        tracker.now = lambda: clock.now
         tracker.set_goal("Keep the green apple on the left edge.")
         position, frame = [
             json_format.ParseDict(event["packet"], PerceptionPacket())
@@ -294,7 +295,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             record=tracker.record,
             sink=sink,
             clock=tracker.now,
-            schedule_at=tracker.clock.schedule,
+            schedule_at=clock.schedule,
         ) as session:
             tracker.session = session
             generation = session.start(
@@ -307,7 +308,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 (2, None, None, None, 4, None, None, None, None, None)
             ):
                 stamp = trace["start_ns"] + index * 500_000_000
-                tracker.clock.advance(stamp)
+                clock.advance(stamp)
                 for packet in (frame, position):
                     packet.sample_metadata.host_receipt_steady_ns = stamp
                     packet.sample_metadata.sequence = index + 1
@@ -321,7 +322,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(tracker.sample_frame(session, generation, frame))
                 self.assertFalse(tracker.sample_frame(session, generation, frame))
                 if index == 0:
-                    tracker.clock.advance(stamp + 500_000_000)
+                    clock.advance(stamp + 500_000_000)
                     self.assertFalse(tracker.sample_frame(session, generation, frame))
                 while tracker.pending:
                     tracker.changed.clear()

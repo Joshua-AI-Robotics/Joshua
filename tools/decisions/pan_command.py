@@ -12,21 +12,21 @@ from ai.inference.motor_policy import (
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 
 
-def tracking_actuator(config, joint_name):
-    actuators = [
-        action.actuator
+def tracking_action(config, joint_name):
+    actions = [
+        action
         for action in config.robot.actions.single_actions
         if action.HasField("actuator") and action.actuator.actuator_name == joint_name
     ]
-    if len(actuators) != 1:
+    if len(actions) != 1:
         raise ValueError("Pan tracking requires one actuator for the tracking joint")
-    return actuators[0]
+    return actions[0]
 
 
 def configured_pan_range(config, question):
     if not config.HasField("robot"):
         return None
-    actuator = tracking_actuator(config, question.joint_name)
+    actuator = tracking_action(config, question.joint_name).actuator
     calibration = question.tracking.calibration
     if actuator.motor_type != MOTOR_STS3215:
         raise ValueError("The physical camera head requires an STS3215 pan actuator")
@@ -100,12 +100,3 @@ def position_tick(actuator, joint, cal, position):
     if not joint.minimum <= angle <= joint.maximum:
         return None
     return tick
-
-
-async def stop_pan(session, stop_actuator):
-    try:
-        session.stop()
-    finally:
-        reply = await stop_actuator()
-        if not reply.success:
-            raise RuntimeError(f"Pan stop failed: {reply.message}")

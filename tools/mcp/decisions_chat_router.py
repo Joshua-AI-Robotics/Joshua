@@ -1,6 +1,5 @@
 import asyncio
 import json
-import re
 import secrets
 import time
 
@@ -25,7 +24,7 @@ async def wait_for_result(future, timeout):
 
 
 class DecisionsRequests:
-    def __init__(self, api, observer, deadline=20, replay=None, goals=None):
+    def __init__(self, api, observer, deadline=20, goals=None):
         self.api = api
         self.observer = observer
         self.deadline = deadline
@@ -36,7 +35,6 @@ class DecisionsRequests:
         self.waiter = None
         self.turn_finished = None
         self.interrupt_routing = asyncio.Lock()
-        self.replay = replay
         self.goals = goals
         self.min_route_confidence = (
             goals.min_route_confidence
@@ -50,7 +48,7 @@ class DecisionsRequests:
         if type(sequence) is not int or sequence < 1:
             raise ValueError("Use a positive integer sequence.")
         if self.pending and sequence == self.pending["sequence"]:
-            if "replay_command" in self.pending or self.pending.get("goal_stopped"):
+            if self.pending.get("goal_stopped"):
                 return "completed"
             if sequence <= self.stopped_through:
                 return "stopped"
@@ -63,11 +61,6 @@ class DecisionsRequests:
             raise ValueError("Unknown turn.")
         self.stopped_through = max(sequence, self.stopped_through)
         return "stopped"
-
-    def bind_replay(self, replay):
-        if self.active:
-            self.stop(self.pending["sequence"])
-        self.replay = replay
 
     async def request(self, text, sequence):
         if type(text) is not str or not 0 < len(text.strip()) <= 2000:
@@ -86,7 +79,6 @@ class DecisionsRequests:
             "outcome": "completed",
         }
         started = time.monotonic()
-        replay = self.replay
         deadline = started + self.deadline
 
         if self.active is not None:
@@ -95,14 +87,13 @@ class DecisionsRequests:
                 or sequence != max(self.sequence, self.pending["sequence"]) + 1
             ):
                 raise ValueError("Turn is out of sequence or already in progress.")
-            return await self.interrupt(text, report, replay, started)
+            return await self.interrupt(text, report, started)
         if sequence != self.sequence + 1:
             raise ValueError("Turn is out of sequence or already in progress.")
 
         def admissible():
             return (
                 self.pending is report
-                and self.replay is replay
                 and sequence > self.stopped_through
                 and time.monotonic() < deadline
             )
@@ -113,13 +104,13 @@ class DecisionsRequests:
             if sequence <= self.stopped_through:
                 raise asyncio.CancelledError()
             self.active = asyncio.create_task(
-                self.dispatch(text, report, replay, admissible, self.history)
+                self.dispatch(text, report, admissible, self.history)
             )
             self.waiter = asyncio.shield(self.active)
             report["reply"] = await wait_for_result(self.waiter, self.deadline)
             if time.monotonic() >= deadline:
                 raise asyncio.TimeoutError()
-            if not admissible() and "replay_command" not in report:
+            if not admissible():
                 raise asyncio.CancelledError()
         except (asyncio.TimeoutError, APITimeoutError):
             self.stop(sequence)
@@ -148,13 +139,6 @@ class DecisionsRequests:
                 "cancelled",
             }:
                 self.goals.stop()
-            if "replay_command" in report:
-                cmd = report["replay_command"]
-                report.update(
-                    outcome="completed",
-                    reply=f"Replay recorded one {cmd['joint']} target at "
-                    f"{cmd['radians']:+.3f} rad. No hardware moved.",
-                )
             if self.active:
                 self.active.add_done_callback(
                     lambda t: None if t.cancelled() else t.exception()
@@ -181,7 +165,7 @@ class DecisionsRequests:
             self.last = text, receipt
         turn = {"message": text, "route": report["route"]}
         if report["route"] in {"answer", "clarify", "unsupported"} or (
-            report["route"] in {"status", "scene", "head", "observe", "goal_status"}
+            report["route"] in {"status", "observe", "goal_status"}
             and report["outcome"] == "completed"
         ):
             turn["reply"] = report.get("reply", "")[:1000]
@@ -195,21 +179,17 @@ class DecisionsRequests:
         report["goal_stopped"] = True
         return "Goal stopped."
 
-    async def interrupt(self, text, report, replay, started):
+    async def interrupt(self, text, report, started):
         async with self.interrupt_routing:
             previous = self.turn_finished
             classification = dict(report)
             routing = asyncio.create_task(
-                self.classify(text, classification, replay, self.history)
+                self.classify(text, classification, self.history)
             )
             try:
                 await wait_for_result(routing, self.deadline)
                 if time.monotonic() - started >= self.deadline:
                     raise asyncio.TimeoutError()
-                if self.replay is not replay:
-                    raise ValueError(
-                        "The replay changed while the interruption was pending."
-                    )
                 report.update(classification)
                 if report["route"] != "stop_goal":
                     raise ValueError(
@@ -244,7 +224,7 @@ class DecisionsRequests:
                     self.finish_turn(text, report)
             return report
 
-    async def classify(self, text, report, replay, history):
+    async def classify(self, text, report, history):
         name = (
             "operator_intent"
             if self.goals is not None
@@ -263,7 +243,7 @@ class DecisionsRequests:
         if self.goals is not None:
             context["capabilities"] = self.goals.capabilities
             context["active_goal"] = (
-                self.goals.replay.goal if self.goals.replay else None
+                self.goals.session.goal if self.goals.session else None
             )
             instructions = (
                 "Classify the current operator message. Which offered capability does "
@@ -285,24 +265,6 @@ class DecisionsRequests:
                 act_once="Perform one deliberate movement of the head.",
                 stop_goal="Stop, cancel, end or suspend the active goal.",
                 goal_status="Report progress or the latest outcome of a goal.",
-            )
-        if replay is not None:
-            routes["scene"] = (
-                "Answer questions and requests for information about objects in the "
-                "current camera image, including their locations, without moving."
-            )
-            routes["head"] = (
-                "Orient the camera to look at a named object. A direction to look at "
-                "something asks for this action even if the object is outside the "
-                "image."
-            )
-            instructions += (
-                " The camera is mounted on a movable head. Directing the camera "
-                "toward a named object selects head, including polite requests "
-                "phrased as questions. An imperative to look at an object directs "
-                "the head. Asking for a description or location selects "
-                "scene. A request for visual information with a direction to hold "
-                "the camera still selects scene. No grasping."
             )
         parts = [
             {"type": "input_json", "data": context},
@@ -345,8 +307,8 @@ class DecisionsRequests:
         report["route"] = route
         return routes
 
-    async def dispatch(self, text, report, replay, admissible, history):
-        routes = await self.classify(text, report, replay, history)
+    async def dispatch(self, text, report, admissible, history):
+        routes = await self.classify(text, report, history)
         route = report["route"]
         if not admissible():
             return None
@@ -384,15 +346,6 @@ class DecisionsRequests:
                 single_step=route == "act_once",
                 context=context,
             )
-        if route == "head":
-            target = await self.bind_target(text, report)
-            if not admissible():
-                return None
-            if target is None:
-                report["outcome"] = "unbound_target"
-                return "Which object should the replay head turn toward?"
-            report["config_id"] = replay.config_id
-            return await replay.step(target, report, self.api, admissible)
         if route == "status":
             observed = await self.observer.get_runtime_status()
             report["observation"] = {
@@ -449,15 +402,6 @@ class DecisionsRequests:
                 {"type": "input_text", "text": json.dumps(evidence)},
                 {"type": "input_image", "image_url": image_url},
             ]
-        if route == "scene":
-            instructions += (
-                " Answer only the specific visual question using the synthetic replay "
-                "frame. Omit incidental details and speculation."
-            )
-            messages[-1]["content"] = [
-                {"type": "input_text", "text": text},
-                {"type": "input_image", "image_url": replay.image_url},
-            ]
         response = await self.api.responses.create(
             model="gpt-4.1-mini-2025-04-14",
             instructions=instructions,
@@ -473,54 +417,4 @@ class DecisionsRequests:
         if response.status != "completed" or not response.output_text.strip():
             report["outcome"] = "unanswered"
             return "The answer provider could not complete this reply."
-        reply = response.output_text.strip()
-        return "Synthetic camera replay\n\n" + reply if route == "scene" else reply
-
-    async def bind_target(self, text, report):
-        started = time.monotonic()
-        binding = await self.api.responses.create(
-            model="gpt-4.1-mini-2025-04-14",
-            store=False,
-            max_output_tokens=96,
-            instructions=(
-                "Copy the named object's description verbatim from this operator "
-                "message, omitting the article. A polite request phrased as a "
-                "question can direct the camera to face or follow an object. "
-                "Extract the object when the operator wants that action performed. "
-                "Return null for an inquiry about capabilities or the scene, "
-                "a prohibition, a conditional action, multiple targets, a direction "
-                "alone, or an unresolved reference."
-            ),
-            input=text,
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "visual_target",
-                    "strict": True,
-                    "schema": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": ["target"],
-                        "properties": {"target": {"type": ["string", "null"]}},
-                    },
-                }
-            },
-        )
-        report["binding_ms"] = round((time.monotonic() - started) * 1000)
-        report["binding_id"] = binding._request_id
-        report["binding_tokens"] = getattr(binding.usage, "total_tokens", None)
-        if binding.status == "completed" and binding.output_text:
-            bound = json.loads(binding.output_text)
-            target = bound.get("target") if isinstance(bound, dict) else None
-            if (
-                isinstance(target, str)
-                and target
-                and target == target.strip()
-                and target.isprintable()
-                and re.search(r"\w", target)
-                and re.search(
-                    r"(?<!\w)" + re.escape(target) + r"(?!\w)", text, re.IGNORECASE
-                )
-            ):
-                return target.casefold()
-        return None
+        return response.output_text.strip()

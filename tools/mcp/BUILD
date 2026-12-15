@@ -234,6 +234,7 @@ ros2_cpp_binary(
 py_library(
     name = "decisions_request",
     srcs = ["decisions_chat_router.py"],
+    visibility = ["//tools/decisions:__pkg__"],
     deps = [
         "//ai/models/decisions:adapter",
         "//ai/models/decisions:client",
@@ -250,61 +251,46 @@ py_library(
     ],
 )
 
-py_binary(
-    name = "decisions_server",
-    srcs = ["decisions_server.py"],
+py_library(
+    name = "chat_server",
+    srcs = ["chat_server.py"],
     visibility = ["//tools/decisions:__pkg__"],
     deps = [
-        ":config_validation_lib",
         ":decisions_request",
-        ":goal_chat",
-        ":head_replay",
-        "//ai/inference:manifest",
-        "//tools/decisions:bag",
-        "//tools/decisions:head_replay",
     ] + model_requirement("decisions", "openai") + mcp_requirement("mcp"),
 )
 
 py_binary(
-    name = "decisions_replay_demo",
-    srcs = ["decisions_replay_demo.py"],
-    deps = mcp_requirement("mcp"),
-)
-
-py_test(
-    name = "decisions_replay_demo_test",
-    srcs = ["decisions_replay_demo_test.py"],
-    deps = [":decisions_replay_demo"] + mcp_requirement("mcp"),
+    name = "decisions_server",
+    srcs = ["decisions_server.py"],
+    data = ["//config/config_preset:config_presets"],
+    deps = [
+        ":chat_server",
+        ":config_validation_lib",
+        ":goal_chat",
+        "//ai/inference:manifest",
+        "//tools/decisions:bag",
+        "//tools/decisions:pan_tracking",
+        "//tools/decisions:tracking_replay",
+    ],
 )
 
 py_test(
     name = "decisions_request_test",
     srcs = ["decisions_chat_router_test.py"],
+    data = [
+        "//config/config_preset:config_presets",
+        "//tools/decisions:tracking_trace.json",
+    ],
     main = "decisions_chat_router_test.py",
     deps = [
+        ":chat_server",
+        ":config_validation_lib",
         ":decisions_request",
-        ":decisions_server",
         ":goal_chat",
-        ":head_replay",
         "//ai/inference:manifest",
         "//ai/models/decisions:client",
-        "//tools/decisions:head_replay",
-    ] + requirement("pillow") + mcp_requirement("mcp") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
-)
-
-py_library(
-    name = "head_replay",
-    srcs = ["head_replay.py"],
-    data = [
-        "//ai/models/decisions:model.textproto",
-        "//config:joshua_validate_config",
-        "//config/config_preset:config_presets",
-    ],
-    deps = [
-        "//ai/inference:manifest",
-        "//ai/inference:motor_policy",
-        "//ai/models:registry",
-        "//ai/models/decisions:adapter",
-        "//config/proto:config_py_proto",
-    ] + requirement("pillow") + requirement("protobuf"),
+        "//tools/decisions:pan_tracking",
+        "//tools/decisions:tracking_replay",
+    ] + mcp_requirement("mcp") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )

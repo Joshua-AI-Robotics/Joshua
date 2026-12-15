@@ -1,5 +1,7 @@
 import math
 
+from ros2.proto import ros2_data_type_pb2
+
 
 def validate_sample(packet, expected, topic):
     actual = packet.WhichOneof("data_type")
@@ -22,3 +24,24 @@ def require_position_unit(unit, calibrated_unit, topic):
         raise ValueError(
             f"Encoder unit {unit!r} on {topic} requires a matching preset calibration"
         )
+
+
+def require_same_clock(clock, other):
+    if not clock or clock == "unavailable" or clock != other:
+        raise ValueError("Samples must share a known host receipt clock")
+
+
+def tracking_topics(model):
+    bindings = model.node.subscriptions
+    if (
+        len(bindings) != 2
+        or bindings[0].topic == bindings[1].topic
+        or any(
+            not sub.topic or sub.ros2_data_type != ros2_data_type_pb2.UINT8_MULTI_ARRAY
+            for sub in bindings
+        )
+    ):
+        raise ValueError(
+            "Expected distinct frame and joint packet subscriptions in the preset"
+        )
+    return bindings[0].topic, bindings[1].topic

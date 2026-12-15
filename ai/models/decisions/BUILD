@@ -47,8 +47,8 @@ py_test(
     srcs = ["tests/adapter_test.py"],
     data = [
         "model.textproto",
+        "tests/testdata/decisions_indexer_replay.pbtxt",
         "//config:joshua_validate_config",
-        "//config/config_preset:config_presets",
     ],
     main = "tests/adapter_test.py",
     deps = [

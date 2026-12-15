@@ -33,8 +33,7 @@ BINARIES = (
 )
 IMAGE_OBSERVER = "tools/mcp/image_observer"
 DECISIONS_BINARY = "tools/mcp/decisions_server"
-DEMO_BINARY = "tools/mcp/decisions_replay_demo"
-PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER, DECISIONS_BINARY, DEMO_BINARY)
+PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER, DECISIONS_BINARY)
 ROOT_LABEL = "io.joshua.mcp.root"
 
 
@@ -888,23 +887,6 @@ class Runtime:
                 "MCP protocol check did not produce a passing report", "smoke_failed"
             ) from error
 
-    @contextlib.contextmanager
-    def replay_transcript(self, state):
-        directory = self.root / "output/decisions-live"
-        directory.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w", prefix="replay-", suffix=".jsonl", dir=directory, delete=False
-        ) as report:
-            print(f"Replay transcript: {report.name}", file=sys.stderr)
-            header = {
-                "event": "run",
-                "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                "stack": self.stack,
-                "source": state["source"],
-            }
-            print(json.dumps(header), file=report, flush=True)
-            yield report
-
     def camera_connection(self, state, container):
         helper = self.state_dir / state["generation"] / IMAGE_OBSERVER
         if not helper.is_file() or not os.access(helper, os.X_OK):
@@ -1001,7 +983,6 @@ class Runtime:
         *,
         mode="serve",
         observation_dir=None,
-        head_replay=False,
         tracking_bag=None,
         tracking_preset=None,
     ):
@@ -1075,14 +1056,11 @@ class Runtime:
         service = "mcp-serve" if mode == "serve" else "mcp-decisions"
         command, env = self.compose_command(state, service, extra, camera=camera)
         if service == "mcp-decisions":
-            binary = DEMO_BINARY if mode == "demo-decisions" else DECISIONS_BINARY
-            if not (self.state_dir / state["generation"] / binary).is_file():
+            if not (self.state_dir / state["generation"] / DECISIONS_BINARY).is_file():
                 raise McpError("Run prepare to build the Decisions tool.")
             if not self.environ.get("OPENAI_API_KEY"):
                 raise McpError("Set OPENAI_API_KEY for the Decisions MCP server.")
-            command.append("/opt/joshua-mcp/" + binary)
-            if head_replay:
-                command.append("--head-replay")
+            command.append("/opt/joshua-mcp/" + DECISIONS_BINARY)
             if tracking_bag is not None:
                 bag = tracking_bag.resolve(strict=True)
                 if not bag.is_dir() or ":" in str(bag):
@@ -1132,16 +1110,10 @@ class Runtime:
                 previous[signum] = signal.signal(signum, stop)
             if interrupted is not None:
                 return 128 + interrupted
-            transcript = (
-                self.replay_transcript(state)
-                if mode == "demo-decisions"
-                else contextlib.nullcontext()
-            )
-            with transcript as report:
-                child = subprocess.Popen(command, cwd=self.root, env=env, stdout=report)
-                if interrupted is not None:
-                    stop(interrupted, None)
-                return child.wait()
+            child = subprocess.Popen(command, cwd=self.root, env=env)
+            if interrupted is not None:
+                stop(interrupted, None)
+            return child.wait()
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
@@ -1166,7 +1138,6 @@ def main(argv=None):
             "prepare",
             "serve",
             "serve-decisions",
-            "demo-decisions",
             "doctor",
             "check",
         ),
@@ -1193,16 +1164,10 @@ def main(argv=None):
     parser.add_argument(
         "--observation-dir", type=Path, help="Runtime snapshots for serve-decisions"
     )
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument(
+    parser.add_argument(
         "--tracking-bag",
         type=Path,
         help="Replay a recorded bag with chat-controlled tracking",
-    )
-    mode.add_argument(
-        "--head-replay",
-        action="store_true",
-        help="Enable the synthetic camera-head replay",
     )
     parser.add_argument(
         "--tracking-preset",
@@ -1213,11 +1178,9 @@ def main(argv=None):
     if args.tracking_preset and not args.tracking_bag:
         parser.error("--tracking-preset requires --tracking-bag")
     if (
-        args.observation_dir or args.head_replay or args.tracking_bag
+        args.observation_dir or args.tracking_bag
     ) and args.command != "serve-decisions":
-        parser.error(
-            "Use serve-decisions for --observation-dir, --tracking-bag or --head-replay"
-        )
+        parser.error("Use serve-decisions for --observation-dir or --tracking-bag")
     if args.command != "serve" and any(
         value is not None
         for value in (args.ros_config, args.camera_id, args.runtime_container)
@@ -1233,11 +1196,10 @@ def main(argv=None):
             camera_id=args.camera_id,
             runtime_container=args.runtime_container,
         )
-    if args.command in ("serve-decisions", "demo-decisions"):
+    if args.command == "serve-decisions":
         return runtime.serve(
             mode=args.command,
             observation_dir=args.observation_dir,
-            head_replay=args.head_replay,
             tracking_bag=args.tracking_bag,
             tracking_preset=args.tracking_preset,
         )

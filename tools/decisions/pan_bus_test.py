@@ -29,8 +29,9 @@ from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
+from tools.decisions.hardware_demo import pan_endpoint, run_hardware
 from tools.decisions.live_pan_tracking import LivePanBridge
-from tools.decisions.pan_command import stop_pan, verified_pan_tick
+from tools.decisions.pan_command import verified_pan_tick
 from tools.decisions.ros_pan import RosPanMotor, subscribe_pan_inputs
 from tools.decisions.sts_bus_fixture import SimulatedSts
 
@@ -143,8 +144,19 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         await self.until(future.done)
         return future.result()
 
+    async def stop_session(self, session):
+        try:
+            session.stop()
+        finally:
+            reply = await self.service(self.stop)
+            if not reply.success:
+                raise RuntimeError(f"Pan stop failed: {reply.message}")
+
     async def respond(self, request):
-        if self.choice is None:
+        (question,) = json.loads(request.content)["questions"]
+        if question["name"] == "operator_intent":
+            choice = "set_goal"
+        elif self.choice is None:
             self.entered.set()
             try:
                 await self.release.wait()
@@ -153,23 +165,15 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
             choice = "pan_right"
         else:
             choice = self.choice
-        labels = [c.label for c in self.settings.policy.questions[0].choices]
+        labels = [c["value"] for c in question["choices"]]
         probabilities = [
-            {
-                "value": label,
-                "probability": (
-                    self.confidence
-                    if label == choice
-                    else (1 - self.confidence) / (len(labels) - 1)
-                ),
-            }
-            for label in labels
+            {"value": label, "probability": float(label == choice)} for label in labels
         ]
         answer = dict(
             type="choice",
-            name="next_action",
+            name=question["name"],
             choice=choice,
-            confidence=self.confidence,
+            confidence=1.0,
             probabilities=probabilities,
         )
         return httpx2.Response(
@@ -193,19 +197,11 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
         if tick is not None:
             self.pub.publish(self.message(data=float(tick)))
 
-    def submit(
-        self, session, sequence, choice, centers, confidence=1.0, distractor=None
-    ):
-        self.choice, self.confidence = choice, confidence
+    def submit(self, session, sequence, choice):
+        self.choice = choice
         now = time.monotonic_ns()
-        pixels = bytearray(200 * 3)
-        for x, color in [(x, b"\xff\x00\x00") for x in centers] + (
-            [(distractor, b"\x00\x00\xff")] if distractor is not None else []
-        ):
-            start = 3 * round(x * 199)
-            pixels[start : start + 3] = color
         frame = EvidenceSample(
-            "frame", SampleId("camera", 0, sequence), Rgb8(200, 1, bytes(pixels)), now
+            "frame", SampleId("camera", 0, sequence), Rgb8(1, 1, b"rgb"), now
         )
         goal = EvidenceSample(
             "goal",
@@ -259,35 +255,16 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 self.release.set()
 
-    async def test_live_bridge_samples_while_moving_and_stops_without_arrival(self):
-        self.node.destroy_publisher(self.pub)
-        motor = RosPanMotor(self.node, self.topic, self.prefix)
-        await self.until(motor.ready)
-        trace = dict(
-            run="async-pan",
-            start_ns=time.monotonic_ns(),
-            host_clock_id="fixture",
-            camera_source="camera",
-            joint_source="encoder",
-            goal="Center the mug.",
-        )
-        tracker = LivePanBridge(self.config, trace, motor)
-        self.choice = "pan_left"
-        self.confidence = 1.0
-        tracker.sample_period_ns = 10_000_000
+    def sensor_publishers(self):
         from std_msgs.msg import UInt8MultiArray
 
         bindings = self.config.ai.models.single_models[0].node.subscriptions
         for sub in bindings:
             sub.topic = self.prefix + sub.topic
-        subscribe_pan_inputs(self.node, self.config, tracker)
         camera, encoder = [
             self.node.create_publisher(UInt8MultiArray, sub.topic, 5)
             for sub in bindings
         ]
-        await self.until(
-            lambda: all(pub.get_subscription_count() == 1 for pub in (camera, encoder))
-        )
 
         def sample(sequence, frame=False):
             packet = PerceptionPacket()
@@ -308,6 +285,115 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
             meta.native_unit = "sts3215_tick"
             packet.position.position = self.bus.position
             encoder.publish(UInt8MultiArray(data=packet.SerializeToString()))
+
+        return camera, encoder, sample
+
+    def test_hardware_demo_requires_opt_in_and_hold(self):
+        command = [
+            self.root / "tools/decisions/hardware_demo",
+            "--config",
+            self.root
+            / "config/config_preset/example/decisions_tracking_simulation.pbtxt",
+            "--board-node",
+            "/board",
+            "--goal",
+            "Keep the mug centered.",
+            "--duration-seconds",
+            "1",
+        ]
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("--enable-motion", result.stderr)
+        result = subprocess.run(
+            [*command, "--enable-motion"],
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, OPENAI_API_KEY="fixture"),
+            timeout=15,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("hardware tracking preset in MODE_TEST", result.stderr)
+        action = self.config.robot.actions.single_actions[0]
+        action.actuator.sts3215_config.hold_position_on_enable = False
+        with self.assertRaisesRegex(ValueError, "hold on enable"):
+            pan_endpoint(self.config, "/board")
+
+    async def test_hardware_demo_completes_goal(self):
+        report, rows = await self.run_demo("finished")
+        self.assertEqual(report["route"], "set_goal")
+        self.assertEqual(rows[-1]["outcome"], "goal_complete")
+        self.assertFalse(self.bus.torque)
+        self.assertEqual(self.bus.goals, [])
+
+    async def test_hardware_demo_stops_on_competing_command_publisher(self):
+        with self.assertRaisesRegex(RuntimeError, "ambiguous ROS endpoint"):
+            await self.run_demo("pan_left", interrupt=True)
+        self.assertFalse(self.bus.torque)
+        self.assertEqual(self.bus.goals, [2048, 1983])
+
+    async def run_demo(self, choice, interrupt=False):
+        self.node.destroy_publisher(self.pub)
+        self.config.robot.actions.single_actions[0].node.subscriptions[
+            0
+        ].topic = self.topic
+        _, _, sample = self.sensor_publishers()
+        self.choice = choice
+        async with AsyncOpenAI(
+            api_key="fixture",
+            http_client=httpx2.AsyncClient(
+                transport=httpx2.MockTransport(self.respond)
+            ),
+        ) as api:
+            task = asyncio.create_task(
+                run_hardware(
+                    self.node,
+                    self.config,
+                    self.prefix.rsplit("/", 1)[0],
+                    api,
+                    "Keep the mug centered.",
+                    5,
+                    asyncio.Event(),
+                )
+            )
+            try:
+                for seq in range(300):
+                    if task.done():
+                        return await task
+                    if interrupt and self.bus.goal == 1983:
+                        break
+                    sample(seq)
+                    sample(seq, True)
+                    await asyncio.sleep(0.01)
+                self.assertEqual(self.bus.goal, 1983)
+                self.assertTrue(self.bus.torque)
+                self.node.create_publisher(self.message, self.topic, 1)
+                return await asyncio.wait_for(task, 2)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_live_bridge_samples_while_moving_and_stops_without_arrival(self):
+        self.node.destroy_publisher(self.pub)
+        motor = RosPanMotor(self.node, self.topic, self.prefix)
+        await self.until(motor.ready)
+        trace = dict(
+            run="async-pan",
+            start_ns=time.monotonic_ns(),
+            host_clock_id="fixture",
+            camera_source="camera",
+            joint_source="encoder",
+            goal="Center the mug.",
+        )
+        tracker = LivePanBridge(self.config, trace, motor)
+        self.choice = "pan_left"
+        tracker.sample_period_ns = 10_000_000
+        camera, encoder, sample = self.sensor_publishers()
+        subscribe_pan_inputs(
+            self.node, self.config, tracker.receive_frame, tracker.position
+        )
+        await self.until(
+            lambda: all(pub.get_subscription_count() == 1 for pub in (camera, encoder))
+        )
 
         async with AsyncOpenAI(
             api_key="fixture",
@@ -349,29 +435,29 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
     async def test_calibrated_tracking_and_operator_stop(self):
         async with self.tracking_session() as session:
             for seq, choice in enumerate(("hold", "finished", "ask_operator")):
-                self.submit(session, seq, choice, ())
+                self.submit(session, seq, choice)
                 result = await asyncio.wait_for(self.result.get(), 2)
                 self.assertIsInstance(result.outcome, NoCommand)
             self.assertEqual(self.checked, [])
-            for seq, choice, x, tick in [
-                (3, "fine_left", 0.475, 2032),
-                (4, "fine_right", 0.525, 2064),
-                (5, "half_left", 0.45, 2015),
-                (6, "half_right", 0.55, 2081),
-                (10, "pan_left", 0.1, 1983),
-                (11, "pan_right", 0.9, 2113),
+            for seq, choice, tick in [
+                (3, "fine_left", 2032),
+                (4, "fine_right", 2064),
+                (5, "half_left", 2015),
+                (6, "half_right", 2081),
+                (10, "pan_left", 1983),
+                (11, "pan_right", 2113),
             ]:
-                self.submit(session, seq, choice, (x,))
+                self.submit(session, seq, choice)
                 result = await asyncio.wait_for(self.result.get(), 2)
                 self.assertEqual(self.checked[-1], tick)
                 await self.until(lambda: self.bus.goals and self.bus.goals[-1] == tick)
             self.assertEqual(self.bus.goals, [2048, 2032, 2064, 2015, 2081, 1983, 2113])
             self.check_admission(result)
             self.assertEqual(self.bus.advance(8), 2056)
-            self.submit(session, 12, None, (0.9,))
+            self.submit(session, 12, None)
             await asyncio.wait_for(self.entered.wait(), 2)
             self.assertNotEqual(self.bus.position, self.bus.goals[-1])
-            await stop_pan(session, lambda: self.service(self.stop))
+            await self.stop_session(session)
             stopped = await asyncio.wait_for(self.result.get(), 2)
             self.assertEqual(stopped.outcome, NoCommand.INACTIVE)
             self.assertEqual(self.bus.advance(100), 2056)
@@ -442,11 +528,11 @@ class PanBusTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_bus_reports_failed_stop(self):
         async with self.tracking_session() as session:
-            self.submit(session, 0, None, (0.9,))
+            self.submit(session, 0, None)
             await asyncio.wait_for(self.entered.wait(), 2)
             self.bus.reject_disable = True
             with self.assertRaisesRegex(RuntimeError, "Pan stop failed"):
-                await stop_pan(session, lambda: self.service(self.stop))
+                await self.stop_session(session)
             stopped = await asyncio.wait_for(self.result.get(), 2)
             self.assertEqual(stopped.outcome, NoCommand.INACTIVE)
         self.assertTrue(self.bus.torque)

@@ -69,12 +69,12 @@ If a provider reply arrives while due events may still be unread, the receipt
 records `replay_behind` and playback suppresses the command. A sensor
 discontinuity invalidates pending decisions and clears old feedback. The same
 goal resumes once fresh camera and joint samples are available. Commands are
-collected in memory. The [three-turn operator demo](mcp/AGENTS.md#camera-head-replay)
-has a separate entry point.
+collected in memory.
 
 ## Camera-head demo presets
 
-The operator supplies the goal through chat in both environments.
+Both environments route the operator’s wording through Decisions. The hardware
+demo takes one goal on the command line. MuJoCo accepts multiple chat turns.
 
 - For the XWF camera and STS3215 pan head, use
   [decisions_tracking_hardware.pbtxt](../config/config_preset/example/decisions_tracking_hardware.pbtxt).
@@ -100,7 +100,8 @@ uses the latest measured angle when the reply arrives. The hardware preset
 rejects a reply if the encoder moved more than 0.03 rad since sampling and
 restricts the available actions to the configured operational travel.
 
-[TrackingReplay](decisions/tracking_replay.py) estimates body centerlines
+[PanTracking](decisions/pan_tracking.py) shares frame preparation, position
+feedback, goal revisions and result records across all three paths. It estimates body centerlines
 from the midpoint of contiguous columns with at least half the peak pixel
 count for a hue, reducing the bias from thin handles. It skips neutral colors,
 dominant backgrounds and hues with multiple qualifying bands. For each
@@ -138,14 +139,42 @@ and simulated motion.
 
 ## Live camera sampling
 
-The bench client supplies a [RosPanMotor](decisions/ros_pan.py) with the
-configured position topic and the selected board node's actuator service
-prefix. Bind the frame and encoder subscriptions with `subscribe_pan_inputs`.
-Spin the ROS node on the same event loop as
-[LivePanBridge.run](decisions/live_pan_tracking.py) and keep spinning through
-shutdown so the stop service can respond. The launcher and board node retain
-ownership of the devices. Follow the [hardware rules](../AGENTS.md#hardware-safety--read-this-first)
-before starting the physical nodes or sending motion commands.
+The [hardware demo](decisions/hardware_demo.py) connects to already running
+ROS 2 nodes. It can move the physical head. Follow the
+[hardware rules](../AGENTS.md#hardware-safety--read-this-first) before starting
+any of these processes. Verify the mounting, travel, cable clearance, torque
+state and physical stop. Use a dedicated ROS domain and a single Docker dev
+environment with the expected camera and serial device mappings. Supply
+`OPENAI_API_KEY` only to the demo. The goal, selected camera images and joint
+measurements go to OpenAI.
+
+Build once in the repository root. Run each of the three binaries in a
+separate terminal in the same container with the same absolute `preset` path
+and ROS domain. The node IDs and names below match the hardware preset.
+
+```bash
+bazel build //ros2:board_pubsub //ros2:camera_publisher //tools/decisions:hardware_demo
+preset="$PWD/config/config_preset/example/decisions_tracking_hardware.pbtxt"
+bazel-bin/ros2/board_pubsub pan_test_board_pubsub 2 "$preset"
+bazel-bin/ros2/camera_publisher pan_test_camera_publisher 1 "$preset"
+bazel-bin/tools/decisions/hardware_demo --config "$preset" \
+  --board-node /pan_test_board_pubsub --enable-motion --duration-seconds 60 \
+  --goal "Keep the blue mug centered."
+```
+
+The demo waits up to six seconds for fresh packets on one host clock, a
+single publisher per input, and a single command subscriber on the selected
+board. ROS graph checks detect conflicting endpoints and cannot authenticate
+devices. The [ROS client](decisions/ros_pan.py) uses the preset’s position
+topic and actuator name for the board’s enable, recover and stop services.
+The board owns the serial bus and the camera node owns image capture.
+
+The duration starts after discovery and includes routing. The demo ends on
+goal completion, timeout, Ctrl+C or endpoint loss. It continues spinning ROS
+during shutdown for stop acknowledgments. Discovery and the run limit use
+local monotonic time so paused RobotTime cannot extend them. A successful
+run prints the routing receipt followed by frame results as JSON Lines.
+Stop the board and camera nodes separately after the run.
 
 The bridge retains recent encoder samples, pairs each eligible frame with
 the closest receipt in the same host clock domain, and keeps the newest

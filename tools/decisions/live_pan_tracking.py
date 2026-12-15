@@ -1,24 +1,22 @@
 import asyncio
-import time
 from collections import deque
 
 from ai.inference.motor_policy import NoCommand
-from tools.decisions.bag import require_same_clock
 from tools.decisions.pan_command import (
     position_tick,
-    tracking_actuator,
+    tracking_action,
     verified_pan_tick,
 )
-from tools.decisions.sample_validation import validate_sample
-from tools.decisions.tracking_replay import TrackingReplay
+from tools.decisions.pan_tracking import PanTracking
+from tools.decisions.sample_validation import require_same_clock, validate_sample
 
 
-class LivePanTracking(TrackingReplay):
+class LivePanTracking(PanTracking):
     def __init__(self, config, trace):
         super().__init__(config, trace)
         if not self.operator_goal:
             raise ValueError("Live pan tracking requires an operator goal")
-        self.actuator = tracking_actuator(config, self.question.joint_name)
+        self.actuator = tracking_action(config, self.question.joint_name).actuator
         self.joint = next(
             j
             for j in self.settings.policy.requirements.joints
@@ -26,7 +24,6 @@ class LivePanTracking(TrackingReplay):
         )
         self._previous_delta = 0.0
         self._history = deque(maxlen=256)
-        self.now = time.monotonic_ns
         self._request = None
         self._next_sample_ns = 0
 
@@ -172,8 +169,6 @@ class LivePanBridge(LivePanTracking):
             self._ready.set()
             return
         super().record(event)
-        if event.phase == "result" and row.get("motor_status") == "busy":
-            row["outcome"] = "not_published"
 
     async def _arrival(self, row, tick, revision):
         cal = self.question.tracking.calibration
@@ -251,8 +246,6 @@ class LivePanBridge(LivePanTracking):
             finally:
                 if result.request_id.sequence in self.pending:
                     super().record(event)
-                    if row["command_rad"] is None:
-                        row["outcome"] = "not_published"
 
     async def run(self, api):
         async with self.adapter.session(

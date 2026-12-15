@@ -26,7 +26,7 @@ model ID, confidence threshold, freshness, total deadline and attempt budget.
 For motor-policy images, setting `jpeg_quality` (1–100) selects JPEG at the
 input dimensions. Omit it to retain lossless PNG. The adapter only encodes
 the supplied pixels and does not select a camera or a tracking target.
-The [rotary indexer example](../../config/config_preset/example/decisions_indexer_replay.pbtxt) uses an in-memory replay sink.
+The [rotary indexer test fixture](decisions/tests/testdata/decisions_indexer_replay.pbtxt) uses an in-memory replay sink.
 Validate the complete preset with `joshua_validate_config` before construction.
 The registry loads the [manifest](decisions/model.textproto). Use the adapter's
 async `session` context with named samples and a test sink. The ROS scalar host

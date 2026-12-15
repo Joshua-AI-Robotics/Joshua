@@ -6,7 +6,7 @@ from tools.decisions.pan_command import configured_pan_range
 
 
 class GoalChat:
-    def __init__(self, open_replay, config):
+    def __init__(self, open_tracking, config):
         (model,) = config.ai.models.single_models
         policy = model.decisions_config.policy
         (question,) = policy.questions
@@ -21,15 +21,15 @@ class GoalChat:
             if settings.HasField("min_route_confidence")
             else None
         )
-        self.open_replay = open_replay
-        self.replay = None
+        self.open_tracking = open_tracking
+        self.session = None
         self.task = None
         self.start_lock = asyncio.Lock()
         self.closing = False
 
     def stop(self):
-        if self.replay is not None:
-            self.replay.set_goal(None)
+        if self.session is not None:
+            self.session.set_goal(None)
 
     def status(self, report):
         if self.task is None:
@@ -42,40 +42,42 @@ class GoalChat:
                 report["outcome"] = "failed"
                 return f"Observation source failed: {error}"
             state = "Observation source closed."
-        elif self.replay is None:
+        elif self.session is None:
             state = "Opening the observation source."
-        elif self.replay.goal:
-            state = f"Active goal: {self.replay.goal}"
+        elif self.session.goal:
+            state = f"Active goal: {self.session.goal}"
         else:
             state = "No active goal."
         report["last_result"] = next(
             (
                 copy.deepcopy(row)
-                for row in (reversed(self.replay.rows.values()) if self.replay else ())
+                for row in (
+                    reversed(self.session.rows.values()) if self.session else ()
+                )
                 if "outcome" in row
             ),
             None,
         )
-        if self.replay and not self.replay.goal:
-            if self.replay.last_goal_outcome == "clarification_required":
+        if self.session and not self.session.goal:
+            if self.session.last_goal_outcome == "clarification_required":
                 return "Please clarify the goal or identify the subject in the image."
-            if self.replay.last_goal_outcome == "goal_complete":
+            if self.session.last_goal_outcome == "goal_complete":
                 return "Goal completed."
         return state
 
     async def start_goal(
         self, goal, report, api, admissible, *, single_step=False, context=()
     ):
-        def activate(replay):
-            replay.set_goal(goal, single_step=single_step, context=context)
-            report.update(goal=goal, goal_revision=replay.goal_revision)
+        def activate(tracking):
+            tracking.set_goal(goal, single_step=single_step, context=context)
+            report.update(goal=goal, goal_revision=tracking.goal_revision)
 
-        await self._use_replay(api, admissible, activate)
+        await self._use_tracking(api, admissible, activate)
         return f"Accepted goal: {goal}"
 
     async def observe(self, api, admissible):
-        waiter = await self._use_replay(
-            api, admissible, lambda replay: replay.next_observation()
+        waiter = await self._use_tracking(
+            api, admissible, lambda tracking: tracking.next_observation()
         )
         try:
             await asyncio.wait((waiter, self.task), return_when=asyncio.FIRST_COMPLETED)
@@ -85,21 +87,21 @@ class GoalChat:
         finally:
             waiter.cancel()
 
-    async def _use_replay(self, api, admissible, admit):
+    async def _use_tracking(self, api, admissible, admit):
         async with self.start_lock:
             if self.closing:
                 await self.close()
             if not admissible():
                 raise asyncio.TimeoutError()
             if self.task is not None and not self.task.done():
-                return admit(self.replay)
+                return admit(self.session)
             if self.task is not None and not self.task.cancelled():
                 self.task.exception()
-            self.replay = None
+            self.session = None
             self.closing = False
             ready = asyncio.get_running_loop().create_future()
             task = self.task = asyncio.create_task(
-                self._play(api, admissible, ready, admit)
+                self._run(api, admissible, ready, admit)
             )
             try:
                 await asyncio.wait((task, ready), return_when=asyncio.FIRST_COMPLETED)
@@ -111,16 +113,16 @@ class GoalChat:
                 raise ValueError("The observation source closed before admission")
             return ready.result()
 
-    async def _play(self, api, admissible, ready, admit):
-        async with self.open_replay() as replay:
+    async def _run(self, api, admissible, ready, admit):
+        async with self.open_tracking() as tracking:
             if not admissible():
                 raise asyncio.TimeoutError()
-            if replay.goal is not None:
-                replay.set_goal(None)
-            result = admit(replay)
-            self.replay = replay
+            if tracking.goal is not None:
+                tracking.set_goal(None)
+            result = admit(tracking)
+            self.session = tracking
             ready.set_result(result)
-            return await replay.run(api)
+            return await tracking.run(api)
 
     async def close(self):
         task = self.task

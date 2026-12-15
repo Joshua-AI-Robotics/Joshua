@@ -14,8 +14,9 @@ from ai.inference.motor_policy import NoCommand, PolicyResult, RequestId
 from ai.inference.policy_session import Evaluation, PolicyEvent
 from config.proto.config_pb2 import General
 from simulation.mujoco.engine import MuJoCoEngine
+from tools.decisions.pan_tracking import load_tracking_config
 from tools.decisions.simulation_chat import SimulationGoalSession, simulation_chat
-from tools.decisions.tracking_replay import load_tracking_config, run_demo
+from tools.decisions.tracking_replay import run_demo
 
 
 class PanMotionTest(unittest.TestCase):
@@ -212,7 +213,7 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
                     await goals.start_goal(
                         "One step left", {}, api, lambda: True, single_step=True
                     )
-                    runner = goals.replay
+                    runner = goals.session
                     await asyncio.wait_for(runner.changed.wait(), 3)
                     self.assertEqual(runner.last_goal_outcome, "single_step_finished")
 

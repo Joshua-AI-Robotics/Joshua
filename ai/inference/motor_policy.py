@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import copy
 import json
 import math
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable
 
 from robot.action.proto.action_packet_pb2 import JointCommand
 
@@ -332,19 +330,3 @@ def map_answer(
         position=target,
         position_encoding=JointCommand.POSITION_SI,
     )
-
-
-def evaluate_choice(
-    policy: MotorPolicy,
-    request: PolicyRequest,
-    provider: Callable[[MotorPolicy.Question, PolicyRequest], ChoiceAnswer],
-) -> PolicyResult:
-    question = bind_question(policy, request)
-    outcome = (
-        question
-        if isinstance(question, NoCommand)
-        else map_answer(
-            policy, request, question, provider(copy.deepcopy(question), request)
-        )
-    )
-    return PolicyResult(request.id, sample_ids(request), outcome)

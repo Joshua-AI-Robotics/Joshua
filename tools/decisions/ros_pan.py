@@ -1,11 +1,15 @@
 import asyncio
 
+from tools.decisions.sample_validation import tracking_topics
+
 
 class RosPanMotor:
     def __init__(self, node, topic, service_prefix):
         from std_msgs.msg import Float32
         from std_srvs.srv import Trigger
 
+        self._node = node
+        self._board, _ = service_prefix.rsplit("/", 1)
         self._message = Float32
         self._request = Trigger.Request
         self._publisher = node.create_publisher(Float32, topic, 1)
@@ -15,9 +19,19 @@ class RosPanMotor:
         self._stopped = False
 
     def ready(self):
-        return self._publisher.get_subscription_count() == 1 and all(
-            client.service_is_ready()
-            for client in (self._enable, self._recover, self._stop)
+        topic = self._publisher.topic_name
+        subscribers = self._node.get_subscriptions_info_by_topic(topic)
+        if len(subscribers) != 1 or self._node.count_publishers(topic) != 1:
+            return False
+        (endpoint,) = subscribers
+        name = f"{endpoint.node_namespace.rstrip('/')}/{endpoint.node_name}"
+        return (
+            name == self._board
+            and self._publisher.get_subscription_count() == 1
+            and all(
+                client.service_is_ready()
+                for client in (self._enable, self._recover, self._stop)
+            )
         )
 
     async def _call(self, client):
@@ -45,6 +59,8 @@ class RosPanMotor:
         await self._call(self._enable)
 
     def publish(self, tick):
+        if not self.ready():
+            raise RuntimeError("Pan endpoint unavailable or ambiguous")
         self._publisher.publish(self._message(data=float(tick)))
 
     async def stop(self):
@@ -52,15 +68,13 @@ class RosPanMotor:
         self._stopped = True
 
 
-def subscribe_pan_inputs(node, config, bridge):
+def subscribe_pan_inputs(node, config, receive_frame, position):
     from rclpy.qos import qos_profile_sensor_data
     from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
     from std_msgs.msg import UInt8MultiArray
 
     (model,) = config.ai.models.single_models
-    camera, encoder = model.node.subscriptions
-    if not camera.topic or not encoder.topic or camera.topic == encoder.topic:
-        raise ValueError("Live tracking needs distinct camera and encoder topics")
+    camera, encoder = tracking_topics(model)
 
     def subscribe(topic, receive):
         def callback(message):
@@ -70,6 +84,4 @@ def subscribe_pan_inputs(node, config, bridge):
             UInt8MultiArray, topic, callback, qos_profile_sensor_data
         )
 
-    return subscribe(camera.topic, bridge.receive_frame), subscribe(
-        encoder.topic, bridge.position
-    )
+    return subscribe(camera, receive_frame), subscribe(encoder, position)

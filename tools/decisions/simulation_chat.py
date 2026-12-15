@@ -14,28 +14,26 @@ from ai.inference.motor_policy import NoCommand
 from config.proto.config_pb2 import General
 from simulation.mujoco.engine import MuJoCoEngine
 from simulation.proto import simulation_pb2
-from tools.decisions.tracking_replay import (
-    TrackingReplay,
+from tools.decisions.pan_tracking import (
+    PanTracking,
     load_tracking_config,
 )
-from tools.mcp.decisions_server import serve_chat
+from tools.mcp.chat_server import serve_chat
 from tools.mcp.goal_chat import GoalChat
 
 
-class SimulationGoalSession(TrackingReplay):
+class SimulationGoalSession(PanTracking):
     def __init__(self, config, engine):
-        now = time.monotonic_ns
         super().__init__(
             config,
             dict(
                 run=uuid.uuid4().hex,
-                start_ns=now(),
+                start_ns=time.monotonic_ns(),
                 host_clock_id="host-steady",
                 camera_source="mujoco-camera",
                 joint_source="mujoco-joint",
             ),
         )
-        self.now = now
         self.engine = engine
         self.camera = config.simulation.offscreen
         fovy = engine.model.camera(self.camera.camera_name).fovy.item()

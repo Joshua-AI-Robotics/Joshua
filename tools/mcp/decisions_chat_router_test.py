@@ -1,26 +1,21 @@
 import asyncio
-import base64
 import copy
-import io
 import json
 import unittest
 from contextlib import asynccontextmanager, nullcontext
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx2
 from mcp.shared.memory import create_connected_server_and_client_session
 from openai import AsyncOpenAI
-from PIL import Image
 
 from ai.inference.manifest import repo_root
 from ai.models.decisions.client import DecisionError
-from tools.decisions.tracking_replay import TrackingReplay, load_tracking_config
+from tools.decisions.pan_tracking import load_tracking_config
+from tools.decisions.tracking_replay import TrackingReplay
+from tools.mcp.chat_server import make_server
 from tools.mcp.decisions_chat_router import DecisionsRequests
-from tools.mcp.decisions_server import make_server
 from tools.mcp.goal_chat import GoalChat
-from tools.mcp.head_replay import HeadReplay
 from tools.mcp.snapshot_observer import SnapshotObserver
 
 
@@ -28,15 +23,11 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.route = "answer"
         self.confidence = 0.97
-        self.motor_confidence = 0.97
         self.goal_config = load_tracking_config(
             repo_root()
             / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
         )
         self.calls = []
-        self.binding = None
-        self.hold_motor = False
-        self.release = asyncio.Event()
         self.delay = False
         self.entered = asyncio.Event()
         self.api = AsyncOpenAI(
@@ -63,10 +54,6 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 body["input"][-1]["content"], list
             ):
                 answer = "The red mug is on the right."
-            if "text" in body:
-                self.calls[-1] = "binding"
-                self.assertTrue(body["text"]["format"]["strict"])
-                answer = json.dumps({"target": self.binding})
             return httpx2.Response(
                 200,
                 json={
@@ -95,36 +82,11 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         self.parts = body["input"][0]["content"]
         choice = self.route
         self.labels = labels
-        if question["name"] == "target_location":
-            self.calls[-1] = "motor"
-            encoded = self.parts[1]["image_url"].split(",")[1]
-            image = Image.open(io.BytesIO(base64.b64decode(encoded)))
-            color = {"red mug": (207, 51, 44), "blue mug": (37, 77, 165)}.get(
-                self.parts[3]["text"]
-            )
-            choice = next(
-                (
-                    label
-                    for label, x in (("target_left", 60), ("target_right", 248))
-                    if image.getpixel((x, 90)) == color
-                ),
-                "missing",
-            )
-            if self.hold_motor:
-                self.entered.set()
-                try:
-                    await self.release.wait()
-                except asyncio.CancelledError:
-                    await self.release.wait()
         ans = {
             "type": "choice",
             "name": question["name"],
             "choice": choice,
-            "confidence": (
-                self.motor_confidence
-                if question["name"] == "target_location"
-                else self.confidence
-            ),
+            "confidence": self.confidence,
             "probabilities": [
                 {"value": k, "probability": float(k == choice)} for k in labels
             ],
@@ -295,7 +257,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(result.structuredContent["route"], "stop_goal")
             self.assertEqual((await pending).structuredContent["outcome"], "cancelled")
-            tracking.replay.set_goal.assert_called_with(None)
+            tracking.session.set_goal.assert_called_with(None)
             retry = await client.call_tool("request_decision", args)
             self.assertEqual(result.structuredContent, retry.structuredContent)
         self.assertEqual(self.calls, ["decisions"] * 4)
@@ -311,7 +273,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                 interrupt_entered = asyncio.Event()
                 release = asyncio.Event()
 
-                async def classify(text, report, replay, history):
+                async def classify(text, report, history):
                     if report["sequence"] == 1:
                         entered.set()
                         await release.wait()
@@ -355,7 +317,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                     requests.goals.stop.assert_not_called()
                     self.assertFalse(first.done())
 
-                    async def choose_stop(text, report, replay, history):
+                    async def choose_stop(text, report, history):
                         report["route"] = "stop_goal"
                         return {}
 
@@ -408,7 +370,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         )
         entered = asyncio.Event()
 
-        async def classify(text, report, replay, history):
+        async def classify(text, report, history):
             if report["sequence"] == 1:
                 entered.set()
                 await asyncio.Future()
@@ -442,11 +404,11 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
         original = requests.classify
 
-        async def classify(text, report, replay, history):
+        async def classify(text, report, history):
             if report["sequence"] == 5:
                 entered.set()
                 await release.wait()
-                return await original(text, report, replay, history)
+                return await original(text, report, history)
             raise DecisionError("malformed_response")
 
         requests.classify = classify
@@ -540,7 +502,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["outcome"], "timeout")
         await tracking.close()
         self.assertEqual((opened, closed, max_active), (3, 3, 1))
-        self.assertIsNone(tracking.replay)
+        self.assertIsNone(tracking.session)
 
     async def test_keep_still_preempts_open_and_retry_requires_a_named_object(self):
         opening = asyncio.Event()
@@ -573,7 +535,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         )
         self.route = "clarify"
         self.assertEqual((await requests.request("Track the", 4))["route"], "clarify")
-        self.assertIsNone(tracking.replay)
+        self.assertIsNone(tracking.session)
         self.assertEqual(
             self.calls,
             ["decisions"] * 4,
@@ -613,19 +575,19 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_stop_depends_on_the_validated_capability(self):
         tracking = GoalChat(None, self.goal_config)
-        tracking.replay = Mock(goal="mug")
+        tracking.session = Mock(goal="mug")
         requests = DecisionsRequests(self.api, self.observer, goals=tracking)
         self.route = "stop_goal"
         self.confidence = 0.6
         result = await requests.request("Stop tracking", 1)
         self.assertEqual(result["outcome"], "low_confidence")
-        tracking.replay.set_goal.assert_not_called()
+        tracking.session.set_goal.assert_not_called()
         self.confidence = 0.97
         result = await requests.request("Stop.", 2)
         self.assertEqual(result["routing"]["candidate"], "stop_goal")
         self.assertEqual(self.parts[-1]["text"], "Stop.")
         self.assertEqual(self.parts[0]["data"]["active_goal"], "mug")
-        tracking.replay.set_goal.assert_called_once_with(None)
+        tracking.session.set_goal.assert_called_once_with(None)
         result = await self.requests.request("Stop.", 1)
         self.assertNotIn("stop_goal", self.labels)
         self.assertEqual(result["outcome"], "failed")
@@ -634,13 +596,11 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         tracking = DecisionsRequests(
             self.api, self.observer, goals=GoalChat(None, self.goal_config)
         )
-        head = DecisionsRequests(self.api, self.observer, replay=HeadReplay.load())
         base = {"answer", "status", "clarify", "unsupported"}
         self.route = "clarify"
         for requests, extra in (
             (self.requests, set()),
             (tracking, {"set_goal", "act_once", "stop_goal", "goal_status", "observe"}),
-            (head, {"head", "scene"}),
         ):
             for sequence, text in enumerate(
                 ("Tracking status", "Follow the mug.", "Please keep the camera still."),
@@ -656,7 +616,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
     async def test_status_retry_keeps_original_feedback(self):
         tracking = GoalChat(None, self.goal_config)
         row = {"outcome": "command", "next_measured_feedback": None}
-        tracking.replay = Mock(rows={1: row}, goal="mug")
+        tracking.session = Mock(rows={1: row}, goal="mug")
         tracking.task = asyncio.get_running_loop().create_future()
         self.addCleanup(tracking.task.cancel)
         requests = DecisionsRequests(self.api, self.observer, goals=tracking)
@@ -746,7 +706,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("responses", self.calls)
 
     async def test_expired_routing_result_returns_timeout_without_motion(self):
-        self.route = "head"
+        self.route = "act_once"
         with patch(f"{DecisionsRequests.__module__}.time") as clock:
             clock.monotonic.return_value = 0
 
@@ -762,20 +722,20 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
                     transport=httpx2.MockTransport(late_route)
                 ),
             ) as api:
-                replay = HeadReplay.load()
-                requests = DecisionsRequests(api, self.observer, replay=replay)
+                goals = GoalChat(None, self.goal_config)
+                requests = DecisionsRequests(api, self.observer, goals=goals)
                 text = "Look at the red mug."
                 receipt = await requests.request(text, 1)
                 self.assertEqual(receipt["outcome"], "timeout")
                 self.assertEqual(await requests.request(text, 1), receipt)
-                self.assertFalse(replay.commands)
+                self.assertIsNone(goals.task)
                 self.assertEqual(self.calls, ["decisions"])
 
     async def test_tracking_followup_retains_only_the_displayed_status(self):
         tracking = GoalChat(None, self.goal_config)
         tracking.task = asyncio.get_running_loop().create_future()
         tracking.task.set_result(None)
-        tracking.replay = Mock(
+        tracking.session = Mock(
             goal=None, rows={1: {"outcome": "inactive", "private": "row-id"}}
         )
         requests = DecisionsRequests(self.api, self.observer, goals=tracking)
@@ -788,16 +748,6 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             {"role": "assistant", "content": status["reply"]}, self.answer_input
         )
         self.assertNotIn("row-id", json.dumps(self.answer_input))
-
-    async def test_replay_followup_retains_displayed_reply(self):
-        self.requests.bind_replay(HeadReplay.load())
-        self.route = "scene"
-        first = await self.requests.request("What do you see?", 1)
-        self.route = "answer"
-        await self.requests.request("What color did you just mention?", 2)
-        self.assertIn(
-            {"role": "assistant", "content": first["reply"]}, self.answer_input
-        )
 
     async def test_stop_settles_before_cancelled_provider_drains(self):
         entered = asyncio.Event()
@@ -821,7 +771,9 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             max_retries=0,
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(slow_route)),
         ) as api:
-            requests = DecisionsRequests(api, self.observer, replay=HeadReplay.load())
+            requests = DecisionsRequests(
+                api, self.observer, goals=GoalChat(None, self.goal_config)
+            )
             task = asyncio.create_task(requests.request("Where is the mug?", 1))
             try:
                 await asyncio.wait_for(entered.wait(), 1)
@@ -968,224 +920,6 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             (await self.requests.request("Second", 2))["outcome"], "cancelled"
         )
         self.assertEqual(self.calls, ["decisions", "decisions"])
-
-    async def test_mcp_replay_labeled_turns(self):
-        replay = HeadReplay.load()
-        self.requests.bind_replay(replay)
-        async with create_connected_server_and_client_session(
-            make_server(self.requests)
-        ) as client:
-            names = {t.name for t in (await client.list_tools()).tools}
-            self.assertEqual(names, {"request_decision", "stop_decision"})
-            for seq, (text, route, position, bound) in enumerate(
-                [
-                    ("Look at the red mug.", "head", 0.1, "red mug"),
-                    ("Tell me where the mug is, don't move.", "scene", None, None),
-                    ("Face the blue mug.", "head", -0.1, "blue mug"),
-                    ("Look at the green bottle.", "head", None, "green bottle"),
-                    ("Can you look left?", "clarify", None, None),
-                    ("Lift the mug.", "unsupported", None, None),
-                ],
-                1,
-            ):
-                self.route = route
-                self.calls.clear()
-                self.binding = bound
-                before = len(replay.commands)
-                args = {"sequence": seq, "text": text}
-                result = (
-                    await client.call_tool("request_decision", args)
-                ).structuredContent
-                self.assertEqual(result["route"], route)
-                self.assertEqual(
-                    len(replay.commands) - before, int(position is not None)
-                )
-                self.assertEqual(
-                    result.get("replay_command", {}).get("radians"), position
-                )
-                if position is not None:
-                    command = replay.commands[-1]
-                    self.assertEqual(command.request_id.run, result["turn_id"])
-                    self.assertEqual(command.request_id.config, replay.config_id)
-                elif route == "head":
-                    self.assertEqual(result["outcome"], "no_command")
-                if route == "scene":
-                    self.assertEqual(
-                        result["reply"],
-                        "Synthetic camera replay\n\nThe red mug is on the right.",
-                    )
-                    self.assertEqual(
-                        self.answer_input[-1]["content"][1]["image_url"],
-                        replay.image_url,
-                    )
-                self.assertEqual(
-                    self.calls,
-                    ["decisions"]
-                    + {"scene": ["responses"], "head": ["binding", "motor"]}.get(
-                        route, []
-                    ),
-                )
-                self.calls.clear()
-                repeat = await client.call_tool("request_decision", args)
-                self.assertEqual(repeat.structuredContent, result)
-                self.assertEqual(self.calls, [])
-
-    async def test_replay_reports_admission_failures(self):
-        loop = asyncio.get_running_loop()
-        diagnostics = []
-        self.addCleanup(loop.set_exception_handler, loop.get_exception_handler())
-        loop.set_exception_handler(lambda loop, context: diagnostics.append(context))
-        for stage, outcome, reply in (
-            ("evaluated", "recorder_failed", "recording failed before dispatch"),
-            ("sink", "dispatch_failed", "Command delivery is unknown"),
-        ):
-            with self.subTest(stage=stage):
-                replay = HeadReplay.load()
-                session = replay.adapter.session
-
-                def failing_session(*, record, sink, **options):
-                    def observe(event):
-                        if stage == event.phase:
-                            raise RuntimeError("recorder unavailable")
-                        record(event)
-
-                    def dispatch(result):
-                        if stage == "sink":
-                            raise RuntimeError("sink unavailable")
-                        sink(result)
-
-                    return session(record=observe, sink=dispatch, **options)
-
-                replay.adapter.session = failing_session
-                trace = {"turn_id": "demo", "sequence": 1}
-                message = await asyncio.wait_for(
-                    replay.step("red mug", trace, self.api, lambda: True), 2
-                )
-                self.assertEqual(trace["outcome"], outcome)
-                self.assertIn(reply, message)
-                self.assertNotIn("replay_command", trace)
-        self.assertEqual(len(diagnostics), 2)
-
-    async def test_replay_guards_and_freeform_target(self):
-        replay = HeadReplay.load()
-        self.requests.bind_replay(replay)
-        self.route = "head"
-        for seq, text in enumerate(
-            (
-                "Look at it.",
-                "Tell me where it is, don't move.",
-                "Don't point the head toward the mug.",
-            ),
-            1,
-        ):
-            report = await self.requests.request(text, seq)
-            self.assertEqual(report["outcome"], "unbound_target")
-            self.assertIn("head", self.labels)
-            self.assertFalse(replay.commands)
-        text = "Please aim your gaze toward the blue mug for me."
-        for seq, target in enumerate((None, "red mug", "blue mug"), 4):
-            self.binding = target
-            result = await self.requests.request(text, seq)
-            if target == "blue mug":
-                self.assertEqual(result["replay_command"]["radians"], -0.1)
-            else:
-                self.assertEqual(result["outcome"], "unbound_target")
-                self.assertFalse(replay.commands)
-        empty = HeadReplay(
-            replay.adapter,
-            replay.config_id,
-            replay.question,
-            replay.joint,
-            Image.new("RGB", (320, 180)),
-            0.0,
-        )
-        self.requests.bind_replay(empty)
-        report = await self.requests.request("Look at the blue mug.", 7)
-        self.assertEqual(report["motor"]["choice"], "missing")
-        self.assertFalse(empty.commands)
-        self.binding = "green bottle"
-        self.motor_confidence = 0.77
-        report = await self.requests.request("Look at the green bottle.", 8)
-        self.assertEqual(report["outcome"], "low_confidence")
-        self.assertIn("uncertain", report["reply"])
-        self.assertNotIn("missing", report["reply"])
-        self.assertFalse(empty.commands)
-
-    async def test_still_request_needs_valid_motion_intent_and_target(self):
-        replay = HeadReplay.load()
-        self.requests.bind_replay(replay)
-        self.binding = None
-        text = "Keep the head still and tell me where the red mug is."
-        self.route = "head"
-        rejected = await self.requests.request(text, 1)
-        self.assertIn("head", self.labels)
-        self.assertEqual(rejected["outcome"], "unbound_target")
-        self.assertEqual(self.calls, ["decisions", "binding"])
-        self.assertFalse(replay.commands)
-
-        self.calls.clear()
-        self.route = "scene"
-        visual = await self.requests.request(text, 2)
-        self.assertIn("red mug", visual["reply"])
-        self.assertEqual(self.calls, ["decisions", "responses"])
-        self.assertFalse(replay.commands)
-
-        self.route = "head"
-        self.binding = "red mug"
-        motion = await self.requests.request(
-            "Please still point your head at the red mug.", 3
-        )
-        self.assertEqual(motion["replay_command"], {"joint": "pan", "radians": 0.1})
-        self.assertEqual(len(replay.commands), 1)
-
-    async def test_stop_and_rebind_reject_late_motor_results(self):
-        old = HeadReplay.load()
-        self.requests.bind_replay(old)
-        self.route, self.hold_motor, self.binding = "head", True, "red mug"
-        async with create_connected_server_and_client_session(
-            make_server(self.requests)
-        ) as client:
-            args = {"sequence": 1, "text": "Look at the red mug."}
-            pending = asyncio.create_task(client.call_tool("request_decision", args))
-            await asyncio.wait_for(self.entered.wait(), 2)
-            duplicate = await client.call_tool("request_decision", args)
-            self.assertTrue(duplicate.isError)
-            stop = await client.call_tool("stop_decision", {"sequence": 1})
-            self.assertEqual(stop.structuredContent["status"], "stopped")
-            self.release.set()
-            self.assertEqual((await pending).structuredContent["outcome"], "cancelled")
-            await client.call_tool("stop_decision", {"sequence": 2})
-            args["sequence"] = 2
-            self.assertEqual(
-                (await client.call_tool("request_decision", args)).structuredContent[
-                    "outcome"
-                ],
-                "cancelled",
-            )
-        fixture = (
-            repo_root() / "config/config_preset/example/decisions_head_replay.pbtxt"
-        )
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "new.pbtxt"
-            path.write_text(
-                fixture.read_text().replace(
-                    "position_delta: 0.1", "position_delta: 0.05"
-                )
-            )
-            new = HeadReplay.load(path)
-        self.assertNotEqual(old.config_id, new.config_id)
-        self.entered.clear()
-        self.release.clear()
-        pending = asyncio.create_task(self.requests.request("Look at the red mug.", 3))
-        await asyncio.wait_for(self.entered.wait(), 2)
-        self.requests.bind_replay(new)
-        self.release.set()
-        self.assertEqual((await pending)["outcome"], "cancelled")
-        self.assertFalse(old.commands)
-        self.assertFalse(new.commands)
-        report = await self.requests.request("Look at the red mug.", 4)
-        self.assertEqual(report["replay_command"]["radians"], 0.05)
-        self.assertEqual(self.requests.stop(4), "completed")
 
 
 if __name__ == "__main__":

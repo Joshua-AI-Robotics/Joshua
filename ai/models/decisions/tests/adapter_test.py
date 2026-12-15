@@ -31,7 +31,9 @@ from config.proto.config_pb2 import Config
 class DecisionsTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"]
-        path = root / "config/config_preset/example/decisions_indexer_replay.pbtxt"
+        path = (
+            root / "ai/models/decisions/tests/testdata/decisions_indexer_replay.pbtxt"
+        )
         subprocess.run(
             [root / "config/joshua_validate_config", "--config", path],
             check=True,
