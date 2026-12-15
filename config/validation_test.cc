@@ -242,9 +242,18 @@ TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
   EXPECT_FALSE(ValidateConfig(config).ok());
   limits->set_max_sample_skew_ms(10);
   EXPECT_FALSE(ValidateConfig(config).ok());
+  config.mutable_general()->set_operation_mode(General::MODE_SIMULATION);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  config.mutable_robot();
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  config.clear_robot();
+  limits->set_max_displacement_rad(std::numeric_limits<double>::infinity());
+  EXPECT_FALSE(ValidateConfig(config).ok());
   limits->set_max_displacement_rad(-0.1);
   EXPECT_FALSE(ValidateConfig(config).ok());
+  config.mutable_general()->set_operation_mode(General::MODE_INFERENCE);
   limits->set_max_displacement_rad(0);
+  EXPECT_TRUE(ValidateConfig(config).ok());
   auto* calibration = limits->mutable_calibration();
   EXPECT_FALSE(ValidateConfig(config).ok());
   calibration->set_native_unit("ticks");

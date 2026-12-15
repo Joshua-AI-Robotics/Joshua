@@ -94,7 +94,22 @@ The operator supplies the goal through chat in both environments.
   Near the center of this simulated camera, a 0.1 rad pan shifts a stationary
   subject by about 10% of the image width. The preset describes that shift
   and asks Decisions to hold within half a step of the center for centering goals.
-  The simulated joint reports radians. Its preset accepts chat routes at confidence 0.70 and frame decisions at
+  For ongoing goals, [SimulationGoalSession](decisions/simulation_chat.py)
+  ramps the actuator setpoint over half a sampling period (250 ms of simulated
+  time, or 0.4 rad/s with this preset). This leaves the other half for
+  inference and settling before the next image. It samples fresh frames at
+  most twice per second using the same local monotonic clock as the API deadline.
+  The [tracking policy](../ai/inference/AGENTS.md#asynchronous-motor-policy-sessions)
+  uses the latest joint angle when the reply arrives. The simulation preset
+  allows the joint to move during inference.
+  A consecutive direction reversal halves the correction speed and distance.
+  This can also happen when the subject changes direction. A second decision
+  in the new direction restores full speed. A hold, rejection or goal change
+  stops the ramp at measured feedback. A one-time step goes directly to the
+  admitted target. Receipts retain the policy target in `command_rad` and
+  report the ramp endpoint and signed rate in `pan_target_rad` and
+  `pan_velocity_rad_s`.
+  The simulation preset accepts chat routes at confidence 0.70 and frame decisions at
   confidence 0.50 with a 450 ms deadline and a 500 ms receipt-age limit.
   The STS preset requires 0.80 confidence with a 300 ms deadline. Run
   `bazel test //tools/decisions:tracking_simulation_test` in a Docker dev

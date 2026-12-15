@@ -9,6 +9,7 @@ import mujoco
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ai.inference.manifest import repo_root
+from ai.inference.motor_policy import NoCommand
 from config.proto.config_pb2 import General
 from simulation.mujoco.engine import MuJoCoEngine
 from simulation.proto import simulation_pb2
@@ -18,6 +19,8 @@ from tools.mcp.goal_chat import GoalChat
 
 
 class SimulationGoalSession(TrackingReplay):
+    sample_period_ns = 500_000_000
+
     def __init__(self, config, engine):
         now = time.monotonic_ns
         super().__init__(
@@ -41,6 +44,27 @@ class SimulationGoalSession(TrackingReplay):
             if target == joint_id
             and engine.model.actuator_trntype[index] == mujoco.mjtTrn.mjTRN_JOINT
         ]
+        self.pan_target = None
+        self.pan_velocity = 0.0
+
+    def stop_pan(self):
+        if self.pan_target is not None:
+            self.engine.set_ctrl(self.actuator, self.engine.get_qpos(self.joint))
+            self.pan_target = None
+            self.pan_velocity = 0.0
+
+    def set_goal(self, goal, **kwargs):
+        revision = self.goal_revision
+        super().set_goal(goal, **kwargs)
+        if revision != self.goal_revision:
+            self.stop_pan()
+
+    def record(self, event):
+        super().record(event)
+        if event.phase == "result" and isinstance(
+            event.evaluation.result.outcome, NoCommand
+        ):
+            self.stop_pan()
 
     def packet(self, sequence, source, unit, receipt_ns):
         packet = PerceptionPacket(timestamp=self.engine.data.time)
@@ -55,7 +79,36 @@ class SimulationGoalSession(TrackingReplay):
 
     def dispatch(self, result):
         super().dispatch(result)
-        self.engine.set_ctrl(self.actuator, result.outcome.position)
+        row = self.rows[result.request_id.sequence]
+        target = row["command_rad"]
+        if target is None:
+            self.stop_pan()
+            return
+        if self.single_step:
+            self.engine.set_ctrl(self.actuator, target)
+            return
+        position = self.engine.get_qpos(self.joint)
+        delta = target - position
+        reversing = delta * self.pan_velocity < 0
+        if self.pan_target is None or reversing:
+            self.engine.set_ctrl(self.actuator, position)
+        if reversing:
+            delta *= 0.5
+        self.pan_target = position + delta
+        ramp_seconds = self.sample_period_ns / 1e9 / 2
+        self.pan_velocity = delta / ramp_seconds
+        row.update(pan_target_rad=self.pan_target, pan_velocity_rad_s=self.pan_velocity)
+
+    def step(self):
+        ticks = max(1, round(0.01 / self.engine.timestep))
+        if self.pan_target is not None:
+            control = self.engine.data.ctrl[self.actuator]
+            advance = self.pan_velocity * ticks * self.engine.timestep
+            bound = min if advance > 0 else max
+            self.engine.set_ctrl(
+                self.actuator, bound(control + advance, self.pan_target)
+            )
+        self.engine.step(ticks)
 
     async def run(self, api):
         async with self.adapter.session(
@@ -80,7 +133,7 @@ class SimulationGoalSession(TrackingReplay):
             next_image_ns = 0
             try:
                 while True:
-                    self.engine.step(max(1, round(0.01 / self.engine.timestep)))
+                    self.step()
                     sequence += 1
                     now = self.now()
                     pan = self.packet(sequence, "joint_source", "rad", now)
@@ -104,11 +157,12 @@ class SimulationGoalSession(TrackingReplay):
                         frame.image.data = pixels.tobytes()
                         if deciding:
                             self.frame(session, generation, frame)
-                            next_image_ns = now + 500_000_000
+                            next_image_ns = now + self.sample_period_ns
                         else:
                             self.offer_observation(frame)
                     await asyncio.sleep(0.01)
             finally:
+                self.stop_pan()
                 self.session = None
 
 

@@ -6,12 +6,114 @@ from unittest.mock import patch
 import httpx2
 import numpy as np
 from openai import AsyncOpenAI
+from robot.action.proto.action_packet_pb2 import JointCommand
 
 from ai.inference.manifest import repo_root
+from ai.inference.motor_policy import NoCommand, PolicyResult, RequestId
+from ai.inference.policy_session import Evaluation, PolicyEvent
 from config.proto.config_pb2 import General
 from simulation.mujoco.engine import MuJoCoEngine
-from tools.decisions.simulation_chat import simulation_chat
+from tools.decisions.simulation_chat import SimulationGoalSession, simulation_chat
 from tools.decisions.tracking_replay import load_tracking_config, run_demo
+
+
+class PanMotionTest(unittest.TestCase):
+    def setUp(self):
+        config = load_tracking_config(
+            repo_root()
+            / "config/config_preset/example/decisions_tracking_simulation.pbtxt"
+        )
+        self.engine = MuJoCoEngine(config.simulation)
+        self.addCleanup(self.engine.close)
+        self.runner = SimulationGoalSession(config, self.engine)
+        self.runner.set_goal("Center the mug.")
+
+    def decide(self, action):
+        runner = self.runner
+        seq = len(runner.rows) + 1
+        identity = RequestId(runner.trace["run"], runner.config_id, 0, seq)
+        row = runner.rows[seq] = dict(
+            command_rad=None, goal_revision=runner.goal_revision
+        )
+        if isinstance(action, NoCommand):
+            outcome = action
+        else:
+            outcome = JointCommand(position=self.engine.get_qpos(runner.joint) + action)
+        result = PolicyResult(identity, (), outcome)
+        if not isinstance(outcome, NoCommand):
+            runner.dispatch(result)
+        runner.record(
+            PolicyEvent(
+                "result",
+                identity,
+                runner.question.id,
+                (),
+                runner.now(),
+                0,
+                Evaluation(result, {}),
+            )
+        )
+        return row
+
+    def advance(self, steps):
+        for _ in range(steps):
+            self.runner.step()
+        return self.engine.data.ctrl[self.runner.actuator]
+
+    def test_pan_renews_without_a_jump_and_slows_only_on_reversal(self):
+        first = self.decide(0.1)
+        self.assertAlmostEqual(first["pan_velocity_rad_s"], 0.4)
+        self.assertAlmostEqual(self.advance(10), 0.04)
+        self.assertGreater(self.engine.get_qpos("pan"), 0)
+        self.decide(0.1)
+        self.assertAlmostEqual(self.advance(1), 0.044)
+        self.advance(10)
+        position = self.engine.get_qpos("pan")
+        correction = self.decide(-0.1)
+        self.assertAlmostEqual(correction["pan_velocity_rad_s"], -0.2)
+        self.assertAlmostEqual(self.advance(10), position - 0.02)
+        self.assertAlmostEqual(self.advance(90), position - 0.05)
+        renewed = self.decide(-0.1)
+        self.assertAlmostEqual(renewed["pan_velocity_rad_s"], -0.4)
+        self.assertAlmostEqual(self.advance(100), renewed["command_rad"])
+
+    def test_late_second_pan_crosses_subject_then_half_step_recenters(self):
+        bearing = 0.145
+        self.decide(0.1)
+        self.advance(20)
+        self.assertGreater(bearing - self.engine.get_qpos("pan"), 0.05)
+        self.advance(30)
+        self.decide(0.1)
+        self.advance(80)
+        self.assertGreater(self.engine.get_qpos("pan"), bearing)
+        self.decide(-0.1)
+        self.advance(80)
+        self.assertAlmostEqual(self.engine.get_qpos("pan"), bearing, delta=0.01)
+
+    def test_hold_rejection_and_goal_change_stop_at_feedback_and_reset_speed(self):
+        for reason in (
+            NoCommand.NO_COMMAND,
+            NoCommand.LOW_CONFIDENCE,
+            NoCommand.EXPIRED,
+            NoCommand.FEEDBACK_MOVED,
+            "replace",
+            "stop",
+        ):
+            with self.subTest(reason=reason):
+                self.runner.set_goal("Center the mug.")
+                self.decide(0.1)
+                self.advance(15)
+                position = self.engine.get_qpos("pan")
+                if isinstance(reason, NoCommand):
+                    self.decide(reason)
+                else:
+                    self.runner.set_goal(
+                        None if reason == "stop" else "Frame the mug on the left."
+                    )
+                self.assertAlmostEqual(self.advance(80), position)
+                self.runner.set_goal("Center the mug.")
+                self.assertAlmostEqual(self.decide(-0.1)["pan_velocity_rad_s"], -0.4)
+                self.runner.set_goal(None)
 
 
 class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):

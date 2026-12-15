@@ -61,7 +61,8 @@ message MotorPolicy {
   message TrackingLimits {
     // Maximum skew between evidence and joint receipt times in the same clock domain.
     uint32 max_sample_skew_ms = 1;
-    // Inclusive displacement limit from the original measured position, in radians.
+    // Inclusive radians from the original measurement. Only hardware-free simulation
+    // may omit this check. Zero requires an unchanged position.
     optional double max_displacement_rad = 2;
     PositionCalibration calibration = 3;
   }

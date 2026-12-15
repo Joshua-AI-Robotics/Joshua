@@ -459,7 +459,7 @@ absl::Status ValidateEthercatBoards(
   return absl::OkStatus();
 }
 
-absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
+absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy, bool simulation_only) {
   using Policy = ai::inference::MotorPolicy;
   if (policy.requirements().version() != 1)
     return absl::InvalidArgumentError("ai.motor_policy.requirements.version must be 1");
@@ -513,10 +513,13 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy) {
             cal.radians_per_unit() == 0)
           return absl::InvalidArgumentError("Invalid tracking encoder calibration");
       }
-      if (!tracking.max_sample_skew_ms() || !tracking.has_max_displacement_rad() ||
-          !std::isfinite(tracking.max_displacement_rad()) || tracking.max_displacement_rad() < 0)
+      if (!tracking.max_sample_skew_ms())
+        return absl::InvalidArgumentError("Tracking requires positive sample skew");
+      if (!simulation_only && !tracking.has_max_displacement_rad())
         return absl::InvalidArgumentError(
-            "Tracking requires positive sample skew and a finite nonnegative displacement limit");
+            "Tracking requires max_displacement_rad outside hardware-free simulation");
+      if (!std::isfinite(tracking.max_displacement_rad()) || tracking.max_displacement_rad() < 0)
+        return absl::InvalidArgumentError("Tracking displacement must be finite and nonnegative");
     }
     std::set<std::string> inputs;
     for (const auto& input : question.inputs()) {
@@ -581,8 +584,10 @@ absl::Status ValidateConfig(const config::Config& config) {
   if (!config::General::Ros2LogMode_IsValid(config.general().ros2_log_mode()))
     return absl::InvalidArgumentError("Unknown general.ros2_log_mode");
   ABSL_RETURN_IF_ERROR(joshua::ValidateRobotClockConfig(config.general().robot_clock()));
+  const bool simulation_only =
+      config.general().operation_mode() == General::MODE_SIMULATION && !config.has_robot();
   if (config.ai().has_motor_policy())
-    ABSL_RETURN_IF_ERROR(ValidateMotorPolicy(config.ai().motor_policy()));
+    ABSL_RETURN_IF_ERROR(ValidateMotorPolicy(config.ai().motor_policy(), simulation_only));
   for (const auto& model : config.ai().models().single_models()) {
     if ((model.model_type() == ai::models::DECISIONS) != model.has_decisions_config())
       return absl::InvalidArgumentError("DECISIONS requires a matching decisions_config");
@@ -601,7 +606,7 @@ absl::Status ValidateConfig(const config::Config& config) {
         settings.max_attempts() > 3)
       return absl::InvalidArgumentError(
           "Decisions requires positive age and deadline, and 1..3 attempts");
-    ABSL_RETURN_IF_ERROR(ValidateMotorPolicy(settings.policy()));
+    ABSL_RETURN_IF_ERROR(ValidateMotorPolicy(settings.policy(), simulation_only));
     for (const auto& question : settings.policy().questions()) {
       if (question.choices_size() < 2 || question.choices_size() > 255)
         return absl::InvalidArgumentError("A Decisions question requires 2..255 choices");

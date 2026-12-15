@@ -131,6 +131,7 @@ py_binary(
     deps = [
         ":head_replay",
         "//ai/inference:manifest",
+        "//ai/inference:motor_policy",
         "//config/proto:config_py_proto",
         "//robot/perception/proto:perception_packet_py_proto",
         "//simulation/mujoco:engine",
@@ -152,7 +153,10 @@ py_test(
         ":head_replay",
         ":simulation_chat",
         "//ai/inference:manifest",
+        "//ai/inference:motor_policy",
+        "//ai/inference:policy_session",
         "//config/proto:config_py_proto",
+        "//robot/action/proto:action_packet_py_proto",
         "//simulation/mujoco:engine",
     ],
 )

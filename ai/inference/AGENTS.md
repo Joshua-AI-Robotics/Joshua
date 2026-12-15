@@ -97,9 +97,12 @@ bazel test //ai/inference:policy_session_test //ai/models/decisions:adapter_test
 For a question with `tracking` limits, supply a synchronous `latest_feedback`
 reader on the session's event loop. The policy checks the skew of the original
 samples and reads the current joint sample after a choice succeeds. A step uses
-that position only while its source, sequence, unit, receipt age, displacement
-and resulting joint target satisfy the preset. Missing feedback suppresses
-motion. Recorded playback drives elapsed deadlines on the recorded host's
+that position only while its source, sequence, unit, receipt age and resulting
+joint target satisfy the preset. Missing feedback suppresses motion.
+`max_displacement_rad` bounds movement between capture and reply. Zero
+requires unchanged feedback. Only `MODE_SIMULATION` without a `robot` block
+may omit the field to accept any displacement during inference.
+Recorded playback drives elapsed deadlines on the recorded host's
 steady-clock timeline. Real-time playback uses local monotonic elapsed time
 so cancellation and network deadlines continue if RobotTime pauses.
 
@@ -109,8 +112,8 @@ and can describe the physical effect of each. Frame evidence can carry a text
 description derived from the same pixels.
 A no-motion choice can retain the goal, complete it, or ask for clarification.
 The adapter offers the steps within the current range. The session checks
-freshness and displacement again when the answer arrives. Custom questions
-continue to use their configured prompt.
+freshness and any configured displacement limit when the answer arrives.
+Custom questions continue to use their configured prompt.
 
 The previous target-location question and its field number 7 are retired.
 Migrate tracking presets to `operator_goal` (field 8), full goal evidence,

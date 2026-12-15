@@ -312,7 +312,11 @@ def map_answer(
             or not 0 <= now_ns - latest.received_monotonic_ns < max_age_ns
         ):
             return NoCommand.EXPIRED
-        if abs(latest.value - measured.value) > question.tracking.max_displacement_rad:
+        if (
+            question.tracking.HasField("max_displacement_rad")
+            and abs(latest.value - measured.value)
+            > question.tracking.max_displacement_rad
+        ):
             return NoCommand.FEEDBACK_MOVED
         measured = latest
     if choice.HasField("position_delta"):

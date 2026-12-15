@@ -420,6 +420,18 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "clock"):
             await TrackingReplay(config, trace).run()
 
+    async def test_explicit_displacement_limit_still_rejects_motion(self):
+        for limit in (0.0, 0.03):
+            with self.subTest(limit=limit):
+                config, trace = self.inputs()
+                policy = config.ai.models.single_models[0].decisions_config.policy
+                policy.questions[0].tracking.max_displacement_rad = limit
+                trace["events"] = trace["events"][:4]
+                trace["events"][2]["packet"]["position"]["position"] = 0.16
+                (row,) = await TrackingReplay(config, trace).run()
+                self.assertEqual(row["outcome"], "feedback_moved")
+                self.assertIsNone(row["command_rad"])
+
     def test_camera_preset_through_sdk_and_local_policy(self):
         tool = self.root / "tools/decisions/head_replay"
         rows = [
@@ -431,7 +443,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             [
                 "command",
                 "duplicate",
-                "feedback_moved",
+                "command",
                 "command",
                 "no_command",
                 "no_command",
@@ -459,6 +471,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             rows[2]["input_feedback"]["sequence"],
             rows[2]["result_feedback"]["sequence"],
         )
+        self.assertAlmostEqual(rows[2]["command_rad"], -0.12)
         self.assertAlmostEqual(rows[3]["command_rad"], 0.08)
         self.assertAlmostEqual(rows[11]["command_rad"], 0.4)
         for row in rows:

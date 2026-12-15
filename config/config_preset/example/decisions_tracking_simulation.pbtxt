@@ -36,7 +36,6 @@ ai {
             operator_goal {}
             tracking {
               max_sample_skew_ms: 30
-              max_displacement_rad: 0.03
             }
             inputs: "frame"
             inputs: "goal"
