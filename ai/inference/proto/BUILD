@@ -1,11 +1,28 @@
+load("@rules_cc//cc:defs.bzl", "cc_proto_library")
 load("@rules_proto//proto:defs.bzl", "proto_library")
 load("@rules_python//python:proto.bzl", "py_proto_library")
 
 package(default_visibility = ["//visibility:public"])
 
 proto_library(
+    name = "motor_policy_proto",
+    srcs = ["motor_policy.proto"],
+)
+
+cc_proto_library(
+    name = "motor_policy_cc_proto",
+    deps = [":motor_policy_proto"],
+)
+
+py_proto_library(
+    name = "motor_policy_py_proto",
+    deps = [":motor_policy_proto"],
+)
+
+proto_library(
     name = "inference_proto",
     srcs = ["inference.proto"],
+    deps = [":motor_policy_proto"],
 )
 
 proto_library(

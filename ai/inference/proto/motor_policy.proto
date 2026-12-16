@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package ai.inference;
+
+message MotorPolicy {
+  Requirements requirements = 1;
+  // Each replay request selects one configured fixed-choice question.
+  repeated Question questions = 2;
+
+  message Requirements {
+    uint32 version = 1;
+    repeated Evidence evidence = 2;
+    repeated Joint joints = 3;
+  }
+
+  message Evidence {
+    enum Kind {
+      KIND_UNSPECIFIED = 0;
+      RGB8 = 1;
+      TEXT = 2;
+      JSON = 3;
+    }
+    string name = 1;
+    Kind kind = 2;
+  }
+
+  message Joint {
+    enum Mode {
+      MODE_UNSPECIFIED = 0;
+      ABSOLUTE_POSITION = 1;
+    }
+    enum Unit {
+      UNIT_UNSPECIFIED = 0;
+      RADIANS = 1;
+    }
+    string name = 1;
+    Mode mode = 2;
+    Unit unit = 3;
+    // Both inclusive limits are required and finite, with minimum < maximum.
+    optional double minimum = 4;
+    optional double maximum = 5;
+  }
+
+  message Question {
+    reserved 7;
+    reserved "operator_target_location";
+    string id = 1;
+    oneof instructions {
+      string prompt = 2;
+      OperatorGoal operator_goal = 8;
+    }
+    // Names from evidence. All listed inputs are required for this question.
+    repeated string inputs = 3;
+    string joint_name = 4;
+    repeated Choice choices = 5;
+    TrackingLimits tracking = 6;
+  }
+
+  message OperatorGoal {
+    // Permit the observation producer to offer measured absolute targets for this frame only.
+    bool allow_measured_targets = 1;
+    // Ongoing tracking selects a horizontal image zone. One-time actions retain their configured
+    // steps.
+    bool directional_tracking = 2;
+  }
+
+  message TrackingLimits {
+    // Maximum skew between evidence and joint receipt times in the same clock domain.
+    uint32 max_sample_skew_ms = 1;
+    // Inclusive radians from the original measurement. Only hardware-free simulation
+    // may omit this check. Zero requires an unchanged position.
+    optional double max_displacement_rad = 2;
+    PositionCalibration calibration = 3;
+    // Positive horizontal focal length in image widths. Omit for an uncalibrated camera.
+    optional double horizontal_focal_length_widths = 4;
+  }
+
+  message PositionCalibration {
+    string native_unit = 1;
+    // Radians = (native position - zero) * radians_per_unit.
+    optional double zero = 2;
+    double radians_per_unit = 3;
+  }
+
+  message NoCommand {
+    enum GoalEffect {
+      KEEP_GOAL = 0;
+      COMPLETE_GOAL = 1;
+      ASK_OPERATOR = 2;
+    }
+    GoalEffect goal_effect = 1;
+  }
+
+  message Choice {
+    string label = 1;
+    string description = 5;
+    oneof outcome {
+      NoCommand no_command = 2;
+      // Absolute target in the joint's unit and inclusive limits.
+      double position = 3;
+      // Increment from the sampled position in the joint's unit. Reject out-of-range results.
+      double position_delta = 4;
+    }
+  }
+}
