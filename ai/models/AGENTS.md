@@ -27,7 +27,9 @@ The shared [OpenAI Decisions client](openai_decisions/client.py) takes caller-su
 a named question and allowed choices with optional descriptions. It returns the
 selection, confidence, per-choice probabilities, provider request ID and token usage. The named action adapter
 and Decisions agent both use this function. Each caller applies its own
-confidence threshold and interprets the answer.
+confidence threshold and interprets the answer. See the
+[tracking replay](../../tools/AGENTS.md#camera-head-tracking-replay) for the
+camera preset and recorded input format.
 
 Select `OPENAI_DECISIONS` and set the per-instance `openai_decisions_config`
 in `SingleModel`.

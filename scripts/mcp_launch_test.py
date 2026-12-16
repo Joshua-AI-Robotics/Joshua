@@ -90,7 +90,7 @@ class RuntimeTest(unittest.TestCase):
                 code = 1
             else:
                 stage = Path(kwargs["env"]["JOSHUA_MCP_ARTIFACTS"])
-                for name in (*runtime.BINARIES, "tools/mcp/image_observer"):
+                for name in runtime.PREPARED_BINARIES:
                     if name.endswith("/image_observer") and self.missing_camera_helper:
                         continue
                     target = stage / name
@@ -743,6 +743,40 @@ class RuntimeTest(unittest.TestCase):
             env["JOSHUA_MCP_CONFIG_ROOT"], str(self.root / "config/config_preset")
         )
 
+    def test_tracking_recording_requires_the_source_preset(self):
+        for option in ("--tracking-bag", "--tracking-preset"):
+            with self.subTest(option=option), self.assertRaisesRegex(
+                runtime.McpError, "--tracking-bag and --tracking-preset"
+            ):
+                runtime.main(["serve-decisions", option, str(self.root)])
+
+    def test_tracking_recording_and_custom_preset_mount_read_only(self):
+        state = self.prepare()
+        bag = self.root / "simulation recording"
+        bag.mkdir()
+        preset = self.root / "calibrated.pbtxt"
+        preset.touch()
+        self.runtime.environ["OPENAI_API_KEY"] = "test"
+        with mock.patch.object(runtime, "require_host"), mock.patch.object(
+            runtime, "source_manifest", return_value=state["source"]
+        ), mock.patch.object(runtime.subprocess, "Popen") as launch:
+            launch.return_value.wait.return_value = 0
+            self.runtime.serve(
+                mode="serve-decisions", tracking_bag=bag, tracking_preset=preset
+            )
+        command = launch.call_args.args[0]
+        self.assertIn(f"{bag}:/tracking-bag:ro", command)
+        self.assertIn(f"{preset}:/tracking-preset.pbtxt:ro", command)
+        self.assertEqual(
+            command[-4:],
+            [
+                "--tracking-bag",
+                "/tracking-bag",
+                "--tracking-preset",
+                "/tracking-preset.pbtxt",
+            ],
+        )
+
     def test_runtime_uses_prepared_compose_even_if_source_definition_changes(self):
         state = self.prepare()
         command, _ = self.runtime.compose_command(state, "mcp-serve")
@@ -1125,6 +1159,17 @@ class ComposeContractTest(unittest.TestCase):
                 text=True,
             )
         )
+        decisions = model["services"]["mcp-decisions"]
+        self.assertEqual(decisions["network_mode"], "bridge")
+        self.assertTrue(decisions["read_only"])
+        self.assertFalse(decisions.get("devices"))
+        self.assertFalse(decisions.get("privileged"))
+        self.assertEqual(
+            [v["target"] for v in decisions["volumes"]], ["/opt/joshua-mcp"]
+        )
+        inspection = model["services"]["mcp-serve"]
+        self.assertEqual(inspection["network_mode"], "none")
+        self.assertNotIn("OPENAI_API_KEY", inspection["environment"])
         prepare = model["services"]["mcp-prepare"]
         self.assertEqual(prepare["user"], f"{os.getuid()}:{os.getgid()}")
         self.assertEqual(prepare["cap_drop"], ["ALL"])
@@ -1227,10 +1272,10 @@ class PackagingTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
-    def test_prepare_builds_and_retains_image_observer_with_its_runfiles(self):
+    def test_prepare_retains_all_binaries_and_image_observer_runfiles(self):
         bazel = self.root / "bazel"
         binary_root = bazel / "bin"
-        for name in (*runtime.BINARIES, "tools/mcp/image_observer"):
+        for name in runtime.PREPARED_BINARIES:
             target = binary_root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("executable")
@@ -1253,10 +1298,10 @@ class PackagingTest(unittest.TestCase):
             "sys.argv", ["mcp_container_prepare.py", "--stack", "u22"]
         ):
             self.assertEqual(packager.main(), 0)
-        self.assertIn("//tools/mcp:image_observer", build.call_args.args[0])
-        self.assertEqual(
-            (output / "tools/mcp/image_observer").read_text(), "executable"
-        )
+        for name in runtime.PREPARED_BINARIES:
+            package, binary = name.rsplit("/", 1)
+            self.assertIn(f"//{package}:{binary}", build.call_args.args[0])
+            self.assertEqual((output / name).read_text(), "executable")
         self.assertEqual(
             (output / "tools/mcp/image_observer.runfiles/shared/data").read_text(),
             "native runfile",

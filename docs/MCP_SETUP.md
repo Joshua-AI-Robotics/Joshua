@@ -29,6 +29,9 @@ to start the standalone observation server with `--observation-dir` pointing to
 the runtime's private snapshot directory. Look for `status_code` of `OK` and
 `availability` of `fresh`. A `stale` snapshot describes an earlier state.
 
+For operator requests routed by OpenAI Decisions, use the optional
+[Decisions stdio entry point](../tools/mcp/AGENTS.md#operator-requests-through-decisions).
+
 ## Requirements
 
 The initial preflight accepts x86-64 Ubuntu 22.04 and 24.04 hosts with Python 3,
