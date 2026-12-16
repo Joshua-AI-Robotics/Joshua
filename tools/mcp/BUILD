@@ -1,4 +1,5 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//ai/models:requirements.bzl", "model_requirement")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("//:requirements.bzl", "requirement")
 load("//:system_ros2_rules.bzl", "ros2_cpp_binary")
@@ -228,4 +229,68 @@ ros2_cpp_binary(
         "@local_deps//:imgcodecs",
         "@protobuf",
     ],
+)
+
+py_library(
+    name = "decisions_request",
+    srcs = ["decisions_chat_router.py"],
+    visibility = ["//tools/decisions:__pkg__"],
+    deps = [
+        "//ai/inference:agent",
+        "//ai/models/decisions:adapter",
+        "//ai/models/decisions:agent",
+    ] + model_requirement("decisions", "openai"),
+)
+
+py_library(
+    name = "goal_chat",
+    srcs = ["goal_chat.py"],
+    visibility = ["//tools/decisions:__pkg__"],
+    deps = [
+        "//ai/inference:agent",
+        "//ai/inference:goals",
+        "//ai/inference:motor_policy",
+    ],
+)
+
+py_library(
+    name = "chat_server",
+    srcs = ["chat_server.py"],
+    visibility = ["//tools/decisions:__pkg__"],
+    deps = [
+        ":decisions_request",
+    ] + model_requirement("decisions", "openai") + mcp_requirement("mcp"),
+)
+
+py_binary(
+    name = "decisions_server",
+    srcs = ["decisions_server.py"],
+    deps = [
+        ":chat_server",
+        ":config_validation_lib",
+        ":goal_chat",
+        "//tools/decisions:bag",
+        "//tools/decisions:pan_tracking",
+        "//tools/decisions:tracking_replay",
+    ],
+)
+
+py_test(
+    name = "decisions_request_test",
+    srcs = ["decisions_chat_router_test.py"],
+    data = [
+        "//config/config_preset:example/decisions_tracking_simulation.pbtxt",
+        "//tools/decisions:tracking_trace.json",
+    ],
+    main = "decisions_chat_router_test.py",
+    deps = [
+        ":chat_server",
+        ":config_validation_lib",
+        ":decisions_request",
+        ":goal_chat",
+        "//ai/inference:agent",
+        "//ai/inference:manifest",
+        "//tools/decisions:pan_tracking",
+        "//tools/decisions:tracking_replay",
+    ] + mcp_requirement("mcp") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )

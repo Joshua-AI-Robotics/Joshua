@@ -26,7 +26,9 @@ The shared [Decisions client](decisions/client.py) takes caller-supplied evidenc
 a named question and allowed choices with optional descriptions. It returns the
 selection, confidence, per-choice probabilities, provider request ID and token usage. The motor adapter
 and Decisions agent both use this function. Each caller applies its own
-confidence threshold and interprets the answer.
+confidence threshold and interprets the answer. See the
+[tracking replay](../../tools/AGENTS.md#camera-head-tracking-replay) for the
+camera preset and recorded input format.
 
 Select `DECISIONS` and set the per-instance `decisions_config` in `SingleModel`.
 Its [schema](decisions/decisions_config.proto) owns the fixed-choice policy,

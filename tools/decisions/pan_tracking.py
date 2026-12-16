@@ -1,0 +1,392 @@
+import asyncio
+import hashlib
+import json
+import math
+import subprocess
+import time
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+
+from google.protobuf import text_format
+from PIL import Image
+
+from ai.inference.manifest import repo_root
+from ai.inference.motor_policy import (
+    EvidenceSample,
+    MeasuredPosition,
+    NoCommand,
+    PolicyRequest,
+    RequestId,
+    Rgb8,
+    SampleId,
+)
+from ai.inference.proto.motor_policy_pb2 import MotorPolicy
+from ai.inference.runtime import ChoicePolicyAdapter, PolicyRuntime
+from ai.models.registry import create_adapter
+from config.proto.config_pb2 import Config
+from tools.decisions.sample_validation import require_position_unit
+
+
+def _rgb(image):
+    if image.encoding not in ("bgr8", "rgb8") or image.channels != 3:
+        raise ValueError("Replay requires a three-channel rgb8 or bgr8 frame")
+    if (
+        min(image.width, image.height) < 1
+        or len(image.data) != image.width * image.height * 3
+    ):
+        raise ValueError("Invalid frame dimensions")
+    with Image.frombytes(
+        "RGB",
+        (image.width, image.height),
+        image.data,
+        "raw",
+        "BGR" if image.encoding == "bgr8" else "RGB",
+    ) as decoded:
+        return Rgb8(
+            image.width,
+            image.height,
+            decoded.tobytes(),
+        )
+
+
+def _sample_id(packet):
+    meta = packet.sample_metadata
+    return SampleId(meta.source_instance_id, 0, meta.sequence)
+
+
+def _reference(packet):
+    return {
+        "source": packet.sample_metadata.source_instance_id,
+        "sequence": packet.sample_metadata.sequence,
+        "receipt_ns": packet.sample_metadata.host_receipt_steady_ns,
+        "packet_robot_time_s": packet.timestamp,
+    }
+
+
+class PanTracking:
+    sample_period_ns = 500_000_000
+
+    def __init__(self, config, trace):
+        (model,) = config.ai.models.single_models
+        self.adapter = create_adapter(model, config)
+        if not isinstance(self.adapter, ChoicePolicyAdapter):
+            raise ValueError("Tracking requires a named choice policy")
+        self.runtime = PolicyRuntime(self.adapter)
+        self.settings = self.adapter.settings
+        (self.question,) = self.settings.policy.questions
+        self.operator_goal = self.question.HasField("operator_goal")
+        if self.operator_goal:
+            self.input_name = "frame"
+        else:
+            (self.input_name,) = self.question.inputs
+        if not self.question.HasField("tracking"):
+            raise ValueError("Select a tracking policy preset")
+        tracking = self.question.tracking
+        self.focal_widths = None
+        if tracking.HasField("horizontal_focal_length_widths"):
+            self.focal_widths = tracking.horizontal_focal_length_widths
+            if not math.isfinite(self.focal_widths) or self.focal_widths <= 0:
+                raise ValueError("Tracking focal length must be finite and positive")
+        self.config_id = hashlib.sha256(
+            config.SerializeToString(deterministic=True)
+        ).hexdigest()
+        self.trace = trace
+        self.now = time.monotonic_ns
+        self.goal = trace.get("goal") if self.operator_goal else None
+        self.goal_context = ()
+        self.goal_origin_rad = None
+        self.last_goal_outcome = None
+        self.single_step = False
+        self.center_subject = trace.get("capability") == "center_subject"
+        self.goal_revision = int(self.goal is not None)
+        self.goal_since_ns = trace["start_ns"]
+        self.session = None
+        self.segment_start_ns = trace["start_ns"]
+        self._last_sequences = {}
+        self.segment = 0
+        self.latest = None
+        self.joint_record = None
+        self.observation_waiter = None
+        self.previous_position = None
+        self.rows = {}
+        self.pending = {}
+        self.changed = asyncio.Event()
+        self.awaiting_feedback = []
+
+    @asynccontextmanager
+    async def open_policy(self, client, *, schedule_at=None):
+        sources = {self.input_name: (self.trace["camera_source"], 0)}
+        if self.operator_goal:
+            sources["goal"] = ("operator", 0)
+        async with self.runtime.session(
+            run=self.trace["run"],
+            config_id=self.config_id,
+            record=self.record,
+            sink=self.dispatch,
+            client=client,
+            latest_feedback=self.completion_feedback,
+            clock=self.now,
+            schedule_at=schedule_at,
+        ) as session:
+            self.generation = session.start(
+                trigger=self.input_name,
+                sources=sources,
+                feedback=(self.trace["joint_source"], 0),
+            )
+            self.session = session
+            try:
+                yield session
+            finally:
+                self.session = None
+
+    @property
+    def directional(self):
+        return (
+            self.question.operator_goal.directional_tracking
+            and self.center_subject
+            and not self.single_step
+            and self.focal_widths is not None
+        )
+
+    def set_goal(self, goal, *, single_step=False, context=(), capability=None):
+        if not self.operator_goal:
+            raise ValueError("Select the operator goal policy")
+        if goal is not None and (not isinstance(goal, str) or not goal.strip()):
+            raise ValueError("Expected an operator goal")
+        center_subject = capability == "center_subject"
+        if (
+            goal == self.goal
+            and center_subject == self.center_subject
+            and single_step == self.single_step
+            and context == self.goal_context
+        ):
+            return
+        if self.session is not None:
+            self.session.cancel_pending()
+            self.goal_since_ns = self.now()
+        self.last_goal_outcome = None
+        self.goal = goal
+        self.center_subject = center_subject
+        self.single_step = single_step
+        self.goal_context = context
+        self.goal_origin_rad = None
+        self.goal_revision += 1
+
+    def check_segment(self, kind, meta):
+        previous = self._last_sequences.get(kind)
+        self._last_sequences[kind] = meta.sequence
+        if meta.discontinuity and previous != meta.sequence:
+            self.segment += 1
+            self.segment_start_ns = max(
+                self.segment_start_ns, meta.host_receipt_steady_ns
+            )
+            if self.session is not None:
+                self.session.cancel_pending()
+            self.latest = self.joint_record = None
+            self.awaiting_feedback.clear()
+
+    def position(self, packet):
+        meta = packet.sample_metadata
+        angle = packet.position.position
+        if meta.native_unit != "rad":
+            calibration = self.question.tracking.calibration
+            require_position_unit(
+                meta.native_unit, calibration.native_unit, meta.source_instance_id
+            )
+            angle = (angle - calibration.zero) * calibration.radians_per_unit
+        measured = MeasuredPosition(
+            self.question.joint_name,
+            _sample_id(packet),
+            angle,
+            MotorPolicy.Joint.RADIANS,
+            meta.host_receipt_steady_ns,
+        )
+        reference = {
+            **_reference(packet),
+            "position_rad": measured.value if math.isfinite(measured.value) else None,
+            "valid": meta.measurement_valid and math.isfinite(measured.value),
+        }
+        if self.previous_position is not None:
+            previous = self.previous_position
+            if reference == previous:
+                return
+            if (
+                reference["sequence"] <= previous["sequence"]
+                or reference["receipt_ns"] < previous["receipt_ns"]
+            ):
+                raise ValueError("Inconsistent feedback sequence or receipt time")
+        self.previous_position = self.joint_record = reference
+        self.latest = (
+            measured
+            if meta.measurement_valid and math.isfinite(measured.value)
+            else None
+        )
+        if self.latest is not None:
+            for row in self.awaiting_feedback:
+                if reference["receipt_ns"] > row["result_ns"]:
+                    row["next_measured_feedback"] = reference
+            self.awaiting_feedback = [
+                row
+                for row in self.awaiting_feedback
+                if row["next_measured_feedback"] is None
+            ]
+
+    def next_observation(self):
+        if self.observation_waiter is not None and not self.observation_waiter.done():
+            raise ValueError("An observation is already pending")
+        self.observation_waiter = asyncio.get_running_loop().create_future()
+        return self.observation_waiter
+
+    def offer_observation(self, packet):
+        waiter = self.observation_waiter
+        if waiter is None or waiter.done() or self.latest is None:
+            return
+        meta = packet.sample_metadata
+        stamp = meta.host_receipt_steady_ns
+        measured = self.latest.received_monotonic_ns
+        now = self.now()
+        age = self.settings.max_receipt_age_ms * 1_000_000
+        if (
+            not meta.measurement_valid
+            or meta.host_clock_id != self.trace["host_clock_id"]
+            or self.latest.id.source != self.trace["joint_source"]
+            or meta.source_instance_id != self.trace["camera_source"]
+            or min(stamp, measured) < self.segment_start_ns
+            or not 0 <= now - stamp < age
+            or not 0 <= now - measured < age
+            or abs(stamp - measured)
+            > self.question.tracking.max_sample_skew_ms * 1_000_000
+        ):
+            return
+        try:
+            frame = _rgb(packet.image)
+        except ValueError:
+            return
+        waiter.set_result(
+            (
+                frame,
+                {
+                    "frame": _reference(packet),
+                    "joint": self.latest.joint_name,
+                    "encoder": self.joint_record,
+                },
+            )
+        )
+
+    def frame(self, session, generation, packet, *, feedback=None):
+        measured, reference = feedback or (self.latest, self.joint_record)
+        self.offer_observation(packet)
+        seq = len(self.rows) + 1
+        identity = RequestId(self.trace["run"], self.config_id, generation, seq)
+        row = {
+            "request": asdict(identity),
+            "clock_id": self.trace["host_clock_id"],
+            "frame": _reference(packet),
+            "input_feedback": reference,
+            "submit_ns": self.now(),
+            "command_rad": None,
+            "next_measured_feedback": None,
+        }
+        self.rows[seq] = row
+        if self.operator_goal:
+            row.update(goal=self.goal, goal_revision=self.goal_revision)
+            if not self.goal or row["frame"]["receipt_ns"] < self.goal_since_ns:
+                row.update(result_ns=self.now(), outcome="inactive")
+                return
+        if (
+            not packet.sample_metadata.measurement_valid
+            or packet.sample_metadata.host_receipt_steady_ns < self.segment_start_ns
+        ):
+            row.update(result_ns=self.now(), outcome="invalid_evidence")
+            return
+        try:
+            pixels = _rgb(packet.image)
+        except ValueError:
+            row.update(result_ns=self.now(), outcome="invalid_evidence")
+            return
+        evidence = EvidenceSample(
+            self.input_name,
+            _sample_id(packet),
+            pixels,
+            packet.sample_metadata.host_receipt_steady_ns,
+        )
+        samples = (evidence,)
+        if self.operator_goal:
+            if self.goal_origin_rad is None and measured is not None:
+                self.goal_origin_rad = measured.value
+            samples += (
+                EvidenceSample(
+                    "goal",
+                    SampleId("operator", 0, seq),
+                    json.dumps(
+                        {
+                            "instruction": self.goal,
+                            "context": self.goal_context,
+                            "initial_position_rad": self.goal_origin_rad,
+                        }
+                    ),
+                    evidence.received_monotonic_ns,
+                ),
+            )
+        self.pending[seq] = row
+        request = PolicyRequest(
+            self.settings.policy.requirements.version,
+            identity,
+            self.question.id,
+            samples,
+            measured,
+            tracking_focal_widths=self.focal_widths if self.directional else None,
+        )
+        session.submit(request)
+        return request
+
+    def record(self, event):
+        if event.phase == "result":
+            seq = event.request_id.sequence
+            self.pending.pop(seq, None)
+            row = self.rows[seq]
+            outcome = event.evaluation.result.outcome
+            row.update(
+                result_ns=event.monotonic_ns,
+                decision=event.evaluation.details,
+                result_feedback=self.joint_record,
+                outcome=outcome.value if isinstance(outcome, NoCommand) else "command",
+            )
+            if not isinstance(outcome, NoCommand) and row["command_rad"] is None:
+                row["outcome"] = "not_published"
+            if (
+                self.operator_goal
+                and self.goal
+                and row.get("goal_revision") == self.goal_revision
+            ):
+                ended = outcome in (
+                    NoCommand.GOAL_COMPLETE,
+                    NoCommand.CLARIFICATION_REQUIRED,
+                )
+                stepped = self.single_step and (
+                    row["outcome"] == "command" or outcome == NoCommand.NO_COMMAND
+                )
+                if ended or stepped:
+                    self.set_goal(None)
+                    self.last_goal_outcome = (
+                        row["outcome"] if ended else "single_step_finished"
+                    )
+            self.changed.set()
+
+    def completion_feedback(self):
+        return self.latest
+
+    def dispatch(self, result):
+        row = self.rows[result.request_id.sequence]
+        row["command_rad"] = result.outcome.position
+        self.awaiting_feedback.append(row)
+
+
+def load_tracking_config(path):
+    root = repo_root()
+    subprocess.run(
+        [root / "config/joshua_validate_config", "--config", path],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    return text_format.Parse(path.read_text(), Config())
