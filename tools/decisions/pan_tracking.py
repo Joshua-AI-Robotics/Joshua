@@ -101,6 +101,7 @@ class PanTracking:
         )
         self.last_goal_outcome = None
         self.single_step = False
+        self.center_subject = trace.get("capability") == "center_subject"
         self.goal_revision = int(self.goal is not None)
         self.goal_since_ns = trace["start_ns"]
         self.session = None
@@ -146,17 +147,20 @@ class PanTracking:
     def directional(self):
         return (
             self.question.operator_goal.directional_tracking
+            and self.center_subject
             and not self.single_step
             and self.focal_widths is not None
         )
 
-    def set_goal(self, goal, *, single_step=False, context=()):
+    def set_goal(self, goal, *, single_step=False, context=(), capability=None):
         if not self.operator_goal:
             raise ValueError("Select the operator goal policy")
         if goal is not None and (not isinstance(goal, str) or not goal.strip()):
             raise ValueError("Expected an operator goal")
+        center_subject = capability == "center_subject"
         if (
             goal == self.goal
+            and center_subject == self.center_subject
             and single_step == self.single_step
             and context == self.goal_context
         ):
@@ -166,6 +170,7 @@ class PanTracking:
             self.goal_since_ns = self.now()
         self.last_goal_outcome = None
         self.goal = goal
+        self.center_subject = center_subject
         self.single_step = single_step
         self.goal_context = context
         self.goal_origin_rad = None

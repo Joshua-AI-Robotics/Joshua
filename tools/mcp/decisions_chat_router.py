@@ -248,6 +248,15 @@ class DecisionsRequests:
                 stop_goal="Stop, cancel, end or suspend the active goal.",
                 goal_status="Report progress or the latest outcome of a goal.",
             )
+            if self.goals.capabilities.get("center_subject"):
+                routes["center_subject"] = (
+                    "Follow or track a subject and keep it centered horizontally. "
+                    "Use for ordinary following unless another framing is requested."
+                )
+                routes["set_goal"] = (
+                    "Maintain off-center framing, monitor without centering, "
+                    "or perform another ongoing task that does not center a subject."
+                )
         request = AgentRequest(
             report["turn_id"],
             text,
@@ -318,7 +327,7 @@ class DecisionsRequests:
                     f"movements: {steps}. This setup cannot carry out that request."
                 )
             return "That capability is unavailable in this Joshua session."
-        if route in {"set_goal", "act_once"}:
+        if route in {"set_goal", "center_subject", "act_once"}:
             if generation != self.goals.stop_generation:
                 report["outcome"] = "cancelled"
                 return "The request was cancelled."
@@ -332,6 +341,7 @@ class DecisionsRequests:
                 self.api,
                 admissible,
                 single_step=route == "act_once",
+                capability=route if route == "center_subject" else None,
                 context=context,
             )
         if route == "status":

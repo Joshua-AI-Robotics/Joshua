@@ -106,11 +106,14 @@ class FeetechBusChannel : public BoardChannel {
         maximum > 4095)
       return absl::FailedPreconditionError(
           "Position hold requires a single-turn STS3215 in position mode");
+    if (lower < minimum || upper > maximum)
+      return absl::FailedPreconditionError(
+          "Configured operational range exceeds the servo angle limits");
     ABSL_ASSIGN_OR_RETURN(auto torque, ReadForEnableLocked(feetech::kRegTorqueEnable, 1));
     ABSL_ASSIGN_OR_RETURN(auto feedback, ReadForEnableLocked(feetech::kRegPresentPosition, 4));
     const auto position = feetech::DecodeUint16Le(feedback[0], feedback[1]);
     if (torque[0] != 0 || feedback[2] != 0 || feedback[3] != 0 || position < lower ||
-        position > upper || position < minimum || position > maximum)
+        position > upper)
       return absl::FailedPreconditionError(
           "Position hold requires a disabled, stationary servo within limits");
 

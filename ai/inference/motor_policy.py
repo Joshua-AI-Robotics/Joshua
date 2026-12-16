@@ -247,6 +247,10 @@ def _direction_question(question, request, joint):
         or type(focal) not in (int, float)
         or not math.isfinite(focal)
         or focal <= 0
+        or (
+            question.tracking.HasField("horizontal_focal_length_widths")
+            and focal != question.tracking.horizontal_focal_length_widths
+        )
     ):
         return NoCommand.INVALID_EVIDENCE
     lower, upper = joint.minimum, joint.maximum

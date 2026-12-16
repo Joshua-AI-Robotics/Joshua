@@ -1,7 +1,7 @@
 import asyncio
 import math
 import time
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, nullcontext
 
 import httpx2
 from google.protobuf import json_format
@@ -11,6 +11,8 @@ from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 from ai.inference.motor_policy import NoCommand
 from tools.decisions.pan_tracking import PanTracking
 from tools.decisions.sample_validation import require_same_clock, validate_sample
+from tools.mcp.decisions_chat_router import DecisionsRequests
+from tools.mcp.goal_chat import GoalChat
 
 
 def _packet(record, kind, clock_id):
@@ -227,7 +229,18 @@ class TrackingReplay(PanTracking):
 
 async def run_demo(config, trace, live, goal=None):
     replay = TrackingReplay(config, trace)
-    if goal is not None:
+    if live and goal is not None and replay.question.operator_goal.directional_tracking:
+        async with AsyncOpenAI() as api:
+            goals = GoalChat(lambda: nullcontext(replay), config)
+            try:
+                router = DecisionsRequests(api, None, goals=goals)
+                report = await router.request(goal, 1)
+                if report["outcome"] != "completed" or "goal_revision" not in report:
+                    raise ValueError(report["reply"])
+                return await goals.task
+            finally:
+                await goals.close()
+    if goal is not None and goal != replay.goal:
         replay.set_goal(goal)
     if replay.operator_goal and not replay.goal:
         raise ValueError(

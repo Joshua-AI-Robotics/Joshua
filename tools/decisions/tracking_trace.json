@@ -1,6 +1,7 @@
 {
   "start_ns": 100000000,
   "goal": "Keep the red marker centered.",
+  "capability": "center_subject",
   "run": "marker-tracking-01",
   "host_clock_id": "fixture-boot",
   "camera_source": "camera-A",

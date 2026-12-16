@@ -33,10 +33,11 @@ class SimulationGoalSession(PanTracking):
         )
         self.engine = engine
         self.camera = config.simulation.offscreen
-        fovy = engine.model.camera(self.camera.camera_name).fovy.item()
-        self.focal_widths = self.camera.height / (
-            2 * self.camera.width * math.tan(math.radians(fovy) / 2)
-        )
+        if self.focal_widths is None:
+            fovy = engine.model.camera(self.camera.camera_name).fovy.item()
+            self.focal_widths = self.camera.height / (
+                2 * self.camera.width * math.tan(math.radians(fovy) / 2)
+            )
         self.joint = self.question.joint_name
         joint_id = engine.model.joint(self.joint).id
         (self.actuator,) = [

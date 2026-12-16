@@ -46,7 +46,7 @@ def configured_pan_range(config, question):
 
 
 def verified_pan_tick(
-    settings, actuator, request, result, latest, now_ns
+    settings, actuator, request, result, latest, now_ns, *, on_hold=None
 ) -> int | None:
     if (
         result.request_id != request.id
@@ -69,6 +69,8 @@ def verified_pan_tick(
         now_ns=now_ns,
         max_age_ns=settings.max_receipt_age_ms * 1_000_000,
     )
+    if expected == NoCommand.NO_COMMAND and request.directional and on_hold is not None:
+        on_hold()
     if isinstance(expected, NoCommand) or result.outcome != expected:
         return None
     joint = next(

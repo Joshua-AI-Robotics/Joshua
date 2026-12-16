@@ -80,8 +80,8 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             ("far_left", -0.1, -0.09, -0.1 - far),
             ("far_left", -0.4, -0.39, -0.4 - far),
             ("far_right", 0.4, 0.39, 0.4 + far),
-            ("far_left", -3.1, -3.1, -2048 * tick),
-            ("far_right", 3.1, 3.1, 2047 * tick),
+            ("far_left", -1384 * tick, -1384 * tick, (655 - 2048) * tick),
+            ("pan_right", 1212 * tick, 1212 * tick, (3269 - 2048) * tick),
             ("far_left", 0, 0.04, None),
         ):
             with self.subTest(measured=measured, latest=latest):
@@ -123,7 +123,8 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                         for name in ZONES
                     ]
                 replay = TrackingReplay(config, trace)
-                replay.set_goal(trace["goal"], single_step=label != "stop")
+                if label != "stop":
+                    replay.set_goal(trace["goal"], single_step=True)
                 (row,) = await replay.run()
                 self.assertEqual(row["outcome"], "feedback_moved")
                 self.assertEqual(replay.goal, trace["goal"])
@@ -161,6 +162,60 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["provider"], "live")
         self.assertEqual(row["decision"]["choice"], "pan_right")
         self.assertAlmostEqual(row["command_rad"], 0.29)
+
+    async def test_live_replay_routes_framing_before_offering_frame_choices(self):
+        for route, goal in (
+            ("center_subject", "Keep the apple centered."),
+            ("set_goal", "Keep the apple in the left third."),
+        ):
+            with self.subTest(route=route):
+                config, trace = self.inputs("hardware")
+                trace["events"] = trace["events"][:2]
+                settings = config.ai.models.single_models[0].decisions_config
+                settings.max_receipt_age_ms = settings.deadline_ms = 3000
+                offered = {}
+
+                async def handle(request):
+                    (question,) = json.loads(request.content)["questions"]
+                    name = question["name"]
+                    labels = [c["value"] for c in question["choices"]]
+                    offered[name] = labels
+                    choice = route if name == "operator_intent" else "hold"
+                    answer = dict(
+                        type="choice",
+                        name=name,
+                        choice=choice,
+                        confidence=1.0,
+                        probabilities=[
+                            dict(value=v, probability=float(v == choice))
+                            for v in labels
+                        ],
+                    )
+                    return httpx2.Response(
+                        200, json={"model": settings.model, "answers": [answer]}
+                    )
+
+                client = AsyncOpenAI(
+                    api_key="fixture",
+                    http_client=httpx2.AsyncClient(
+                        transport=httpx2.MockTransport(handle)
+                    ),
+                )
+                with patch(
+                    "tools.decisions.tracking_replay.AsyncOpenAI", return_value=client
+                ):
+                    (row,) = await asyncio.wait_for(
+                        run_demo(config, trace, True, goal), 5
+                    )
+                self.assertEqual(list(offered), ["operator_intent", "next_action"])
+                self.assertEqual(
+                    "far_left" in offered["next_action"], route == "center_subject"
+                )
+                self.assertEqual(
+                    "fine_left" in offered["next_action"], route == "set_goal"
+                )
+                self.assertEqual(row["goal"], goal)
+                self.assertEqual(row["outcome"], "no_command")
 
     async def test_reads_cdr_bag_and_uses_calibrated_nearby_feedback(self):
         setup_import_paths()
@@ -222,7 +277,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                     self.fail("An uncalibrated encoder was accepted")
             async with bag_trace(config, path) as trace:
                 tracker = TrackingReplay(config, trace)
-                tracker.set_goal("red marker")
+                tracker.set_goal("red marker", capability="center_subject")
 
                 async def handle(request):
                     while tracker.latest.id.sequence < 2:

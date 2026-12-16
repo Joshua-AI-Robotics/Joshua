@@ -61,8 +61,8 @@ robot {
         channel: 1
         physical_lower_limit: 0
         physical_upper_limit: 4095
-        operational_lower_limit: 0
-        operational_upper_limit: 4095
+        operational_lower_limit: 655
+        operational_upper_limit: 3269
         control_policy { command_timeout_ms: 1500 }
         sts3215_config { servo_id: 1 move_speed: 260 hold_position_on_enable: true idle_position: 1999 }
       }

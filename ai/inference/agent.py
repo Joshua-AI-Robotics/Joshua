@@ -10,6 +10,7 @@ class Goal:
     instruction: str
     single_step: bool = False
     context: tuple[dict, ...] = ()
+    capability: str | None = None
 
 
 @dataclass(frozen=True)

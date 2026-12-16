@@ -27,7 +27,7 @@ class PanMotionTest(unittest.TestCase):
         self.engine = MuJoCoEngine(config.simulation)
         self.addCleanup(self.engine.close)
         self.runner = SimulationGoalSession(config, self.engine)
-        self.runner.set_goal("Center the mug.")
+        self.runner.set_goal("Center the mug.", capability="center_subject")
 
     def decide(self, action):
         runner = self.runner

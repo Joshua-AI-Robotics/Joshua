@@ -46,7 +46,9 @@ retry a write automatically.
 
 An explicit STS3215 position-hold enable serializes the entire operation on the
 shared bus. It checks the servo model, position mode, native limits, torque,
-velocity and position. The first goal write uses the measured tick and may
+velocity and position. The entire configured operational range must fit
+inside the servo's angle registers. If either end exceeds them, enable
+fails before the first goal write. The first goal write uses the measured tick and may
 itself energize the servo. Read back the goal and stationary position before
 explicit torque enable, then verify again if an enable write was needed. On
 failure after a goal write, attempt torque disable. A register discrepancy

@@ -2,7 +2,6 @@ import asyncio
 import base64
 import io
 import json
-import math
 import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock
@@ -47,19 +46,13 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(tracking.horizontal_focal_length_widths, 1.08)
         (joint,) = tracker.settings.policy.requirements.joints
         cal = tracking.calibration
-        self.assertEqual(tracker.actuator.operational_lower_limit, 0)
-        self.assertEqual(tracker.actuator.operational_upper_limit, 4095)
-        self.assertEqual(
-            tracker.actuator.operational_lower_limit,
-            math.ceil(cal.zero + joint.minimum / cal.radians_per_unit),
-        )
-        self.assertEqual(
-            tracker.actuator.operational_upper_limit,
-            math.floor(cal.zero + joint.maximum / cal.radians_per_unit),
-        )
+        self.assertEqual(tracker.actuator.operational_lower_limit, 655)
+        self.assertEqual(tracker.actuator.operational_upper_limit, 3269)
+        self.assertLessEqual(joint.minimum, tracker.action_range_rad[0])
+        self.assertGreaterEqual(joint.maximum, tracker.action_range_rad[1])
         full_ticks = (
             max(c.position_delta for c in tracker.question.choices)
-            / tracking.calibration.radians_per_unit
+            / cal.radians_per_unit
         )
         self.assertAlmostEqual(
             full_ticks / tracker.actuator.sts3215_config.move_speed,
@@ -81,8 +74,12 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
 
     def test_camera_calibration_applies_only_to_ongoing_tracking(self):
         tracker = LivePanTracking(self.config, self.trace)
-        tracker.set_goal("Track any mug.")
+        tracker.set_goal("Track any mug.", capability="center_subject")
         self.assertTrue(tracker.directional)
+        revision = tracker.goal_revision
+        tracker.set_goal("Track any mug.")
+        self.assertFalse(tracker.directional)
+        self.assertGreater(tracker.goal_revision, revision)
         tracker.set_goal("Pan once.", single_step=True)
         self.assertFalse(tracker.directional)
 
@@ -304,6 +301,55 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(published.wait(), 2)
                     motor.publish.assert_called_once_with(target)
 
+    async def test_exactly_six_ticks_skips_enable_after_radian_conversion(self):
+        motor = Mock(enable=AsyncMock(), disable=AsyncMock())
+        async with self.tracking_frame(motor, "near_left", 680) as state:
+            tracker, clock, position, _ = state
+            position.sample_metadata.sequence += 1
+            position.sample_metadata.host_receipt_steady_ns = clock.now
+            position.position.position = 662
+            tracker.position(position)
+            await asyncio.wait_for(tracker.changed.wait(), 2)
+            row = tracker.rows[1]
+            self.assertEqual(row["motor_status"], "within_tolerance")
+            self.assertEqual((row["from_ticks"], row["target_tick"]), (662, 656))
+            motor.enable.assert_not_awaited()
+            motor.publish.assert_not_called()
+
+    async def test_target_crossed_before_retarget_cancels_the_longer_pan(self):
+        settings = self.config.ai.models.single_models[0].decisions_config
+        settings.policy.questions[0].tracking.horizontal_focal_length_widths = 2.0
+        motor = Mock(enable=AsyncMock(), disable=AsyncMock())
+        async with self.tracking_frame(motor, "near_right", 2048) as state:
+            tracker, clock, position, _ = state
+            active = dict(
+                goal_revision=tracker.goal_revision,
+                sent_ns=clock.now - 1,
+                motor_status="moving",
+                from_ticks=2000,
+                published_tick=2196,
+            )
+
+            def advance(tick):
+                clock.advance(clock.now + 1_000_000)
+                position.sample_metadata.sequence += 1
+                position.sample_metadata.host_receipt_steady_ns = clock.now
+                position.position.position = tick
+                tracker.position(position)
+
+            async def retarget(event):
+                tracker._receipt = event
+                advance(2062)
+                await tracker._track(active, tracker.segment)
+
+            tracker._move = retarget
+            advance(2059)
+            await asyncio.wait_for(tracker.changed.wait(), 2)
+            self.assertEqual(active["motor_status"], "cancelled")
+            self.assertEqual(tracker.rows[1]["motor_status"], "target_passed")
+            self.assertEqual(tracker.rows[1]["outcome"], "not_published")
+            motor.publish.assert_not_called()
+
     async def test_pan_at_limit_skips_enable_and_keeps_tracking(self):
         pan = self.config.robot.actions.single_actions[0].actuator
         for choice, limit, gap in (
@@ -389,7 +435,6 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         config, trace = self.config, self.trace
         config.robot.actions.single_actions[0].actuator.operational_upper_limit = 2373
         settings = config.ai.models.single_models[0].decisions_config
-        settings.policy.questions[0].operator_goal.directional_tracking = False
         settings.deadline_ms = settings.max_receipt_age_ms = 1000
         tracker = LivePanTracking(config, trace)
         clock = ReplayClock()

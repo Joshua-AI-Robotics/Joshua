@@ -172,7 +172,7 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
     async def respond(self, request):
         (question,) = json.loads(request.content)["questions"]
         if question["name"] == "operator_intent":
-            choice = "set_goal"
+            choice = "center_subject"
         elif self.choice is None:
             self.entered.set()
             try:
@@ -345,7 +345,7 @@ class HardwareDemoTest(PanBusFixture):
 
     async def test_hardware_demo_completes_goal(self):
         report, rows = await self.run_demo("stop")
-        self.assertEqual(report["route"], "set_goal")
+        self.assertEqual(report["route"], "center_subject")
         self.assertEqual(rows[-1]["outcome"], "goal_complete")
         self.assertFalse(self.bus.torque)
         self.assertEqual(self.bus.goals, [])
@@ -491,6 +491,7 @@ class PanBusTest(PanBusFixture):
             camera_source="camera",
             joint_source="encoder",
             goal="Center the mug.",
+            capability="center_subject",
         )
         tracker = LivePanBridge(self.config, trace, motor)
         self.choice = "pan_left"
@@ -643,6 +644,12 @@ class PanBusTest(PanBusFixture):
         self.assertEqual(self.bus.goals, [2048])
         self.assertEqual(self.bus.energized_goals, [])
         self.assertFalse(self.bus.torque)
+
+    async def test_narrower_servo_range_rejects_enable_even_at_center(self):
+        self.bus.limits = (int(self.actuator.operational_lower_limit) + 1, 4095)
+        self.assertFalse((await self.service(self.enable)).success)
+        self.assertEqual(self.bus.goals, [])
+        self.assertNotIn(True, self.bus.torque_writes)
 
     async def test_outside_servo_limits_rejects_hold(self):
         self.bus.limits = (2100, 3269)

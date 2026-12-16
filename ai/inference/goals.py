@@ -12,7 +12,7 @@ class Skill(Protocol):
     goal_revision: int
     last_goal_outcome: str | None
 
-    def set_goal(self, goal, *, single_step=False, context=()): ...
+    def set_goal(self, goal, *, single_step=False, context=(), capability=None): ...
 
     def next_observation(self) -> asyncio.Future: ...
 
@@ -107,10 +107,12 @@ class GoalController:
             raise ValueError("Expected a nonempty goal")
 
         def activate(skill):
+            options = {} if goal.capability is None else {"capability": goal.capability}
             skill.set_goal(
                 goal.instruction,
                 single_step=goal.single_step,
                 context=copy.deepcopy(goal.context),
+                **options,
             )
             self._stopped = False
             return skill.goal_revision

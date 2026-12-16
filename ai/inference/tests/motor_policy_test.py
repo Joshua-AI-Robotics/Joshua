@@ -132,6 +132,12 @@ class MotorPolicyTest(unittest.TestCase):
         self.assertEqual(bind_question(policy, request), NoCommand.INVALID_EVIDENCE)
         question.operator_goal.directional_tracking = True
         bound = bind_question(policy, request)
+        question.tracking.horizontal_focal_length_widths = 1.08
+        self.assertEqual(bind_question(policy, request).choices, bound.choices)
+        self.assertEqual(
+            bind_question(policy, replace(request, tracking_focal_widths=0.1)),
+            NoCommand.INVALID_EVIDENCE,
+        )
 
         def answer(label, latest):
             return map_answer(

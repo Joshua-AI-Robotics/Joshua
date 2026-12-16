@@ -15,6 +15,8 @@ class GoalChat(GoalController):
             raise ValueError("Chat requires an operator goal policy")
         bounds = configured_pan_range(config, question)
         capabilities = goal_capabilities(policy, question, bounds)
+        if question.operator_goal.directional_tracking:
+            capabilities["center_subject"] = True
         super().__init__(open_tracking, capabilities)
         settings = model.decisions_config
         self.model = settings.model
@@ -53,10 +55,20 @@ class GoalChat(GoalController):
         }.get(feedback.state, "No active goal.")
 
     async def start_goal(
-        self, goal, report, api, admissible, *, single_step=False, context=()
+        self,
+        goal,
+        report,
+        api,
+        admissible,
+        *,
+        single_step=False,
+        context=(),
+        capability=None,
     ):
         revision = await self.activate(
-            Goal(goal, single_step, context), client=api, admissible=admissible
+            Goal(goal, single_step, context, capability),
+            client=api,
+            admissible=admissible,
         )
         report.update(goal=goal, goal_revision=revision)
         return f"Accepted goal: {goal}"

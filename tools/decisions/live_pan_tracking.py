@@ -97,7 +97,7 @@ class LivePanTracking(PanTracking):
         self._next_sample_ns = now + self.sample_period_ns
         return True
 
-    def pan_tick(self, result, latest_feedback):
+    def pan_tick(self, result, latest_feedback, *, on_hold=None):
         request = self._request
         if (
             request is None
@@ -115,6 +115,7 @@ class LivePanTracking(PanTracking):
             result,
             latest,
             self.now(),
+            on_hold=on_hold,
         )
         if tick is not None and not self.single_step:
             target = result.outcome.position
@@ -182,10 +183,14 @@ class LivePanBridge(LivePanTracking):
 
     def _encoder_ticks(self):
         cal = self.question.tracking.calibration
-        return cal.zero + self.latest.value / cal.radians_per_unit
+        return round(cal.zero + self.latest.value / cal.radians_per_unit)
 
     def _motion_tick(self, result):
-        tick = self.pan_tick(result, self.completion_feedback)
+        def hold():
+            self.rows[result.request_id.sequence]["motor_status"] = "target_passed"
+            self._hold = True
+
+        tick = self.pan_tick(result, self.completion_feedback, on_hold=hold)
         if tick is None or not self.directional:
             return tick
         position = self._encoder_ticks()

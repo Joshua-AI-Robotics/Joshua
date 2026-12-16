@@ -511,6 +511,9 @@ and action choices to Decisions. A read-only observation turn returns a fresh
 image and aligned encoder measurement to the answer provider. The operator can request an ongoing goal such
 as “Keep the mug on the left of the image”, a single step, a stop, or status.
 Decisions assesses feasibility and can request clarification or decline a task.
+Directional presets offer `center_subject` for centered following and
+`set_goal` for other ongoing tasks. The latter preserves the requested framing
+using the configured steps and hold. Neither route uses local phrase matching.
 An accepted turn carries its full wording and bounded conversation context
 into frame evaluation. Goal changes invalidate pending frame decisions.
 A model-selected stop can interrupt a pending chat turn. Direct cancellation

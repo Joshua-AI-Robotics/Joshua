@@ -26,8 +26,10 @@ manager to `GoalController`. The controller opens it on demand, starts one
 `Skill.run` task and reuses it for observation and goal changes. Call
 `activate(Goal(...))` for a goal, `observe()` for the next observation,
 `feedback()` for state, revision and outcome, and `stop()` to clear a goal.
-The skill owns its revision and must invalidate pending actions on retarget
-or stop. A worker that fails during startup propagates its error to the
+An optional `Goal.capability` selects a skill-specific behavior. Only skills
+that accept that keyword should be offered the corresponding route. The skill
+owns its revision and must invalidate pending actions on a change of capability,
+retarget or stop. A worker that fails during startup propagates its error to the
 caller. A new goal waits for an exiting skill to release its context. Await
 `close()` to cancel the task and release the context even if resetting the
 goal fails. A normal end of input preserves completion or clarification in
@@ -167,7 +169,9 @@ producer may add named absolute positions to one `PolicyRequest`. The policy
 binds these choices to that frame, rejects duplicates and invalid ranges,
 and preserves the sampled absolute target when newer feedback arrives.
 The alternative `operator_goal.directional_tracking` lets a calibrated camera
-session supply `tracking_focal_widths` for an ongoing goal. The model selects
+session supply `tracking_focal_widths` for a centered tracking goal. A configured
+focal length must match the request. A simulator can supply its own geometry
+when the preset omits the value. The model selects
 a horizontal image zone, hold or stop. The central 48–52% calls for hold.
 On either side, near, middle and far zones aim 4%, 11% and 25% of the
 image width from center respectively. The policy adds the arctangent of the
@@ -175,7 +179,7 @@ signed offset divided by the focal length in image widths to the sampled
 angle, then clips to joint and operational travel. A blocked direction
 maps to no motion. New feedback at or past an endpoint suppresses the
 correction. Directional requests reject injected measured targets.
-Single-step requests and uncalibrated scripted replay keep
+Other framing goals, single-step requests and uncalibrated scripted replay keep
 the preset's configured choices. The two modes are mutually exclusive and
 both default to off. Custom questions continue to use their configured prompt.
 

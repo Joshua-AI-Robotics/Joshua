@@ -65,6 +65,8 @@ py_library(
         ":samples",
         "//ai/inference:motor_policy",
         "//robot/perception/proto:perception_packet_py_proto",
+        "//tools/mcp:decisions_request",
+        "//tools/mcp:goal_chat",
     ] + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )
 

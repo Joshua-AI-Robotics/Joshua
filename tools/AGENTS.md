@@ -55,6 +55,9 @@ the recording's measured zero and scale for native encoder input.
 bazel run //tools/decisions:head_replay -- --preset /path/to/tracking.pbtxt --bag /path/to/bag --goal "Keep the red mug centered." --live-decisions
 ```
 
+For directional presets, live playback routes a supplied `--goal` through
+the same Decisions capabilities as the hardware demo before streaming frames.
+Scripted traces can record `"capability": "center_subject"` for centered tracking.
 Live playback sends selected recorded frames to the API. It paces acquisition
 events by their original host receipt times on one boot clock. Bag storage
 timestamps do not establish camera/encoder alignment. Both packet streams must
@@ -93,10 +96,10 @@ demo takes one goal on the command line. MuJoCo accepts multiple chat turns.
   or “Keep any mug centered.” The simulator supplies the camera
   pixels and measured joint angle and applies admitted steps to its pan actuator.
 
-Both presets use `operator_goal.directional_tracking`. Ongoing camera goals
-offer six horizontal zones, `hold` and `stop`. A hold keeps the goal active.
-An accepted stop ends it. One-time requests retain the configured 0.1, 0.05
-and 0.025 rad steps in either direction. Both presets
+Both presets use `operator_goal.directional_tracking`. The `center_subject`
+route offers six horizontal zones, `hold` and `stop`. A hold keeps the goal active.
+An accepted stop ends it. Other framing goals and one-time requests retain
+the configured 0.1, 0.05 and 0.025 rad steps in either direction. Both presets
 accept chat routes at confidence 0.70 and frame decisions at confidence 0.50
 with a 450 ms deadline and a 500 ms receipt-age limit. Both sample at most
 twice per second. The [tracking policy](../ai/inference/AGENTS.md#asynchronous-motor-policy-sessions)
@@ -108,23 +111,25 @@ feedback, goal revisions and result records across all three paths. Its
 `open_policy` context binds the camera, joint feedback and command sink to
 one [policy runtime](../ai/inference/AGENTS.md#policy-execution) for the run.
 Decisions receives the camera image, operator goal and pan context without
-local color hints or simulator poses. It selects the horizontal zone containing
-the subject's body center, excluding handles. A missing, clipped or ambiguous
+local color hints or simulator poses. For centering it selects the horizontal
+zone containing the subject's body center, excluding handles. A missing, clipped or ambiguous
 subject calls for a hold. The policy projects each zone to an absolute target
 using the sampled position and camera calibration. Check both the selected
 zone and the resulting command in the receipt. A correct side alone does
 not establish the accuracy of the distance. Recorded camera inputs can test
 choice and admission but cannot show how a new command changes later images.
 
-MuJoCo derives the projection from the scene camera. The hardware preset's
-`horizontal_focal_length_widths` is the horizontal focal length in pixels divided
+MuJoCo uses the scene camera when the preset omits the focal length.
+The hardware preset's `horizontal_focal_length_widths` is the horizontal focal length in pixels divided
 by the image width. The XWF estimate of 1.08 comes from three pairs of saved
 640 × 480 frames and encoder angles. Recheck this estimate after changing the
 lens or crop. Hardware directional tracking requires this calibration.
 
-The hardware preset exposes the full single-turn STS position range, ticks
-0 through 4,095, to the policy. Encoder zero is 2,048 ticks and the idle pose
-is 1,999 ticks. Positions do not wrap. MuJoCo retains the scene's ±0.5 rad
+The hardware preset uses the bench servo's full programmed range of 655
+through 3,269 ticks within the single-turn encoding of 0 through 4,095.
+Match the operational limits to the installed servo before enabling it.
+Encoder zero is 2,048 ticks and the idle pose is 1,999 ticks. Positions
+do not wrap. MuJoCo retains the scene's ±0.5 rad
 joint range. Joshua does not measure mechanical stops or cable clearance.
 Before running the hardware preset, verify clearance across the entire
 configured range or narrow the operational limits to fit the mount.
@@ -204,7 +209,8 @@ Repeated identical moving targets do not renew the deadline. Directional
 tracking skips a target already within six encoder ticks before enable,
 after enable or on retarget. The receipt records `not_published` with
 `motor_status` set to `at_travel_limit` for an operational endpoint or
-`within_tolerance` elsewhere. A skipped update stops an active move.
+`within_tolerance` elsewhere. A fresh update whose target was reached or
+crossed while queued records `target_passed`. These updates stop an active move.
 `reached` means encoder feedback after publication is within six ticks of
 the motor target. Image alignment is evaluated on later camera frames.
 Torque remains enabled between commands until

@@ -513,6 +513,34 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(replay.goal)
         self.assertTrue(all(row["command_rad"] is None for row in replay.rows.values()))
 
+    async def test_centering_and_custom_framing_renew_the_same_skill(self):
+        trace = json.loads(
+            (repo_root() / "tools/decisions/tracking_trace.json").read_text()
+        )
+        replay = TrackingReplay(self.goal_config, trace)
+
+        async def play(api):
+            await asyncio.Future()
+
+        replay.run = play
+        tracking = GoalChat(lambda: nullcontext(replay), self.goal_config)
+        self.addAsyncCleanup(tracking.close)
+        requests = DecisionsRequests(self.api, None, goals=tracking)
+        for seq, (route, text, directional) in enumerate(
+            [
+                ("center_subject", "Track the apple.", True),
+                ("set_goal", "Keep the apple in the left third.", False),
+                ("center_subject", "Center it again.", True),
+            ],
+            1,
+        ):
+            self.route = route
+            report = await requests.request(text, seq)
+            self.assertEqual(report["route"], route)
+            self.assertEqual(replay.goal, text)
+            self.assertEqual(replay.directional, directional)
+            self.assertFalse(replay.single_step)
+
     async def test_goal_preserves_the_requested_behavior_and_advertises_actions(self):
         tracking = GoalChat(None, self.goal_config)
         tracking.start_goal = AsyncMock(return_value="accepted")
@@ -661,7 +689,17 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         self.route = "clarify"
         for requests, extra in (
             (self.requests, set()),
-            (tracking, {"set_goal", "act_once", "stop_goal", "goal_status", "observe"}),
+            (
+                tracking,
+                {
+                    "set_goal",
+                    "center_subject",
+                    "act_once",
+                    "stop_goal",
+                    "goal_status",
+                    "observe",
+                },
+            ),
         ):
             for sequence, text in enumerate(
                 ("Tracking status", "Follow the mug.", "Please keep the camera still."),
