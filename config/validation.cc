@@ -594,6 +594,57 @@ absl::Status ValidateNamedActionPolicy(const ai::inference::NamedActionPolicy& p
   return absl::OkStatus();
 }
 
+absl::Status ValidateTrackingEndpoints(const Robot& robot,
+                                       const ai::models::SingleModel& model,
+                                       const std::string& joint) {
+  const auto& inputs = model.node().subscriptions();
+  if (inputs.size() != 2 || inputs[0].topic().empty() || inputs[1].topic().empty() ||
+      inputs[0].ros2_data_type() != ros2::data_type::UINT8_MULTI_ARRAY ||
+      inputs[1].ros2_data_type() != ros2::data_type::UINT8_MULTI_ARRAY)
+    return absl::InvalidArgumentError("Tracking requires camera and encoder packet inputs");
+  const robot::action::SingleAction* pan = nullptr;
+  for (const auto& action : robot.actions().single_actions()) {
+    if (!action.has_actuator() || action.actuator().actuator_name() != joint) continue;
+    if (pan) return absl::InvalidArgumentError("Ambiguous tracking actuator: " + joint);
+    pan = &action;
+  }
+  if (!pan || pan->node().node_type() != ros2::node::BOARD_PUBSUB ||
+      !pan->actuator().sts3215_config().hold_position_on_enable() ||
+      pan->node().subscriptions_size() != 1)
+    return absl::InvalidArgumentError("Tracking requires a board actuator with position hold: " +
+                                      joint);
+  const auto& command = pan->node().subscriptions(0);
+  ABSL_ASSIGN_OR_RETURN(auto field, ros2_utils::ParseActionTypeFromTopic(command.topic()));
+  if (field != "position" || command.ros2_data_type() != ros2::data_type::FLOAT32)
+    return absl::InvalidArgumentError("Tracking requires a FLOAT32 position command: " + joint);
+
+  auto topic = [](const std::string& name) {
+    return !name.empty() && name.front() == '/' ? name : "/" + name;
+  };
+  const auto feedback = topic(inputs[1].topic());
+  if (topic(inputs[0].topic()) == feedback)
+    return absl::InvalidArgumentError("Tracking requires distinct camera and encoder topics");
+  int matches = 0;
+  for (const auto& sensor : robot.perceptions().single_perceptions()) {
+    for (const auto& output : sensor.node().publishers()) {
+      if (topic(output.topic()) != feedback) continue;
+      const auto& encoder = sensor.sts3215_encoder_config();
+      if (!output.observation_packet() || !sensor.has_sts3215_encoder_config() ||
+          sensor.node().node_type() != ros2::node::BOARD_PUBSUB ||
+          sensor.node().id() != pan->node().id() ||
+          encoder.board_name() != pan->actuator().board_name() ||
+          encoder.channel() != pan->actuator().channel())
+        return absl::InvalidArgumentError(
+            "Tracking encoder must share the actuator board and channel: " + feedback);
+      ++matches;
+    }
+  }
+  if (matches != 1)
+    return absl::InvalidArgumentError("Tracking requires exactly one encoder publisher: " +
+                                      feedback);
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 absl::Status ValidateConfig(const config::Config& config) {
@@ -636,6 +687,10 @@ absl::Status ValidateConfig(const config::Config& config) {
         absl::StrCat("ai.models.single_models[", i, "].openai_decisions_config.policy"),
         simulation_only));
     for (const auto& question : settings.policy().questions()) {
+      if (question.has_operator_goal() && config.has_robot() &&
+          config.general().operation_mode() == General::MODE_TEST)
+        ABSL_RETURN_IF_ERROR(
+            ValidateTrackingEndpoints(config.robot(), model, question.joint_name()));
       if (question.choices_size() < 2 || question.choices_size() > 255)
         return absl::InvalidArgumentError("An OpenAI Decisions question requires 2..255 choices");
       static const RE2 non_whitespace(R"([^\p{Z}\x09-\x0D\x1C-\x1F\x{85}])");

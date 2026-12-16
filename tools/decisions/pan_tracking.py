@@ -66,6 +66,7 @@ def _reference(packet):
 
 
 class PanTracking:
+    action_range_rad = None
     sample_period_ns = 500_000_000
 
     def __init__(self, config, trace, *, runtime=None):
@@ -347,6 +348,7 @@ class PanTracking:
             self.question.id,
             samples,
             measured,
+            action_range_rad=self.action_range_rad,
             tracking_focal_widths=self.focal_widths if self.directional else None,
         )
         rejection = session.submit(request)
