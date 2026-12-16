@@ -14,13 +14,11 @@ from ai.inference.manifest import repo_root
 from ai.inference.motor_policy import (
     EvidenceSample,
     MeasuredPosition,
-    MeasuredTarget,
     NoCommand,
     PolicyRequest,
     RequestId,
     Rgb8,
     SampleId,
-    goal_capabilities,
 )
 from ai.inference.proto.motor_policy_pb2 import MotorPolicy
 from ai.inference.runtime import ChoicePolicyAdapter, PolicyRuntime
@@ -30,54 +28,7 @@ from tools.decisions.pan_command import configured_pan_range
 from tools.decisions.sample_validation import require_position_unit
 
 
-def color_profiles(image, max_width, *, min_chroma=0):
-    hues = (
-        "red",
-        "orange",
-        "yellow",
-        "yellow-green",
-        "green",
-        "spring green",
-        "cyan",
-        "azure",
-        "blue",
-        "violet",
-        "magenta",
-        "rose",
-    )
-    width, height = min(image.width, max_width), min(image.height, 80)
-    thumbnail = image.resize((width, height)).convert("HSV")
-    profiles = {}
-    for index, (hue, saturation, value) in enumerate(thumbnail.getdata()):
-        color = (
-            hues[((hue * 12 + 128) // 256) % 12]
-            if saturation >= 56
-            and value >= 12
-            and saturation * value >= min_chroma * 255
-            else "neutral"
-        )
-        if color not in profiles:
-            profiles[color] = [0] * width
-        profiles[color][index % width] += 1
-    for color, columns in sorted(profiles.items()):
-        area = sum(columns) / (width * height)
-        if area >= 0.001:
-            yield color, columns, area
-
-
-def _body_centers(columns):
-    peak = max(columns)
-    start = None
-    for x, count in enumerate(columns + [0]):
-        if 2 * count >= peak:
-            if start is None:
-                start = x
-        elif start is not None:
-            yield (start + x) / (2 * len(columns))
-            start = None
-
-
-def _rgb(image, *, describe=None):
+def _rgb(image):
     if image.encoding not in ("bgr8", "rgb8") or image.channels != 3:
         raise ValueError("Replay requires a three-channel rgb8 or bgr8 frame")
     if (
@@ -96,7 +47,6 @@ def _rgb(image, *, describe=None):
             image.width,
             image.height,
             decoded.tobytes(),
-            describe(decoded) if describe else "",
         )
 
 
@@ -151,7 +101,6 @@ class PanTracking:
         )
         self.last_goal_outcome = None
         self.single_step = False
-        self._previous_delta = 0.0
         self.goal_revision = int(self.goal is not None)
         self.goal_since_ns = trace["start_ns"]
         self.session = None
@@ -193,95 +142,12 @@ class PanTracking:
             finally:
                 self.session = None
 
-    @staticmethod
-    def pan_step(delta, previous):
-        reversing = delta * previous < 0
-        return (delta * 0.5 if reversing else delta), reversing
-
-    def _centering_hints(self, image, measured, targets):
-        capabilities = goal_capabilities(
-            self.settings.policy,
-            self.question,
-            self.action_range_rad,
-            measured_rad=measured.value if measured else None,
-        )
-        actions = capabilities["actions"]
-        steps = {
-            label: action.get("step_rad", 0.0)
-            for label, action in actions.items()
-            if "step_rad" in action or action.get("goal_effect") == "KEEP_GOAL"
-        }
-        if not steps:
-            return ""
-        hints = {}
-        adaptive = self.question.operator_goal.allow_measured_targets
-        lower, upper = capabilities["range_rad"]
-        increments = [
-            abs(c.position_delta)
-            for c in self.question.choices
-            if c.HasField("position_delta")
-        ]
-        largest_step = max(increments, default=0)
-        deadband = min(increments, default=0) / 2
-        labels = {c.label for c in self.question.choices}
-        for color, columns, area in color_profiles(
-            image, 240, min_chroma=40 if adaptive else 0
-        ):
-            if color == "neutral" or area > 0.5:
-                continue
-            peak = max(columns)
-            centers = list(_body_centers(columns))
-            if len(centers) != 1:
-                continue
-            angle = math.atan((centers[0] - 0.5) / self.focal_widths)
-            hints[color] = min(steps, key=lambda label: abs(steps[label] - angle))
-            if (
-                adaptive
-                and measured is not None
-                and not self.single_step
-                and peak >= 3
-                and sum(2 * count >= peak for count in columns) >= 3
-                and abs(angle) > largest_step
-                and lower <= measured.value <= upper
-                and len(self.question.choices) + len(targets) < 255
-            ):
-                target = min(upper, max(lower, measured.value + angle))
-                label = f"center_{color.replace('-', '_')}"
-                travel = abs(target - measured.value)
-                if label not in labels and (
-                    travel > largest_step
-                    or (steps[hints[color]] == 0 and travel > deadband)
-                ):
-                    targets.append(
-                        MeasuredTarget(
-                            label,
-                            target,
-                            f"Center the {color} region at {centers[0]:.0%} "
-                            "from the left, within joint travel.",
-                        )
-                    )
-                    hints[color] = label
-        return "Measured centering actions for this frame, by color: " + json.dumps(
-            hints
-        )
-
-    def describe_frame(self, image, measured=None, *, targets=None):
-        if self.focal_widths is not None:
-            return self._centering_hints(
-                image, measured or self.latest, targets if targets is not None else []
-            )
-        measurements = []
-        for color, columns, area in color_profiles(image, 120):
-            total = sum((x + 0.5) * count for x, count in enumerate(columns))
-            x = round(total / sum(columns) / len(columns), 2)
-            region = "left" if x < 0.45 else "right" if x > 0.55 else "center"
-            measurements.append(
-                f"{color} pixels average {round(100 * x)}% from the left edge "
-                f"({region}, {area:.1%} of the frame)"
-            )
+    @property
+    def directional(self):
         return (
-            "Current camera measurements (pixel colors, not object detections): "
-            + "; ".join(measurements)
+            self.question.operator_goal.directional_tracking
+            and not self.single_step
+            and self.focal_widths is not None
         )
 
     def set_goal(self, goal, *, single_step=False, context=()):
@@ -304,14 +170,12 @@ class PanTracking:
         self.goal_context = context
         self.goal_origin_rad = None
         self.goal_revision += 1
-        self._previous_delta = 0.0
 
     def check_segment(self, kind, meta):
         previous = self._last_sequences.get(kind)
         self._last_sequences[kind] = meta.sequence
         if meta.discontinuity and previous != meta.sequence:
             self.segment += 1
-            self._previous_delta = 0.0
             self.segment_start_ns = max(
                 self.segment_start_ns, meta.host_receipt_steady_ns
             )
@@ -434,20 +298,8 @@ class PanTracking:
         ):
             row.update(result_ns=self.now(), outcome="invalid_evidence")
             return
-        targets = []
         try:
-            pixels = _rgb(
-                packet.image,
-                describe=(
-                    (
-                        lambda image: self.describe_frame(
-                            image, measured, targets=targets
-                        )
-                    )
-                    if self.operator_goal
-                    else None
-                ),
-            )
+            pixels = _rgb(packet.image)
         except ValueError:
             row.update(result_ns=self.now(), outcome="invalid_evidence")
             return
@@ -475,12 +327,6 @@ class PanTracking:
                     evidence.received_monotonic_ns,
                 ),
             )
-        if pixels.description:
-            row["frame_description"] = pixels.description
-        if targets:
-            row["measured_targets"] = {
-                target.label: target.position for target in targets
-            }
         self.pending[seq] = row
         request = PolicyRequest(
             self.settings.policy.requirements.version,
@@ -489,7 +335,7 @@ class PanTracking:
             samples,
             measured,
             self.action_range_rad,
-            tuple(targets),
+            tracking_focal_widths=self.focal_widths if self.directional else None,
         )
         session.submit(request)
         return request
@@ -513,10 +359,6 @@ class PanTracking:
                 and self.goal
                 and row.get("goal_revision") == self.goal_revision
             ):
-                if row["outcome"] == "command":
-                    self._previous_delta = row.get("pan_delta_rad", 0.0)
-                elif outcome == NoCommand.NO_COMMAND:
-                    self._previous_delta = 0.0
                 ended = outcome in (
                     NoCommand.GOAL_COMPLETE,
                     NoCommand.CLARIFICATION_REQUIRED,

@@ -299,7 +299,7 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
                 packet.image.width = packet.image.height = 1
                 packet.image.channels = 3
                 packet.image.encoding = "rgb8"
-                packet.image.data = bytes([0, 0, 255])
+                packet.image.data = bytes(3)
                 camera.publish(UInt8MultiArray(data=packet.SerializeToString()))
                 return
             meta.source_instance_id = "encoder"
@@ -344,7 +344,7 @@ class HardwareDemoTest(PanBusFixture):
             pan_endpoint(self.config, "/board")
 
     async def test_hardware_demo_completes_goal(self):
-        report, rows = await self.run_demo("finished")
+        report, rows = await self.run_demo("stop")
         self.assertEqual(report["route"], "set_goal")
         self.assertEqual(rows[-1]["outcome"], "goal_complete")
         self.assertFalse(self.bus.torque)
@@ -354,7 +354,7 @@ class HardwareDemoTest(PanBusFixture):
         with self.assertRaisesRegex(RuntimeError, "ambiguous ROS endpoint"):
             await self.run_demo("pan_left", interrupt=True)
         self.assertFalse(self.bus.torque)
-        self.assertEqual(self.bus.goals, [2048, 1983])
+        self.assertEqual(self.bus.goals, [2048, 1982])
 
     async def run_demo(self, choice, interrupt=False):
         self.node.destroy_publisher(self.pub)
@@ -381,11 +381,11 @@ class HardwareDemoTest(PanBusFixture):
                 for seq in range(300):
                     if task.done():
                         return await task
-                    if interrupt and self.bus.goal == 1983:
+                    if interrupt and self.bus.goal == 1982:
                         break
                     sample(seq, True)
                     await asyncio.sleep(0.01)
-                self.assertEqual(self.bus.goal, 1983)
+                self.assertEqual(self.bus.goal, 1982)
                 self.assertTrue(self.bus.torque)
                 self.node.create_publisher(self.message, self.topic, 1)
                 return await asyncio.wait_for(task, 2)
@@ -518,7 +518,7 @@ class PanBusTest(PanBusFixture):
                 await self.until(lambda: "enabled_ns" in tracker.rows.get(1, {}))
                 self.assertEqual(self.bus.goal, 2048)
                 sample(2)
-                await self.until(lambda: self.bus.goal == 1983)
+                await self.until(lambda: self.bus.goal == 1982)
                 self.assertTrue(self.bus.torque)
                 self.choice = None
                 for seq in range(3, 7):
@@ -529,7 +529,7 @@ class PanBusTest(PanBusFixture):
                 if retarget:
                     self.choice = "pan_left"
                     sample(2, True)
-                    await self.until(lambda: self.bus.goal == 1975)
+                    await self.until(lambda: self.bus.goal == 1974)
                     self.assertEqual(tracker.rows[1]["motor_status"], "superseded")
                     self.bus.advance(100)
                     sample(7)
@@ -539,12 +539,12 @@ class PanBusTest(PanBusFixture):
                     self.assertTrue(self.bus.torque)
                     self.assertEqual(self.bus.torque_writes, [False, True])
                     await asyncio.sleep(0.012)
-                    self.choice = "fine_right"
+                    self.choice = "near_right"
                     sample(8)
                     await self.until(lambda: tracker.latest.id.sequence == 8)
                     sample(3, True)
-                    await self.until(lambda: self.bus.goal == 1983)
-                    self.assertEqual(self.bus.goals, [2048, 1983, 1975, 1983])
+                    await self.until(lambda: self.bus.goal == 1998)
+                    self.assertEqual(self.bus.goals, [2048, 1982, 1974, 1998])
                     self.assertEqual(self.bus.torque_writes, [False, True])
                     tracker.set_goal(None)
                     await self.until(lambda: not self.bus.torque)
@@ -558,7 +558,7 @@ class PanBusTest(PanBusFixture):
                 for _ in range(5):
                     self.ros.spin_once(self.node, timeout_sec=0)
                     await asyncio.sleep(0.005)
-                self.assertEqual(self.bus.goals, [2048, 1983])
+                self.assertEqual(self.bus.goals, [2048, 1982])
                 self.assertEqual(self.bus.advance(100), 2040)
                 self.assertEqual(tracker.rows[1]["motor_status"], "cancelled")
             finally:

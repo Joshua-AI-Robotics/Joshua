@@ -1,16 +1,15 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx2
 import numpy as np
 from openai import AsyncOpenAI
-from PIL import Image
 from robot.action.proto.action_packet_pb2 import JointCommand
 
 from ai.inference.manifest import repo_root
-from ai.inference.motor_policy import NoCommand, PolicyResult, RequestId
+from ai.inference.motor_policy import NoCommand, PolicyResult, RequestId, bind_question
 from ai.inference.policy_session import Evaluation, PolicyEvent
 from config.proto.config_pb2 import General
 from simulation.mujoco.engine import MuJoCoEngine
@@ -62,56 +61,29 @@ class PanMotionTest(unittest.TestCase):
             self.runner.step()
         return self.engine.data.ctrl[self.runner.actuator]
 
-    def test_body_midline_ignores_handles_and_tracks_inside_the_silhouette(self):
-        for x, action in (
-            (60, "pan_left"),
-            (108, "half_left"),
-            (114, "fine_left"),
-            (116, "fine_left"),
-            (117, "hold"),
-            (120, "hold"),
-            (123, "hold"),
-            (124, "fine_right"),
-            (126, "fine_right"),
-            (132, "half_right"),
-            (175, "pan_right"),
-        ):
-            for handle in (-1, 1):
-                with self.subTest(x=x, handle=handle):
-                    image = Image.new("RGB", (240, 80))
-                    image.paste("red", (x - 20, 10, x + 20, 70))
-                    edge = x + handle * 20
-                    outer = x + handle * 35
-                    image.paste("red", (min(edge, outer), 30, max(edge, outer), 50))
-                    self.assertIn(
-                        f'"red": "{action}"', self.runner.describe_frame(image)
-                    )
+    def test_zone_projection_uses_scene_calibration_for_achromatic_frames(self):
+        runner = self.runner
+        stamp = runner.now()
+        position = runner.packet(1, "joint_source", "rad", stamp)
+        position.position.position = 0
+        runner.position(position)
+        for sequence, gray in enumerate((0, 127, 255), 1):
+            frame = runner.packet(sequence, "camera_source", "rgb8", stamp)
+            frame.image.width = 3
+            frame.image.height = 1
+            frame.image.channels = 3
+            frame.image.encoding = "rgb8"
+            frame.image.data = bytes([gray]) * 9
+            request = runner.frame(Mock(), 0, frame)
+            self.assertEqual(request.evidence[0].payload.description, "")
+            self.assertEqual(request.measured_targets, ())
+            bound = bind_question(runner.settings.policy, request)
+            choices = {c.label: c for c in bound.choices}
+            self.assertAlmostEqual(
+                choices["far_right"].position, np.arctan(0.25 / runner.focal_widths)
+            )
 
-    def test_hints_exclude_steps_beyond_current_joint_limits(self):
-        image = Image.new("RGB", (240, 80))
-        image.paste("blue", (175, 10, 215, 70))
-        for i, (position, expected) in enumerate(
-            (
-                (0, "center_blue"),
-                (0.44, "half_right"),
-                (0.46, "fine_right"),
-                (0.49, "hold"),
-            ),
-            1,
-        ):
-            packet = self.runner.packet(i, "joint_source", "rad", self.runner.now())
-            packet.position.position = position
-            self.runner.position(packet)
-            self.assertIn(f'"blue": "{expected}"', self.runner.describe_frame(image))
-
-    def test_separate_regions_do_not_create_a_false_midpoint(self):
-        image = Image.new("RGB", (240, 80))
-        image.paste("blue", (25, 10, 55, 70))
-        image.paste("blue", (185, 10, 215, 70))
-        summary = self.runner.describe_frame(image)
-        self.assertTrue(summary.endswith("{}"), summary)
-
-    def test_pan_renews_without_a_jump_and_slows_only_on_reversal(self):
+    def test_pan_renews_smoothly_and_reverses_to_the_full_target(self):
         first = self.decide(0.1)
         self.assertAlmostEqual(first["pan_velocity_rad_s"], 0.4)
         self.assertAlmostEqual(self.advance(10), 0.04)
@@ -121,9 +93,10 @@ class PanMotionTest(unittest.TestCase):
         self.advance(10)
         position = self.engine.get_qpos("pan")
         correction = self.decide(-0.1)
-        self.assertAlmostEqual(correction["pan_velocity_rad_s"], -0.2)
-        self.assertAlmostEqual(self.advance(10), position - 0.02)
-        self.assertAlmostEqual(self.advance(90), position - 0.05)
+        self.assertAlmostEqual(correction["pan_velocity_rad_s"], -0.4)
+        self.assertEqual(correction["pan_target_rad"], correction["command_rad"])
+        self.assertAlmostEqual(self.advance(10), position - 0.04)
+        self.assertAlmostEqual(self.advance(90), position - 0.1)
         renewed = self.decide(-0.1)
         self.assertAlmostEqual(renewed["pan_velocity_rad_s"], -0.4)
         self.assertAlmostEqual(self.advance(100), renewed["command_rad"])
@@ -134,7 +107,7 @@ class PanMotionTest(unittest.TestCase):
         self.assertAlmostEqual(self.advance(25), -0.1)
         self.assertAlmostEqual(self.advance(60), -0.3)
 
-    def test_late_second_pan_crosses_subject_then_half_step_recenters(self):
+    def test_measured_correction_recenters_after_crossing_the_subject(self):
         bearing = 0.145
         self.decide(0.1)
         self.advance(20)
@@ -143,11 +116,11 @@ class PanMotionTest(unittest.TestCase):
         self.decide(0.1)
         self.advance(80)
         self.assertGreater(self.engine.get_qpos("pan"), bearing)
-        self.decide(-0.1)
+        self.decide(bearing - self.engine.get_qpos("pan"))
         self.advance(80)
         self.assertAlmostEqual(self.engine.get_qpos("pan"), bearing, delta=0.01)
 
-    def test_only_rejections_preserve_reversal_history(self):
+    def test_rejection_hold_or_goal_change_stops_the_ramp(self):
         for reason in (
             NoCommand.NO_COMMAND,
             NoCommand.LOW_CONFIDENCE,
@@ -169,12 +142,7 @@ class PanMotionTest(unittest.TestCase):
                     )
                 self.assertAlmostEqual(self.advance(80), position)
                 self.runner.set_goal("Center the mug.")
-                rejected = (
-                    isinstance(reason, NoCommand) and reason != NoCommand.NO_COMMAND
-                )
-                self.assertAlmostEqual(
-                    self.decide(-0.1)["pan_velocity_rad_s"], -0.2 if rejected else -0.4
-                )
+                self.assertAlmostEqual(self.decide(-0.1)["pan_velocity_rad_s"], -0.4)
                 self.runner.set_goal(None)
 
 
@@ -235,7 +203,10 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(wait_for_motion(), 2)
                     self.assertEqual(len(answers), 1)
                     evidence = answers[0]["input"][0]["content"]
-                    self.assertIn('"red": "fine_left"', evidence[-1]["text"])
+                    self.assertEqual(
+                        [part["type"] for part in evidence],
+                        ["input_json", "input_text", "input_image"],
+                    )
                     self.assertAlmostEqual(runner.rows[1]["command_rad"], -0.1)
                 finally:
                     await goals.close()

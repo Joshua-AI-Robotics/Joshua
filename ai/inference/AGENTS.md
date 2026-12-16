@@ -166,8 +166,18 @@ When `operator_goal.allow_measured_targets` is enabled, the observation
 producer may add named absolute positions to one `PolicyRequest`. The policy
 binds these choices to that frame, rejects duplicates and invalid ranges,
 and preserves the sampled absolute target when newer feedback arrives.
-The predictor selects an offered label. Presets that omit this option retain
-their fixed choices. Custom questions continue to use their configured prompt.
+The alternative `operator_goal.directional_tracking` lets a calibrated camera
+session supply `tracking_focal_widths` for an ongoing goal. The model selects
+a horizontal image zone, hold or stop. The central 48–52% calls for hold.
+On either side, near, middle and far zones aim 4%, 11% and 25% of the
+image width from center respectively. The policy adds the arctangent of the
+signed offset divided by the focal length in image widths to the sampled
+angle, then clips to joint and operational travel. A blocked direction
+maps to no motion. New feedback at or past an endpoint suppresses the
+correction. Directional requests reject injected measured targets.
+Single-step requests and uncalibrated scripted replay keep
+the preset's configured choices. The two modes are mutually exclusive and
+both default to off. Custom questions continue to use their configured prompt.
 
 The previous target-location question and its field number 7 are retired.
 Migrate tracking presets to `operator_goal` (field 8), full goal evidence,

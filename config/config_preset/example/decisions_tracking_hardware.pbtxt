@@ -61,8 +61,8 @@ robot {
         channel: 1
         physical_lower_limit: 0
         physical_upper_limit: 4095
-        operational_lower_limit: 1869
-        operational_upper_limit: 2129
+        operational_lower_limit: 0
+        operational_upper_limit: 4095
         control_policy { command_timeout_ms: 1500 }
         sts3215_config { servo_id: 1 move_speed: 260 hold_position_on_enable: true idle_position: 1999 }
       }
@@ -90,11 +90,11 @@ ai {
             version: 1
             evidence { name: "frame" kind: RGB8 }
             evidence { name: "goal" kind: JSON }
-            joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -0.5 maximum: 0.5 }
+            joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -3.141592653589793 maximum: 3.1400586728019073 }
           }
           questions {
             id: "next_action"
-            operator_goal { allow_measured_targets: true }
+            operator_goal { directional_tracking: true }
             tracking {
               max_sample_skew_ms: 30
               max_displacement_rad: 0.03

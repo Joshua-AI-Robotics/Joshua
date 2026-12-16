@@ -563,20 +563,27 @@ absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy, bool 
           evidence.at("goal") != Policy::Evidence::JSON)
         return absl::InvalidArgumentError(
             "An operator goal requires a frame, goal text and joint feedback");
-      bool has_hold = false, has_step = false;
+      bool has_hold = false, negative = false, positive = false;
       for (const auto& choice : question.choices()) {
         if (choice.has_no_command()) {
           has_hold |= choice.no_command().goal_effect() == Policy::NoCommand::KEEP_GOAL;
         } else if (choice.has_position_delta() && choice.position_delta() != 0) {
-          has_step = true;
+          negative |= choice.position_delta() < 0;
+          positive |= choice.position_delta() > 0;
         } else {
           return absl::InvalidArgumentError(
               "An operator goal may only select a bounded step or no motion");
         }
       }
-      if (!has_hold || !has_step || choices.size() > 255)
+      if (!has_hold || !(negative || positive) || choices.size() > 255)
         return absl::InvalidArgumentError(
             "An operator goal requires a hold and a bounded step, with at most 255 choices");
+      if (question.operator_goal().directional_tracking() &&
+          (!negative || !positive || question.operator_goal().allow_measured_targets() ||
+           (!simulation_only && !question.tracking().has_horizontal_focal_length_widths())))
+        return absl::InvalidArgumentError(
+            "Directional tracking requires both directions, no named targets and calibrated "
+            "hardware camera geometry");
     }
   }
   return absl::OkStatus();

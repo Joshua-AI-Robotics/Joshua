@@ -195,6 +195,15 @@ TEST(ValidationTest, ValidatesOperatorGoalActions) {
   });
   invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position(0); });
   invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position_delta(0); });
+  auto* question = policy->mutable_questions(0);
+  question->mutable_operator_goal()->set_directional_tracking(true);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  question->mutable_tracking()->set_horizontal_focal_length_widths(1.08);
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  invalid([](auto& p) {
+    p.mutable_questions(0)->mutable_operator_goal()->set_allow_measured_targets(true);
+  });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position_delta(0.1); });
   invalid([](auto& p) {
     auto* question = p.mutable_questions(0);
     question->clear_choices();

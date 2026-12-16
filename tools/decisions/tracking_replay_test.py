@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import copy
 import json
 import math
@@ -20,6 +19,17 @@ from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
 from tools.decisions.bag import bag_trace
 from tools.decisions.tracking_replay import TrackingReplay, run_demo
+
+ZONES = (
+    "far_left",
+    "pan_left",
+    "near_left",
+    "near_right",
+    "pan_right",
+    "far_right",
+    "hold",
+    "stop",
+)
 
 
 class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
@@ -62,11 +72,17 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(replay.goal)
                 self.assertEqual(replay.last_goal_outcome, reason)
 
-    async def test_one_frame_target_is_absolute_and_limited_to_remaining_travel(self):
-        for measured, latest, expected in (
-            (0, 0.01, -0.2745825610315298),
-            (0.1, 0.09, 0.1 - math.atan(0.4 / 1.08)),
-            (0, 0.04, None),
+    async def test_zone_is_absolute_and_limited_to_remaining_travel(self):
+        tick = math.tau / 4096
+        far = math.atan(0.25 / 1.08)
+        for choice, measured, latest, expected in (
+            ("far_right", 77 * tick, 77 * tick, 77 * tick + far),
+            ("far_left", -0.1, -0.09, -0.1 - far),
+            ("far_left", -0.4, -0.39, -0.4 - far),
+            ("far_right", 0.4, 0.39, 0.4 + far),
+            ("far_left", -3.1, -3.1, -2048 * tick),
+            ("far_right", 3.1, 3.1, 2047 * tick),
+            ("far_left", 0, 0.04, None),
         ):
             with self.subTest(measured=measured, latest=latest):
                 config, trace = self.inputs("hardware")
@@ -74,35 +90,24 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 initial, frame, feedback, reply = trace["events"]
                 initial["packet"]["position"]["position"] = measured
                 feedback["packet"]["position"]["position"] = latest
-                line = bytes(15) + bytes([255, 0, 0]) * 10 + bytes(255)
-                frame["packet"]["image"].update(
-                    width=100, height=10, data=base64.b64encode(line * 10).decode()
-                )
                 answer = reply["answer"]
-                answer["choice"] = "center_red"
-                replay = TrackingReplay(config, trace)
+                answer["choice"] = choice
                 answer["probabilities"] = [
-                    {"value": c.label, "probability": 0}
-                    for c in replay.question.choices
-                    if not c.HasField("position_delta")
-                    or measured + c.position_delta <= replay.action_range_rad[1]
-                ] + [{"value": "center_red", "probability": 1}]
-                (row,) = await replay.run()
+                    {"value": label, "probability": float(label == choice)}
+                    for label in ZONES
+                ]
+                (row,) = await TrackingReplay(config, trace).run()
+                self.assertNotIn("frame_description", row)
+                self.assertNotIn("measured_targets", row)
                 if expected is None:
                     self.assertEqual(row["outcome"], "feedback_moved")
                     self.assertIsNone(row["command_rad"])
                 else:
                     self.assertEqual(row["outcome"], "command")
                     self.assertAlmostEqual(row["command_rad"], expected)
-                    self.assertAlmostEqual(
-                        row["measured_targets"]["center_red"], expected
-                    )
-                    self.assertNotIn(
-                        "center_red", [c.label for c in replay.question.choices]
-                    )
 
     async def test_stale_tracking_feedback_cannot_finish_or_pause_a_goal(self):
-        for label in ("finished", "ask_operator", "hold"):
+        for label in ("finished", "ask_operator", "hold", "stop"):
             with self.subTest(label=label):
                 config, trace = self.inputs("hardware")
                 trace["events"] = trace["events"][:4]
@@ -112,8 +117,13 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 answer["choice"] = label
                 for item in answer["probabilities"]:
                     item["probability"] = float(item["value"] == label)
+                if label == "stop":
+                    answer["probabilities"] = [
+                        {"value": name, "probability": float(name == label)}
+                        for name in ZONES
+                    ]
                 replay = TrackingReplay(config, trace)
-                replay.set_goal(trace["goal"], single_step=label == "hold")
+                replay.set_goal(trace["goal"], single_step=label != "stop")
                 (row,) = await replay.run()
                 self.assertEqual(row["outcome"], "feedback_moved")
                 self.assertEqual(replay.goal, trace["goal"])
@@ -241,7 +251,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["input_feedback"]["sequence"], 1)
         self.assertEqual(row["result_feedback"]["sequence"], 2)
         self.assertEqual(row["frame"]["receipt_ns"], 101_000_000)
-        self.assertAlmostEqual(row["command_rad"], 2 * 0.0015339807878856412 - 0.1)
+        self.assertAlmostEqual(row["command_rad"], -math.atan(0.11 / 1.08))
 
     async def test_scripted_target_matches_recorded_answers(self):
         config, trace = self.inputs()

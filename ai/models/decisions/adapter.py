@@ -68,7 +68,9 @@ def _request_content(settings, request, question):
             "measured_position_rad": request.measured.value,
             "joint": capabilities["joint"],
             "range_rad": capabilities["range_rad"],
-            "actions": capabilities["actions"],
+            "actions": (
+                list(available) if request.directional else capabilities["actions"]
+            ),
         }
         content = [
             {"type": "input_json", "data": context},

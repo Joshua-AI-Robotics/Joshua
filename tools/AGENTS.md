@@ -37,7 +37,8 @@ bazel run //tools/decisions:head_replay
 
 For a bag the default [hardware tracking preset](../config/config_preset/example/decisions_tracking_hardware.pbtxt)
 declares the observations, pan steps, no-motion actions, calibration and limits.
-The standalone fixture uses the simulation preset. Its
+The standalone fixture uses the simulation preset without the MuJoCo camera
+geometry, so it exercises fixed steps. Its
 [trace](decisions/tracking_trace.json) supplies a goal, synthetic samples
 and scripted replies. Its JSON Lines output records the goal revision, input
 and completion feedback, action, in-memory command and subsequent feedback.
@@ -89,57 +90,56 @@ demo takes one goal on the command line. MuJoCo accepts multiple chat turns.
   inside the Joshua dev environment with `OPENAI_API_KEY` and a working MuJoCo
   OpenGL backend. For headless EGL, install the container distribution’s
   `libegl1` and use `MUJOCO_GL=egl`. Ask “What can you see?”
-  or “Keep the red mug near the left edge.” The simulator supplies the camera
+  or “Keep any mug centered.” The simulator supplies the camera
   pixels and measured joint angle and applies admitted steps to its pan actuator.
 
-Both presets enable measured centering targets and offer 0.1, 0.05 and
-0.025 rad fallback pans in either direction. They
+Both presets use `operator_goal.directional_tracking`. Ongoing camera goals
+offer six horizontal zones, `hold` and `stop`. A hold keeps the goal active.
+An accepted stop ends it. One-time requests retain the configured 0.1, 0.05
+and 0.025 rad steps in either direction. Both presets
 accept chat routes at confidence 0.70 and frame decisions at confidence 0.50
 with a 450 ms deadline and a 500 ms receipt-age limit. Both sample at most
 twice per second. The [tracking policy](../ai/inference/AGENTS.md#asynchronous-motor-policy-sessions)
-uses the latest measured angle when the reply arrives. The hardware preset
-rejects a reply if the encoder moved more than 0.03 rad since sampling and
-restricts the available actions to the configured operational travel.
+checks the latest measured angle when the reply arrives. The hardware preset
+rejects a reply if the encoder moved more than 0.03 rad since sampling.
 
 [PanTracking](decisions/pan_tracking.py) shares frame preparation, position
 feedback, goal revisions and result records across all three paths. Its
 `open_policy` context binds the camera, joint feedback and command sink to
 one [policy runtime](../ai/inference/AGENTS.md#policy-execution) for the run.
-The tool estimates body centerlines
-from the midpoint of contiguous columns with at least half the peak pixel
-count for a hue, reducing the bias from thin handles. It skips neutral colors,
-dominant backgrounds and hues with multiple qualifying bands. With measured
-targets enabled, it filters out pixels with less than 40 levels of chroma to
-reduce low-light color noise. For an ongoing goal, a distinct band at least
-three columns wide and three pixels high can offer a correction beyond the
-largest step. The target is the sampled angle plus the measured offset,
-clipped to the remaining joint travel. Near a limit a smaller residual may
-also be offered when no step fits. Single-step goals use only fixed choices.
-The receipt includes the frame description and any measured targets.
-Decisions uses the image and goal to select an action. The color measurement
-alone cannot command motion. No simulator poses are used.
+Decisions receives the camera image, operator goal and pan context without
+local color hints or simulator poses. It selects the horizontal zone containing
+the subject's body center, excluding handles. A missing, clipped or ambiguous
+subject calls for a hold. The policy projects each zone to an absolute target
+using the sampled position and camera calibration. Check both the selected
+zone and the resulting command in the receipt. A correct side alone does
+not establish the accuracy of the distance. Recorded camera inputs can test
+choice and admission but cannot show how a new command changes later images.
 
 MuJoCo derives the projection from the scene camera. The hardware preset's
 `horizontal_focal_length_widths` is the horizontal focal length in pixels divided
 by the image width. The XWF estimate of 1.08 comes from three pairs of saved
 640 × 480 frames and encoder angles. Recheck this estimate after changing the
-lens or crop. Omit the field for uncalibrated cameras to report color averages
-instead of angular hints.
+lens or crop. Hardware directional tracking requires this calibration.
 
-For ongoing goals, the first reversal halves the correction distance.
-Another step in the same direction restores the requested distance. Rejected
-answers preserve direction history. A hold, sensor gap or goal change clears
-it. A one-time step goes
-directly to the admitted target. The receipt keeps the policy target in
-`command_rad` and the corrected endpoint in `pan_target_rad`.
+The hardware preset exposes the full single-turn STS position range, ticks
+0 through 4,095, to the policy. Encoder zero is 2,048 ticks and the idle pose
+is 1,999 ticks. Positions do not wrap. MuJoCo retains the scene's ±0.5 rad
+joint range. Joshua does not measure mechanical stops or cable clearance.
+Before running the hardware preset, verify clearance across the entire
+configured range or narrow the operational limits to fit the mount.
+
+The full admitted endpoint applies in either direction. During ongoing
+tracking, `pan_target_rad` matches `command_rad` and `pan_delta_rad` records
+the distance from the latest feedback at admission.
 
 - [SimulationGoalSession](decisions/simulation_chat.py) ramps the setpoint
   over 250 ms for fixed steps, caps longer moves at the full-step speed
   of 0.4 rad/s and records the signed rate in
   `pan_velocity_rad_s`. A hold, rejection or goal change stops the ramp at
   measured feedback. The simulation preset allows movement during inference.
-- [LivePanTracking](decisions/live_pan_tracking.py) checks the full requested
-  step before shortening a reversal and converting to the final encoder tick.
+- [LivePanTracking](decisions/live_pan_tracking.py) checks the requested
+  target and converts it to the final encoder tick.
   The STS position interface uses a fixed speed. At 260 ticks/s a full step
   of 65 ticks nominally takes 250 ms. Smaller steps finish sooner. Measure
   actual travel and settling on the bench before relying on this timing.
@@ -171,7 +171,7 @@ bazel-bin/ros2/board_pubsub pan_test_board_pubsub 2 "$preset"
 bazel-bin/ros2/camera_publisher pan_test_camera_publisher 1 "$preset"
 bazel-bin/tools/decisions/hardware_demo --config "$preset" \
   --board-node /pan_test_board_pubsub --enable-motion --duration-seconds 60 \
-  --goal "Keep the blue mug centered."
+  --goal "Follow any mug, regardless of color. Keep the center of the mug’s body aligned with the vertical centerline of the camera image."
 ```
 
 The demo waits up to six seconds for fresh packets from the local Linux boot
@@ -194,14 +194,20 @@ The bridge retains recent encoder samples, pairs each eligible frame with
 the closest receipt in the same host clock domain, and keeps the newest
 encoder reading for the final motion check. Invalid or unpaired frames do
 not consume a 500 ms request slot. The hardware preset uses JPEG quality 90
-at camera resolution. Color measurements use the original pixels.
+at camera resolution.
 
 One inference and one pan can be active at once. After enable the bridge
 requires a new encoder receipt later than the enable acknowledgment. It
 rechecks the goal, target and original deadline before publishing. An
 admitted update can replace a moving target with torque still enabled.
-Repeated identical moving targets do not renew the deadline. Arrival means
-feedback within six ticks. Torque remains enabled between commands until
+Repeated identical moving targets do not renew the deadline. Directional
+tracking skips a target already within six encoder ticks before enable,
+after enable or on retarget. The receipt records `not_published` with
+`motor_status` set to `at_travel_limit` for an operational endpoint or
+`within_tolerance` elsewhere. A skipped update stops an active move.
+`reached` means encoder feedback after publication is within six ticks of
+the motor target. Image alignment is evaluated on later camera frames.
+Torque remains enabled between commands until
 80% of the board lease has elapsed (1.2 seconds with the hardware preset).
 The bridge sends no synthetic keepalive. A hold during motion, single-step
 completion, cancellation, goal change or sensor gap releases torque.

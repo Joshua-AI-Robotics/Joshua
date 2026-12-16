@@ -14,10 +14,7 @@ from ai.inference.motor_policy import NoCommand
 from config.proto.config_pb2 import General
 from simulation.mujoco.engine import MuJoCoEngine
 from simulation.proto import simulation_pb2
-from tools.decisions.pan_tracking import (
-    PanTracking,
-    load_tracking_config,
-)
+from tools.decisions.pan_tracking import PanTracking, load_tracking_config
 from tools.mcp.chat_server import serve_chat
 from tools.mcp.goal_chat import GoalChat
 
@@ -92,10 +89,10 @@ class SimulationGoalSession(PanTracking):
             self.engine.set_ctrl(self.actuator, target)
             return
         position = self.engine.get_qpos(self.joint)
-        delta, reversing = self.pan_step(target - position, self._previous_delta)
-        if self.pan_target is None or reversing:
+        delta = target - position
+        if self.pan_target is None or delta * self.pan_velocity < 0:
             self.engine.set_ctrl(self.actuator, position)
-        self.pan_target = position + delta
+        self.pan_target = target
         ramp_seconds = self.sample_period_ns / 1e9 / 2
         full_step = max(abs(c.position_delta) for c in self.question.choices)
         self.pan_velocity = max(-full_step, min(full_step, delta)) / ramp_seconds

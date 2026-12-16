@@ -1,4 +1,5 @@
 import copy
+import math
 import os
 import subprocess
 import unittest
@@ -114,6 +115,63 @@ class MotorPolicyTest(unittest.TestCase):
                 bind_question(policy, replace(request, measured_targets=(invalid,))),
                 NoCommand.INVALID_EVIDENCE,
             )
+
+    def test_tracking_zones_project_from_the_sample_and_cannot_reverse(self):
+        policy = copy.deepcopy(self.policy)
+        question = next(q for q in policy.questions if q.id == self.request.question_id)
+        question.tracking.max_sample_skew_ms = 10
+        request = replace(
+            self.request,
+            tracking_focal_widths=1.08,
+            action_range_rad=(0.35, 0.65),
+            evidence=tuple(
+                replace(s, received_monotonic_ns=5) for s in self.request.evidence
+            ),
+            measured=replace(self.measured, received_monotonic_ns=5),
+        )
+        self.assertEqual(bind_question(policy, request), NoCommand.INVALID_EVIDENCE)
+        question.operator_goal.directional_tracking = True
+        bound = bind_question(policy, request)
+
+        def answer(label, latest):
+            return map_answer(
+                policy,
+                request,
+                bound,
+                ChoiceAnswer(request.id, question.id, label),
+                latest=replace(
+                    request.measured, id=SampleId("encoder", 3, 9), value=latest
+                ),
+                now_ns=6,
+                max_age_ns=10,
+            )
+
+        for side, sign in (("left", -1), ("right", 1)):
+            for zone, offset in (("near", 0.04), ("pan", 0.11), ("far", 0.25)):
+                label = f"{zone}_{side}"
+                delta = min(0.15, math.atan(offset / 1.08))
+                self.assertAlmostEqual(
+                    answer(label, 0.5 + sign * 0.01).position, 0.5 + sign * delta
+                )
+                self.assertEqual(answer(label, 0.5 + sign * 0.15), NoCommand.NO_COMMAND)
+        self.assertEqual(answer("hold", 0.5), NoCommand.NO_COMMAND)
+        self.assertEqual(answer("stop", 0.5), NoCommand.GOAL_COMPLETE)
+        self.assertEqual(answer("fine_left", 0.5), NoCommand.UNKNOWN_CHOICE)
+        for focal in (0, -1, float("nan"), float("inf"), True):
+            self.assertEqual(
+                bind_question(policy, replace(request, tracking_focal_widths=focal)),
+                NoCommand.INVALID_EVIDENCE,
+            )
+        for edge, side in ((0.35, "left"), (0.65, "right")):
+            at_limit = replace(request, measured=replace(request.measured, value=edge))
+            choices = bind_question(policy, at_limit).choices
+            for choice in choices:
+                if choice.label.endswith(side):
+                    self.assertTrue(choice.HasField("no_command"))
+        injected = replace(
+            request, measured_targets=(MeasuredTarget("pan_left", 0.4, "left"),)
+        )
+        self.assertEqual(bind_question(policy, injected), NoCommand.INVALID_EVIDENCE)
 
     def test_non_head_replay(self):
         sink = []

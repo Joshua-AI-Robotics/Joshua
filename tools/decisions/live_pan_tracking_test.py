@@ -2,7 +2,9 @@ import asyncio
 import base64
 import io
 import json
+import math
 import unittest
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock
 
 import httpx2
@@ -30,9 +32,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             (root / "tools/decisions/tracking_trace.json").read_text()
         )
 
-    def test_hardware_matches_simulation_policy_except_physical_calibration_and_guard(
-        self,
-    ):
+    def test_hardware_matches_simulation_except_device_settings(self):
         simulation = text_format.Parse(
             (
                 repo_root()
@@ -45,6 +45,18 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(tracking.max_displacement_rad, 0.03)
         self.assertEqual(tracking.calibration.native_unit, "sts3215_tick")
         self.assertAlmostEqual(tracking.horizontal_focal_length_widths, 1.08)
+        (joint,) = tracker.settings.policy.requirements.joints
+        cal = tracking.calibration
+        self.assertEqual(tracker.actuator.operational_lower_limit, 0)
+        self.assertEqual(tracker.actuator.operational_upper_limit, 4095)
+        self.assertEqual(
+            tracker.actuator.operational_lower_limit,
+            math.ceil(cal.zero + joint.minimum / cal.radians_per_unit),
+        )
+        self.assertEqual(
+            tracker.actuator.operational_upper_limit,
+            math.floor(cal.zero + joint.maximum / cal.radians_per_unit),
+        )
         full_ticks = (
             max(c.position_delta for c in tracker.question.choices)
             / tracking.calibration.radians_per_unit
@@ -62,48 +74,17 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             tracking.ClearField(field)
         self.assertEqual(tracker.settings.jpeg_quality, 90)
         tracker.settings.ClearField("jpeg_quality")
+        sim_settings = simulation.ai.models.single_models[0].decisions_config
+        (sim_joint,) = sim_settings.policy.requirements.joints
+        joint.minimum, joint.maximum = sim_joint.minimum, sim_joint.maximum
         self.assertEqual(self.config.ai, simulation.ai)
 
-    def test_calibrated_centerline_and_uncalibrated_fallback(self):
+    def test_camera_calibration_applies_only_to_ongoing_tracking(self):
         tracker = LivePanTracking(self.config, self.trace)
-        for offset, action in (
-            (-70, "pan_left"),
-            (-35, "half_left"),
-            (-17, "fine_left"),
-            (0, "hold"),
-            (17, "fine_right"),
-            (35, "half_right"),
-            (70, "pan_right"),
-        ):
-            with self.subTest(offset=offset):
-                image = Image.new("RGB", (640, 480))
-                center = 320 + offset
-                image.paste("blue", (center - 60, 100, center + 60, 380))
-                image.paste("blue", (center + 60, 210, center + 100, 270))
-                self.assertIn(f'"blue": "{action}"', tracker.describe_frame(image))
-        tracker.question.tracking.ClearField("horizontal_focal_length_widths")
-        legacy = LivePanTracking(self.config, self.trace)
-        self.assertIn("blue pixels average", legacy.describe_frame(image))
-
-    def test_measured_target_ignores_dark_background_and_respects_single_step(self):
-        tracker = LivePanTracking(self.config, self.trace)
-        position = json_format.ParseDict(
-            self.trace["events"][0]["packet"], PerceptionPacket()
-        )
-        position.position.position = 0
-        tracker.position(position)
-        image = Image.new("RGB", (240, 80), (12, 20, 35))
-        image.paste((20, 35, 90), (20, 10, 60, 65))
-        targets = []
-        summary = tracker.describe_frame(image, targets=targets)
-        self.assertIn('"blue": "center_blue"', summary)
-        self.assertEqual(len(targets), 1)
-        self.assertAlmostEqual(targets[0].position, tracker.action_range_rad[0])
-        image.paste((20, 35, 90), (180, 10, 220, 65))
-        self.assertNotIn("center_blue", tracker.describe_frame(image))
-        image.paste((12, 20, 35), (180, 10, 220, 65))
+        tracker.set_goal("Track any mug.")
+        self.assertTrue(tracker.directional)
         tracker.set_goal("Pan once.", single_step=True)
-        self.assertIn('"blue": "pan_left"', tracker.describe_frame(image))
+        self.assertFalse(tracker.directional)
 
     async def test_feedback_and_shutdown_in_same_turn_preserve_cancellation(self):
         tracker = LivePanBridge(self.config, self.trace, Mock())
@@ -241,12 +222,117 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         session.cancel_pending.assert_called_once()
         self.assertEqual(session.submit.call_args.args[0].measured.id.sequence, 2)
 
+    @asynccontextmanager
+    async def tracking_frame(self, motor, choice, tick):
+        tracker = LivePanBridge(self.config, self.trace, motor)
+        clock = ReplayClock()
+        tracker.now = lambda: clock.now
+        clock.advance(self.trace["start_ns"])
+        position, frame = [
+            json_format.ParseDict(event["packet"], PerceptionPacket())
+            for event in self.trace["events"][:2]
+        ]
+        position.sample_metadata.native_unit = "sts3215_tick"
+        position.position.position = tick
+        frame.image.data = bytes(len(frame.image.data))
+
+        async def answer(request):
+            body = json.loads(request.content)
+            labels = [
+                "far_left",
+                "pan_left",
+                "near_left",
+                "near_right",
+                "pan_right",
+                "far_right",
+                "hold",
+                "stop",
+            ]
+            self.assertEqual(
+                [v["value"] for v in body["questions"][0]["choices"]], labels
+            )
+            content = body["input"][0]["content"]
+            self.assertEqual(content[0]["data"]["actions"], labels)
+            self.assertEqual(
+                [part["type"] for part in content],
+                ["input_json", "input_text", "input_image"],
+            )
+            result = dict(self.trace["events"][3]["answer"], choice=choice)
+            result["probabilities"] = [
+                {"value": name, "probability": float(name == choice)} for name in labels
+            ]
+            return httpx2.Response(
+                200, json={"model": tracker.settings.model, "answers": [result]}
+            )
+
+        async with AsyncOpenAI(
+            api_key="fixture",
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(answer)),
+        ) as api:
+            task = asyncio.create_task(tracker.run(api))
+            try:
+                await asyncio.sleep(0)
+                clock.advance(frame.sample_metadata.host_receipt_steady_ns)
+                tracker.position(position)
+                self.assertTrue(tracker.receive_frame(frame))
+                yield tracker, clock, position, frame
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+    async def test_pan_continues_past_previous_demo_endpoints(self):
+        for choice, origin, target in (
+            ("pan_right", 2368, 2434),
+            ("pan_left", 1728, 1662),
+        ):
+            with self.subTest(choice=choice):
+                enabled = asyncio.Event()
+                published = asyncio.Event()
+                motor = Mock(
+                    enable=AsyncMock(side_effect=enabled.set),
+                    publish=Mock(side_effect=lambda tick: published.set()),
+                    disable=AsyncMock(),
+                )
+                async with self.tracking_frame(motor, choice, origin) as state:
+                    tracker, clock, position, _ = state
+                    await asyncio.wait_for(enabled.wait(), 2)
+                    clock.advance(tracker.now() + 1_000_000)
+                    position.sample_metadata.sequence += 1
+                    position.sample_metadata.host_receipt_steady_ns = tracker.now()
+                    tracker.position(position)
+                    await asyncio.wait_for(published.wait(), 2)
+                    motor.publish.assert_called_once_with(target)
+
+    async def test_pan_at_limit_skips_enable_and_keeps_tracking(self):
+        pan = self.config.robot.actions.single_actions[0].actuator
+        for choice, limit, gap in (
+            ("pan_right", pan.operational_upper_limit, -5),
+            ("pan_left", pan.operational_lower_limit, 6),
+        ):
+            with self.subTest(choice=choice):
+                motor = Mock(enable=AsyncMock(), disable=AsyncMock())
+                async with self.tracking_frame(motor, choice, limit + gap) as state:
+                    tracker = state[0]
+                    await asyncio.wait_for(tracker.changed.wait(), 2)
+                    row = tracker.rows[1]
+                    self.assertEqual(row["motor_status"], "at_travel_limit")
+                    self.assertEqual(row["target_tick"], limit)
+                    self.assertEqual(row["outcome"], "not_published")
+                    self.assertNotIn("sent_ns", row)
+                    self.assertNotIn("arrived_ns", row)
+                    self.assertFalse(tracker.pending)
+                    self.assertEqual(tracker.goal, self.trace["goal"])
+                    motor.enable.assert_not_awaited()
+                    motor.publish.assert_not_called()
+
     async def test_stop_or_expiry_during_enable_prevents_publication(self):
         for reason in (
             "stop",
             "expire",
             "moved",
             "stalled",
+            "at_limit",
             "encoder_gap",
             "camera_gap",
         ):
@@ -260,77 +346,50 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                     await release.wait()
 
                 motor = Mock(enable=enable, disable=AsyncMock(side_effect=stopped.set))
-                tracker = LivePanBridge(self.config, self.trace, motor)
-                clock = ReplayClock()
-                tracker.now = lambda: clock.now
-                clock.advance(self.trace["start_ns"])
-                position, frame = [
-                    json_format.ParseDict(event["packet"], PerceptionPacket())
-                    for event in self.trace["events"][:2]
-                ]
-                position.position.position = 0
-
-                async def answer(request):
-                    choice = "pan_left"
-                    result = dict(self.trace["events"][3]["answer"], choice=choice)
-                    result["probabilities"] = [
-                        {"value": c.label, "probability": float(c.label == choice)}
-                        for c in tracker.question.choices
-                    ]
-                    return httpx2.Response(
-                        200, json={"model": tracker.settings.model, "answers": [result]}
-                    )
-
-                async with AsyncOpenAI(
-                    api_key="fixture",
-                    http_client=httpx2.AsyncClient(
-                        transport=httpx2.MockTransport(answer)
-                    ),
-                ) as api:
-                    task = asyncio.create_task(tracker.run(api))
-                    try:
-                        await asyncio.sleep(0)
-                        clock.advance(frame.sample_metadata.host_receipt_steady_ns)
+                pan = self.config.robot.actions.single_actions[0].actuator
+                tick = pan.operational_lower_limit + 7 if reason == "at_limit" else 2048
+                async with self.tracking_frame(motor, "pan_left", tick) as state:
+                    tracker, clock, position, frame = state
+                    await asyncio.wait_for(entered.wait(), 2)
+                    if reason == "stop":
+                        tracker.set_goal(None)
+                    elif reason == "expire":
+                        clock.advance(tracker.now() + 500_000_000)
+                    elif reason == "camera_gap":
+                        frame.sample_metadata.sequence += 1
+                        frame.sample_metadata.discontinuity = True
+                        self.assertFalse(tracker.receive_frame(frame))
+                        self.assertIsNone(tracker.latest)
+                    elif reason == "encoder_gap":
+                        position.sample_metadata.sequence += 1
+                        position.sample_metadata.discontinuity = True
                         tracker.position(position)
-                        self.assertTrue(tracker.receive_frame(frame))
-                        await asyncio.wait_for(entered.wait(), 2)
-                        if reason == "stop":
-                            tracker.set_goal(None)
-                        elif reason == "expire":
-                            clock.advance(tracker.now() + 500_000_000)
-                        elif reason == "camera_gap":
-                            frame.sample_metadata.sequence += 1
-                            frame.sample_metadata.discontinuity = True
-                            self.assertFalse(tracker.receive_frame(frame))
-                            self.assertIsNone(tracker.latest)
-                        elif reason == "encoder_gap":
-                            position.sample_metadata.sequence += 1
-                            position.sample_metadata.discontinuity = True
-                            tracker.position(position)
-                        release.set()
-                        if reason in ("moved", "camera_gap", "encoder_gap"):
-                            await asyncio.sleep(0)
-                            clock.advance(tracker.now() + 1_000_000)
-                            position.sample_metadata.sequence += 1
-                            position.sample_metadata.host_receipt_steady_ns = (
-                                tracker.now()
-                            )
-                            position.sample_metadata.discontinuity = False
-                            if reason == "moved":
-                                position.position.position = 0.1
-                            tracker.position(position)
-                        await asyncio.wait_for(stopped.wait(), 2)
-                        motor.publish.assert_not_called()
-                        motor.disable.assert_awaited_once()
-                        self.assertIsNone(tracker.rows[1]["command_rad"])
-                    finally:
-                        task.cancel()
-                        with self.assertRaises(asyncio.CancelledError):
-                            await task
+                    release.set()
+                    if reason in ("moved", "camera_gap", "encoder_gap", "at_limit"):
+                        await asyncio.sleep(0)
+                        clock.advance(tracker.now() + 1_000_000)
+                        position.sample_metadata.sequence += 1
+                        position.sample_metadata.host_receipt_steady_ns = tracker.now()
+                        position.sample_metadata.discontinuity = False
+                        if reason == "moved":
+                            position.position.position += 65
+                        if reason == "at_limit":
+                            position.position.position -= 1
+                        tracker.position(position)
+                    await asyncio.wait_for(stopped.wait(), 2)
+                    motor.publish.assert_not_called()
+                    motor.disable.assert_awaited_once()
+                    self.assertIsNone(tracker.rows[1]["command_rad"])
+                    if reason == "at_limit":
+                        self.assertEqual(
+                            tracker.rows[1]["motor_status"], "at_travel_limit"
+                        )
 
     async def test_only_fresh_goal_steps_reach_the_servo(self):
         config, trace = self.config, self.trace
+        config.robot.actions.single_actions[0].actuator.operational_upper_limit = 2373
         settings = config.ai.models.single_models[0].decisions_config
+        settings.policy.questions[0].operator_goal.directional_tracking = False
         settings.deadline_ms = settings.max_receipt_age_ms = 1000
         tracker = LivePanTracking(config, trace)
         clock = ReplayClock()
@@ -389,11 +448,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(decoded.format, "JPEG")
                 self.assertEqual(decoded.size, (5, 1))
                 calls.append(decoded.convert("RGB").tobytes())
-            summary = content[-1]["text"]
-            if len(calls) in (1, 5):
-                self.assertIn('"green": "hold"', summary)
-            else:
-                self.assertNotIn('"green"', summary)
+            self.assertEqual(len(content), 3)
             choice = choices[len(calls) - 1]
             result = dict(trace["events"][3]["answer"], choice=choice)
             result["probabilities"] = [
@@ -446,7 +501,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 for packet in (frame, position):
                     packet.sample_metadata.host_receipt_steady_ns = stamp
                     packet.sample_metadata.sequence = index + 1
-                position.position.position = 0.1 if index == 4 else 0.0
+                position.position.position = 0.45 if index == 4 else 0.0
                 tracker.position(position)
                 pixels = bytearray(15)
                 if x is not None:
@@ -466,7 +521,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(calls), len(images))
             for original, received in zip(images, calls):
                 self.assertEqual(any(original), any(received))
-            self.assertEqual(ticks, [1983, 2048, 2081, 2113, 2032, 2064])
+            self.assertEqual(ticks, [1983, 2276, 2113, 2113, 2032, 2081])
             self.assertIsNone(tracker.pan_tick(decisions[-1], feedback))
             tracker.set_goal(None)
             tracker.set_goal("blue mug")

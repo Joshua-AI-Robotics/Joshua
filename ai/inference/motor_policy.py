@@ -66,6 +66,11 @@ class PolicyRequest:
     measured: MeasuredPosition | None = None
     action_range_rad: tuple[float, float] | None = None
     measured_targets: tuple[MeasuredTarget, ...] = ()
+    tracking_focal_widths: float | None = None
+
+    @property
+    def directional(self) -> bool:
+        return self.tracking_focal_widths is not None
 
 
 @dataclass(frozen=True)
@@ -201,23 +206,89 @@ def goal_capabilities(policy, question, action_range_rad=None, measured_rad=None
 
 def question_instructions(question):
     if question.HasField("operator_goal"):
-        if any(c.HasField("position") for c in question.choices):
+        if question.operator_goal.directional_tracking:
             return (
-                "For centering, identify the requested subject in the image. "
-                "Use its measured centering action only if the region at the stated "
-                "horizontal location matches the subject's main body. Color names "
-                "are approximate. Otherwise use a step to align the body centerline. "
-                "Hold when centered, missing or ambiguous. For other goals use "
-                "the action that best fulfills the instruction."
+                "Locate the subject specified by the operator in this image. "
+                "Choose the horizontal zone containing the center of its main body, "
+                "excluding handles. Measure x from 0% at the left edge to 100% at "
+                "the right edge. Hold if centered, missing, clipped or ambiguous. "
+                "Keep tracking active when the subject disappears."
             )
         return (
-            "For a centering goal, identify the requested object in the image. "
-            "If visible, choose its color's centering action when supplied and "
-            "unambiguous. Otherwise align its main body centerline with the frame "
-            "center. Hold when missing or ambiguous. For other goals, select "
-            "the action that best fulfills the instruction."
+            "For centering, align the requested subject's main body centerline "
+            "with the frame center. Hold when missing or ambiguous. For other "
+            "goals, select the action that best fulfills the instruction."
         )
     return question.prompt
+
+
+def _valid_target(target, request, joint):
+    return (
+        isinstance(target, MeasuredTarget)
+        and isinstance(target.label, str)
+        and bool(target.label.strip())
+        and type(target.position) in (int, float)
+        and joint.minimum <= target.position <= joint.maximum
+        and (
+            request.action_range_rad is None
+            or request.action_range_rad[0]
+            <= target.position
+            <= request.action_range_rad[1]
+        )
+    )
+
+
+def _direction_question(question, request, joint):
+    focal = request.tracking_focal_widths
+    if (
+        not question.operator_goal.directional_tracking
+        or not question.HasField("tracking")
+        or request.measured_targets
+        or type(focal) not in (int, float)
+        or not math.isfinite(focal)
+        or focal <= 0
+    ):
+        return NoCommand.INVALID_EVIDENCE
+    lower, upper = joint.minimum, joint.maximum
+    if request.action_range_rad is not None:
+        lower = max(lower, request.action_range_rad[0])
+        upper = min(upper, request.action_range_rad[1])
+    origin = request.measured.value
+    if not lower <= origin <= upper:
+        return NoCommand.INVALID_MEASURED_POSITION
+    bound = MotorPolicy.Question()
+    bound.CopyFrom(question)
+    bound.ClearField("choices")
+    for label, start, end, center in (
+        ("far_left", 0, 32, 25),
+        ("pan_left", 32, 43, 39),
+        ("near_left", 43, 48, 46),
+        ("near_right", 52, 57, 54),
+        ("pan_right", 57, 68, 61),
+        ("far_right", 68, 100, 75),
+    ):
+        choice = bound.choices.add(
+            label=label,
+            description=f"Subject center at x between {start}% and {end}%.",
+        )
+        offset = math.atan((center - 50) / (100 * focal))
+        target = min(upper, max(lower, origin + offset))
+        if target == origin:
+            choice.no_command.SetInParent()
+        else:
+            choice.position = target
+    bound.choices.add(
+        label="hold",
+        description="Center at x from 48% to 52%, missing, clipped or ambiguous.",
+    ).no_command.SetInParent()
+    bound.choices.add(
+        label="stop",
+        description=(
+            "End the goal if the operator requests a stop or a one-time task "
+            "is complete."
+        ),
+    ).no_command.goal_effect = MotorPolicy.NoCommand.COMPLETE_GOAL
+    return bound
 
 
 def bind_question(
@@ -271,6 +342,13 @@ def bind_question(
             return NoCommand.INVALID_EVIDENCE
         if max(stamps) - min(stamps) > question.tracking.max_sample_skew_ms * 1_000_000:
             return NoCommand.MISALIGNED
+    if request.directional:
+        return _direction_question(question, request, joint)
+    if question.operator_goal.directional_tracking:
+        fixed = MotorPolicy.Question()
+        fixed.CopyFrom(question)
+        fixed.operator_goal.directional_tracking = False
+        question = fixed
     if request.measured_targets:
         if (
             not question.operator_goal.allow_measured_targets
@@ -283,20 +361,10 @@ def bind_question(
         bound.CopyFrom(question)
         for target in request.measured_targets:
             if (
-                not isinstance(target, MeasuredTarget)
-                or not isinstance(target.label, str)
-                or not target.label.strip()
+                not _valid_target(target, request, joint)
                 or target.label in labels
                 or not isinstance(target.description, str)
                 or not target.description.strip()
-                or type(target.position) not in (int, float)
-                or not joint.minimum <= target.position <= joint.maximum
-                or (
-                    request.action_range_rad is not None
-                    and not request.action_range_rad[0]
-                    <= target.position
-                    <= request.action_range_rad[1]
-                )
             ):
                 return NoCommand.INVALID_EVIDENCE
             labels.add(target.label)
@@ -362,6 +430,13 @@ def map_answer(
             > question.tracking.max_displacement_rad
         ):
             return NoCommand.FEEDBACK_MOVED
+        if (
+            request.directional
+            and choice.HasField("position")
+            and (choice.position - latest.value) * (choice.position - measured.value)
+            <= 0
+        ):
+            return NoCommand.NO_COMMAND
         measured = latest
     if choice.HasField("no_command"):
         if choice.no_command.goal_effect == MotorPolicy.NoCommand.COMPLETE_GOAL:

@@ -2,11 +2,7 @@ import asyncio
 from collections import deque
 
 from ai.inference.motor_policy import NoCommand
-from tools.decisions.pan_command import (
-    position_tick,
-    tracking_action,
-    verified_pan_tick,
-)
+from tools.decisions.pan_command import tracking_action, verified_pan_tick
 from tools.decisions.pan_tracking import PanTracking
 from tools.decisions.sample_validation import require_same_clock, validate_sample
 
@@ -17,11 +13,6 @@ class LivePanTracking(PanTracking):
         if not self.operator_goal:
             raise ValueError("Live pan tracking requires an operator goal")
         self.actuator = tracking_action(config, self.question.joint_name).actuator
-        self.joint = next(
-            j
-            for j in self.settings.policy.requirements.joints
-            if j.name == self.question.joint_name
-        )
         self._history = deque(maxlen=256)
         self._reset_motion()
 
@@ -125,24 +116,17 @@ class LivePanTracking(PanTracking):
             latest,
             self.now(),
         )
-        if tick is None or self.single_step:
-            return tick
-        delta, reversing = self.pan_step(
-            result.outcome.position - latest.value, self._previous_delta
-        )
-        target = latest.value + delta
-        if reversing:
-            tick = position_tick(
-                self.actuator, self.joint, self.question.tracking.calibration, target
-            )
-        if tick is not None:
+        if tick is not None and not self.single_step:
+            target = result.outcome.position
             self.rows[request.id.sequence].update(
-                pan_target_rad=target, pan_delta_rad=delta
+                pan_target_rad=target, pan_delta_rad=target - latest.value
             )
         return tick
 
 
 class LivePanBridge(LivePanTracking):
+    _arrival_tolerance_ticks = 6
+
     def __init__(self, config, trace, motor):
         super().__init__(config, trace)
         self.motor = motor
@@ -196,6 +180,29 @@ class LivePanBridge(LivePanTracking):
         finally:
             waiter.cancel()
 
+    def _encoder_ticks(self):
+        cal = self.question.tracking.calibration
+        return cal.zero + self.latest.value / cal.radians_per_unit
+
+    def _motion_tick(self, result):
+        tick = self.pan_tick(result, self.completion_feedback)
+        if tick is None or not self.directional:
+            return tick
+        position = self._encoder_ticks()
+        if abs(position - tick) > self._arrival_tolerance_ticks:
+            return tick
+        at_limit = tick in (
+            self.actuator.operational_lower_limit,
+            self.actuator.operational_upper_limit,
+        )
+        self.rows[result.request_id.sequence].update(
+            motor_status="at_travel_limit" if at_limit else "within_tolerance",
+            from_ticks=position,
+            target_tick=tick,
+        )
+        self._hold = True
+        return None
+
     async def _confirm_position(self, result, tick):
         enabled_ns = self.now()
         self.rows[result.request_id.sequence]["enabled_ns"] = enabled_ns
@@ -207,7 +214,7 @@ class LivePanBridge(LivePanTracking):
             if remaining <= 0 or self.latest is None:
                 return False
             if self.latest.received_monotonic_ns > enabled_ns:
-                return self.pan_tick(result, self.completion_feedback) == tick
+                return self._motion_tick(result) == tick
             self._feedback.clear()
             try:
                 await self._wait_for_feedback(remaining)
@@ -218,8 +225,7 @@ class LivePanBridge(LivePanTracking):
     def _publish(self, event, tick):
         result = event.evaluation.result
         row = self.rows[result.request_id.sequence]
-        cal = self.question.tracking.calibration
-        origin = cal.zero + self.latest.value / cal.radians_per_unit
+        origin = self._encoder_ticks()
         self.motor.publish(tick)
         sent = self.now()
         row.update(
@@ -241,11 +247,10 @@ class LivePanBridge(LivePanTracking):
             or sample.received_monotonic_ns <= row["sent_ns"]
         ):
             return
-        cal = self.question.tracking.calibration
-        position = cal.zero + sample.value / cal.radians_per_unit
+        position = self._encoder_ticks()
         if abs(position - row["from_ticks"]) > 2:
             row.setdefault("motion_ns", sample.received_monotonic_ns)
-        if abs(position - row["published_tick"]) <= 6:
+        if abs(position - row["published_tick"]) <= self._arrival_tolerance_ticks:
             row.update(arrived_ns=sample.received_monotonic_ns, motor_status="reached")
 
     def _retarget(self, row):
@@ -254,7 +259,7 @@ class LivePanBridge(LivePanTracking):
         update = self.rows[result.request_id.sequence]
         update["motor_status"] = "rejected"
         try:
-            tick = self.pan_tick(result, self.completion_feedback)
+            tick = self._motion_tick(result)
             if tick is None or update["goal_revision"] != self.goal_revision:
                 return row
             moving = row["motor_status"] == "moving"
@@ -331,7 +336,7 @@ class LivePanBridge(LivePanTracking):
         segment = self.segment
         armed = failed = False
         try:
-            tick = self.pan_tick(result, self.completion_feedback)
+            tick = self._motion_tick(result)
             if tick is None or revision != self.goal_revision:
                 return
             self._hold = False

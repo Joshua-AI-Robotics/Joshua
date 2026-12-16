@@ -59,6 +59,9 @@ message MotorPolicy {
   message OperatorGoal {
     // Permit the observation producer to offer measured absolute targets for this frame only.
     bool allow_measured_targets = 1;
+    // Ongoing tracking selects a horizontal image zone. One-time actions retain their configured
+    // steps.
+    bool directional_tracking = 2;
   }
 
   message TrackingLimits {
