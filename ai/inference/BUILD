@@ -4,6 +4,17 @@ load("//:requirements.bzl", "requirement")
 package(default_visibility = ["//visibility:public"])
 
 py_library(
+    name = "agent",
+    srcs = ["agent.py"],
+)
+
+py_library(
+    name = "goals",
+    srcs = ["goals.py"],
+    deps = [":agent"],
+)
+
+py_library(
     name = "types",
     srcs = ["types.py"],
     deps = [
@@ -160,6 +171,16 @@ py_test(
         ":named_action_policy",
         ":policy_session",
         "//robot/action/proto:action_packet_py_proto",
+    ],
+)
+
+py_test(
+    name = "agent_test",
+    srcs = ["tests/agent_test.py"],
+    main = "tests/agent_test.py",
+    deps = [
+        ":agent",
+        ":goals",
     ],
 )
 

@@ -24,7 +24,7 @@ initialization, or lifecycle rules. Shared design principles live in
 | Component nodes, acquisition scheduling, callbacks, and real-node tests | [ros2/AGENTS.md](../ros2/AGENTS.md) |
 | Graph processes, readiness, rollback, and shutdown | [launcher/AGENTS.md](../launcher/AGENTS.md) |
 | Shared clocks and process failure boundaries | [utils/AGENTS.md](../utils/AGENTS.md) |
-| Model adapters and data pipelines | [ai/AGENTS.md](../ai/AGENTS.md) |
+| Agents, policy execution and model adapters | [ai/AGENTS.md](../ai/AGENTS.md) |
 | Simulators and backend environments | [simulation/AGENTS.md](../simulation/AGENTS.md) |
 | Firmware adapters and portable protocol code | [firmware/AGENTS.md](../firmware/AGENTS.md) |
 | Developer tools and recording | [tools/AGENTS.md](../tools/AGENTS.md) |
@@ -124,7 +124,7 @@ uses the Bazel interpreter directly.
 - [Xbox controller tool](../tools/teleop/xbox_controller/AGENTS.md) — standalone
   operator input, device ownership, ROS payload, and build/run commands
 - [Getting started](GETTING_STARTED.md) — install and first run
-- [ai/AGENTS.md](../ai/AGENTS.md) — inference engine, model plug-ins, per-model venvs
+- [ai/AGENTS.md](../ai/AGENTS.md) — agents, policy execution and model adapters
 - [ai/train/AGENTS.md](../ai/train/AGENTS.md) — data collection (DataStore)
 - [simulation/AGENTS.md](../simulation/AGENTS.md) — MuJoCo and Isaac Sim backends
 - [ros2/AGENTS.md](../ros2/AGENTS.md) — ROS 2 type resolver utilities

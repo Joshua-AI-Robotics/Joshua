@@ -8,6 +8,15 @@ One directory per model: config schema, adapter, and manifest. The engine in
 
 See [Adding a model](../AGENTS.md#adding-a-model) for registration and testing.
 
+## Optional agents
+
+Implement [Agent](../inference/agent.py) when a provider should choose among
+offered capabilities. Return an `AgentDecision` with a route, confidence and
+optional provider details. For a goal route the agent may propose an instruction.
+The application supplies the agent independently of the policy manifest.
+The [goal controller](../inference/goals.py) manages
+execution after the application admits the result.
+
 ## Layout
 
 ```text

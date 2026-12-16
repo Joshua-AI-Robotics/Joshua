@@ -11,6 +11,34 @@ Concrete providers live under [models](../models/). See the
 
 ## Architecture
 
+### Agents and goals
+
+An application offers routes to `select_capability(agent, request)`. An
+`Agent` implements asynchronous `decide(AgentRequest) -> AgentDecision`.
+It receives a copy of the available routes, conversation, capabilities and
+`GoalFeedback`. Selection rejects unknown routes and invalid confidence.
+Only `set_goal` and `act_once` may supply a replacement instruction.
+Providers report routing failures with `AgentError`. The application enforces
+the confidence threshold and decides whether to admit the result. The agent
+has no command sink.
+
+For each independent skill supply a factory returning an async context
+manager to `GoalController`. The controller opens it on demand, starts one
+`Skill.run` task and reuses it for observation and goal changes. Call
+`activate(Goal(...))` for a goal, `observe()` for the next observation,
+`feedback()` for state, revision and outcome, and `stop()` to clear a goal.
+An optional `Goal.capability` selects a skill-specific behavior. Only skills
+that accept that keyword should be offered the corresponding route. The skill
+owns its revision and must invalidate pending actions on a change of capability,
+retarget or stop. A worker that fails during startup propagates its error to the
+caller. A new goal waits for an exiting skill to release its context. Await
+`close()` to cancel the task and release the context even if resetting the
+goal fails. A normal end of input preserves completion or clarification in
+feedback. A failure takes precedence over both outcomes.
+For asynchronous planning, capture `stop_generation` before requesting a
+decision and discard a proposed goal if it changed while awaiting the agent.
+A caller can use feedback for its next decision without MCP or a model SDK.
+
 ### Policy execution
 
 Each ROS 2 `InferenceHost` selects one model by node ID and creates one
@@ -53,6 +81,8 @@ no command. For example, the gripper fixture maps `close` to a step of
 | File | Role |
 | --- | --- |
 | `host_main.py` | Set up ROS imports and run `InferenceHost` in Bazel Python |
+| `agent.py` | Offered routes, decisions, goals and structured feedback |
+| `goals.py` | Skill protocol, admission and cancellation |
 | `runtime.py` | Policy lifecycle, action sequences and named actions |
 | `named_action_policy.py` | Evidence validation and choice-to-command mapping |
 | `policy_session.py` | Asynchronous scheduling, deadlines and receipts |
@@ -83,7 +113,7 @@ control rate.
 Run the provider-independent and ROS checks inside a Docker development shell.
 
 ```bash
-bazel test //ai/inference:runtime_test //ai/inference:host_startup_test
+bazel test //ai/inference:agent_test //ai/inference:runtime_test //ai/inference:host_startup_test
 ```
 
 ## Named action replay
