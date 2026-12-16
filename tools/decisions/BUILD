@@ -98,6 +98,93 @@ py_test(
     ] + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )
 
+py_library(
+    name = "pan_command",
+    srcs = ["pan_command.py"],
+    deps = [
+        "//ai/inference:motor_policy",
+        "//ai/inference/proto:motor_policy_py_proto",
+        "//robot/action/proto:action_py_proto",
+    ],
+)
+
+py_test(
+    name = "pan_bus_test",
+    srcs = [
+        "pan_bus_test.py",
+        "sts_bus_fixture.py",
+    ],
+    data = [
+        "testdata/pan_bus.pbtxt",
+        ":hardware_demo",
+        "//ai/models/decisions:model.textproto",
+        "//config/config_preset:example/decisions_tracking_hardware.pbtxt",
+        "//config/config_preset:example/decisions_tracking_simulation.pbtxt",
+        "//ros2:actuator_subscriber",
+        "//ros2:board_pubsub",
+    ],
+    deps = [
+        ":hardware_demo",
+        ":live_pan_tracking",
+        ":pan_command",
+        "//ai/inference:motor_policy",
+        "//ai/inference/proto:motor_policy_py_proto",
+        "//ai/models:registry",
+        "//ai/models/decisions:adapter",
+        "//config/proto:config_py_proto",
+        "//robot/perception/proto:perception_packet_py_proto",
+        "//ros2/utils:ros_python_paths_py",
+    ] + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+)
+
+py_library(
+    name = "live_pan_tracking",
+    srcs = [
+        "live_pan_tracking.py",
+        "ros_pan.py",
+    ],
+    deps = [
+        ":pan_command",
+        ":pan_tracking",
+        ":samples",
+        "//ai/inference:motor_policy",
+        "//robot/perception/proto:perception_packet_py_proto",
+    ],
+)
+
+py_test(
+    name = "live_pan_tracking_test",
+    srcs = ["live_pan_tracking_test.py"],
+    data = [
+        "tracking_trace.json",
+        "//config/config_preset:example/decisions_tracking_hardware.pbtxt",
+        "//config/config_preset:example/decisions_tracking_simulation.pbtxt",
+    ],
+    deps = [
+        ":live_pan_tracking",
+        ":tracking_replay",
+        "//ai/inference:manifest",
+        "//config/proto:config_py_proto",
+        "//robot/perception/proto:perception_packet_py_proto",
+    ] + requirement("pillow") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+)
+
+py_binary(
+    name = "hardware_demo",
+    srcs = ["hardware_demo.py"],
+    deps = [
+        ":live_pan_tracking",
+        ":pan_command",
+        ":pan_tracking",
+        ":samples",
+        "//config/proto:config_py_proto",
+        "//ros2/proto:ros2_data_type_py_proto",
+        "//ros2/utils:ros_python_paths_py",
+        "//tools/mcp:decisions_request",
+        "//tools/mcp:goal_chat",
+    ] + requirement("numpy") + model_requirement("decisions", "openai"),
+)
+
 py_binary(
     name = "simulation_chat",
     srcs = ["simulation_chat.py"],

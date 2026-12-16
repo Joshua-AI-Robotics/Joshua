@@ -128,6 +128,133 @@ Run `bazel test //tools/decisions:tracking_simulation_test //tools/decisions:hea
 in a Docker dev shell to check camera geometry, command admission, replay and
 simulated motion. The tests use scripted answers or a mock HTTP transport.
 
+## Live camera sampling
+
+For the XWF camera and STS3215 pan head, use
+[decisions_tracking_hardware.pbtxt](../config/config_preset/example/decisions_tracking_hardware.pbtxt)
+for the camera node, board node and live Decisions bridge. The preset selects
+camera index 0 and servo ID 1 on the board at `/dev/pan-sts` inside the container.
+The bridge resolves the pan joint, converts its operational limits to radians
+and supplies those bounds to chat and the policy. Replay continues to use
+the policy bounds alone, even when reading samples from the physical setup.
+The live preset rejects decisions after more than 0.03 rad of encoder motion.
+
+The hardware preset's `horizontal_focal_length_widths` is the horizontal focal length in pixels divided
+by the image width. The XWF estimate of 1.08 comes from three pairs of saved
+640 × 480 frames and encoder angles. Recheck this estimate after changing the
+lens or crop. Hardware directional tracking requires this calibration.
+
+The hardware preset uses the bench servo's full programmed range of 655
+through 3,269 ticks within the single-turn encoding of 0 through 4,095.
+Match the operational limits to the installed servo before enabling it.
+Encoder zero is 2,048 ticks and the idle pose is 1,999 ticks. Positions
+do not wrap. MuJoCo retains the scene's ±0.5 rad
+joint range. Joshua does not measure mechanical stops or cable clearance.
+Before running the hardware preset, verify clearance across the entire
+configured range or narrow the operational limits to fit the mount.
+
+[LivePanTracking](decisions/live_pan_tracking.py) verifies the proposed target
+and converts it to an encoder tick. At 260 ticks/s, a full 65-tick step takes
+about 250 ms nominally. Measure actual travel and settling on the bench.
+Run `bazel test //tools/decisions:live_pan_tracking_test` for simulated checks.
+
+The [hardware demo](decisions/hardware_demo.py) connects to already running
+ROS 2 nodes. It can move the physical head. Follow the
+[hardware rules](../AGENTS.md#hardware-safety--read-this-first) before starting
+any of these processes. Verify the mounting, travel, cable clearance, torque
+state and physical stop. Use a dedicated ROS domain and a single Docker dev
+environment with the expected camera and serial device mappings. Supply
+`OPENAI_API_KEY` only to the demo. The goal, selected camera images and joint
+measurements go to OpenAI.
+
+Build once in the repository root. Run each of the three binaries in a
+separate terminal in the same container with the same absolute `preset` path
+and ROS domain. The node IDs and names below match the hardware preset.
+
+```bash
+bazel build //ros2:board_pubsub //ros2:camera_publisher //tools/decisions:hardware_demo
+preset="$PWD/config/config_preset/example/decisions_tracking_hardware.pbtxt"
+bazel-bin/ros2/board_pubsub pan_test_board_pubsub 2 "$preset"
+bazel-bin/ros2/camera_publisher pan_test_camera_publisher 1 "$preset"
+bazel-bin/tools/decisions/hardware_demo --config "$preset" \
+  --board-node /pan_test_board_pubsub --enable-motion --duration-seconds 60 \
+  --goal "Follow any mug, regardless of color. Keep the center of the mug’s body aligned with the vertical centerline of the camera image."
+```
+
+The demo waits up to six seconds for fresh packets from the local Linux boot
+clock and one publisher per input. The encoder publisher and sole command
+subscriber must belong to the selected board node. ROS graph checks detect
+conflicting endpoints and cannot authenticate devices. The
+[ROS client](decisions/ros_pan.py) requires the board’s enable, disable and
+stop services. Rebuild both binaries together. Normal steps use disable.
+The bridge never requests recovery after a latched stop or fault.
+The board owns the serial bus and the camera node owns image capture.
+
+The duration starts after discovery and includes routing. The demo ends on
+goal completion, timeout, Ctrl+C or endpoint loss. It continues spinning ROS
+during shutdown for disable or stop acknowledgments. Discovery and the run limit use
+local monotonic time so paused RobotTime cannot extend them. A successful
+run prints the routing receipt followed by frame results as JSON Lines.
+Stop the board and camera nodes separately after the run.
+
+The bridge retains recent encoder samples, pairs each eligible frame with
+the closest receipt in the same host clock domain, and keeps the newest
+encoder reading for the final motion check. Invalid or unpaired frames do
+not consume a 500 ms request slot. The hardware preset uses JPEG quality 90
+at camera resolution.
+
+One inference and one pan can be active at once. After enable the bridge
+requires a new encoder receipt later than the enable acknowledgment. It
+rechecks the goal, target and original deadline before publishing. An
+admitted update can replace a moving target with torque still enabled.
+Repeated identical moving targets do not renew the deadline. Directional
+tracking skips a target already within six encoder ticks before enable,
+after enable or on retarget. The receipt records `not_published` with
+`motor_status` set to `at_travel_limit` for an operational endpoint or
+`within_tolerance` elsewhere. A fresh update whose target was reached or
+crossed while queued records `target_passed`. These updates stop an active move.
+`reached` means encoder feedback after publication is within six ticks of
+the motor target. Image alignment is evaluated on later camera frames.
+Torque remains enabled between commands until
+80% of the board lease has elapsed (1.2 seconds with the hardware preset).
+The bridge sends no synthetic keepalive. A hold during motion, single-step
+completion, cancellation, goal change or sensor gap releases torque.
+A camera or encoder gap also invalidates pending work and cached samples.
+
+Invalid feedback, stalled travel or an arrival timeout triggers a latched
+stop. The arrival budget is 920 ms or nominal travel time plus 250 ms,
+whichever is longer, bounded by the same 80% lease deadline. Movement
+must show progress within 920 ms. Motion deadlines and the 600 ms ROS
+service waits use local monotonic elapsed time so they remain bounded when
+RobotTime pauses. A failed stop requires operator intervention. Receipts
+distinguish publication, arrival, cancellation and rejection. The command
+watchdog remains active on the board node.
+
+Each request contains the operator's instruction, its initial joint position,
+the current frame and measured position, and the available actions.
+A change of goal cancels pending decisions. A hold keeps the goal active.
+Completion and requests for clarification release it.
+
+## Simulated pan bus
+
+Run `bazel test //tools/decisions:pan_bus_test` in a dev shell to exercise the
+Decisions adapter, ROS board node, standalone actuator subscriber and
+STS3215 driver through a fresh pseudo-terminal. The board test exercises
+normal disable, re-enable and rejection after a separate board emergency stop.
+The test supplies synthetic frames and scripted step, hold and completion
+replies. It uses a five-second model deadline for CI scheduling.
+Serial packets are checked on the simulated bus. A startup regression starts
+with torque off, 1,812 measured ticks, a stored goal of zero and servo limits
+of 655–3,269. The ROS enable must first hold at 1,812. A single jog commands
+1,820, then the ROS stop must disable torque. The fixture also exercises a
+servo that energizes on a goal write and one that rejects the hold.
+
+[Pan command admission](decisions/pan_command.py) verifies the selected action,
+request and sample identities, expiry, current encoder feedback, calibration,
+joint limits and actuator limits before producing a native tick. The bench uses
+local monotonic time for policy freshness and bounded waits. Direct stop cancels
+the session and invokes the actuator's stop service.
+
 ## Contents
 
 - [hardware_catalog.py](hardware_catalog.py) — shared hardware record validation,
