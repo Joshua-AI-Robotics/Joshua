@@ -51,6 +51,11 @@ class ControlGate {
     packet.set_preset(PRESET_ENABLE_TORQUE);
     return Execute(selected, packet, ros_now_ns, now);
   }
+  absl::Status Disable(Clock::time_point now) {
+    std::lock_guard lock(mutex_);
+    if (state_ == State::kClosed) return absl::UnavailableError("Actuator is closed");
+    return DisableCommandLocked(now);
+  }
   absl::Status Execute(const std::string& source,
                        const ActionPacket& packet,
                        int64_t ros_now_ns,
@@ -58,16 +63,13 @@ class ControlGate {
     std::lock_guard lock(mutex_);
     if (state_ == State::kClosed) return absl::UnavailableError("Actuator is closed");
     if (!sources_.count(source)) return absl::PermissionDeniedError("Unknown command source");
-    const bool expired = state_ == State::kEnabled && now >= deadline_;
-    if (packet.has_preset() && packet.preset() == PRESET_DISABLE_TORQUE) {
-      if (expired) return DisableLocked(State::kStopped);
-      return DisableLocked(state_ == State::kEnabled ? State::kDisabled : state_);
-    }
+    if (packet.has_preset() && packet.preset() == PRESET_DISABLE_TORQUE)
+      return DisableCommandLocked(now);
     if (source != source_) return absl::PermissionDeniedError("Inactive command source");
     if (stop_epoch_.load() != recovered_stop_epoch_ || state_ == State::kStopped ||
         state_ == State::kFault)
       return absl::FailedPreconditionError("Explicit disabled recovery is required");
-    if (expired) {
+    if (state_ == State::kEnabled && now >= deadline_) {
       DisableLocked(State::kStopped).IgnoreError();
       return absl::DeadlineExceededError("Command lease expired");
     }
@@ -188,6 +190,10 @@ class ControlGate {
   }
 
  private:
+  absl::Status DisableCommandLocked(Clock::time_point now) {
+    if (state_ != State::kEnabled) return DisableLocked(state_);
+    return DisableLocked(now >= deadline_ ? State::kStopped : State::kDisabled);
+  }
   absl::Status DisableLocked(State next) {
     state_ = next;  // Interlock before issuing the possibly failing output operation.
     ActionPacket packet;
