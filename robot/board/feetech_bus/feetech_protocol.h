@@ -12,6 +12,8 @@ namespace robot::board::feetech {
 // public STS3215 memory map; unverified against real hardware on this
 // branch (no LP servo bus wired up here — same caveat as the AM243 port's
 // pending hardware smoke run, robot/board/AGENTS.md).
+inline constexpr uint8_t kRegMinAngle = 9;
+inline constexpr uint8_t kRegOperatingMode = 33;
 inline constexpr uint8_t kRegTorqueEnable = 0x28;
 inline constexpr uint8_t kRegGoalPosition = 0x2A;
 // Bundled into the same WRITE_DATA burst as kRegGoalPosition (contiguous
