@@ -10,6 +10,15 @@ For the full **add-a-model workflow** (base + model locks, Bazel hubs),
 see [`../AGENTS.md`](../AGENTS.md). Model venvs always include the global
 base; optional `requirements_lock` adds model-specific packages.
 
+## Optional agents
+
+Implement [Agent](../inference/agent.py) when a provider should choose among
+offered capabilities. Return an `AgentDecision` with a route, confidence and
+optional provider details. For a goal route the agent may propose an instruction.
+The application supplies the agent independently of the policy manifest.
+The [goal controller](../inference/goals.py) manages
+execution after the application admits the result.
+
 ## Layout
 
 ```text
