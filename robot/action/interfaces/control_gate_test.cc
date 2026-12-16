@@ -50,6 +50,32 @@ ActionPacket Target(uint64_t stamp = 0) {
   return p;
 }
 
+TEST(ControlGateTest, RoutineDisablePreservesStopFaultAndExpiry) {
+  auto action = std::make_shared<FakeAction>();
+  ControlGate gate(action, {}, {"default"});
+  const auto t = ControlGate::Clock::time_point{};
+  ASSERT_TRUE(gate.Initialize().ok());
+  ASSERT_TRUE(gate.Enable(t).ok());
+  ASSERT_TRUE(gate.Disable(t).ok());
+  EXPECT_FALSE(action->enabled);
+  ASSERT_TRUE(gate.Enable(t).ok());
+  ASSERT_TRUE(gate.Stop().ok());
+  ASSERT_TRUE(gate.Disable(t).ok());
+  EXPECT_FALSE(gate.Enable(t).ok());
+  ASSERT_TRUE(gate.Recover(0).ok());
+  ASSERT_TRUE(gate.Enable(t).ok());
+  ASSERT_TRUE(gate.Disable(t + 2s).ok());
+  EXPECT_FALSE(gate.Enable(t + 2s).ok());
+  ASSERT_TRUE(gate.Recover(0).ok());
+  ASSERT_TRUE(gate.Enable(t + 2s).ok());
+  action->disable_status = absl::InternalError("disable failed");
+  EXPECT_FALSE(gate.Disable(t + 2s).ok());
+  action->disable_status = absl::OkStatus();
+  ASSERT_TRUE(gate.Disable(t + 2s).ok());
+  EXPECT_EQ(gate.state(), ControlGate::State::kFault);
+  EXPECT_FALSE(gate.Enable(t + 2s).ok());
+}
+
 TEST(ControlGateTest, DisableAfterExpiryStillRequiresRecovery) {
   auto action = std::make_shared<FakeAction>();
   ControlPolicy policy;

@@ -6,16 +6,27 @@ contract for `ai/`; child directories inherit it unless they add local rules.
 
 ## Architecture contract
 
-Inference adapters own model-specific loading and observation handling. The
-shared host/registry owns model discovery and dispatch; add adapters through the
-existing manifest/spec interface instead of model switches in the shared host.
-Use ROS topics and existing recording interfaces for data flow. Training/demo
-recording remains separate from runtime inference and hardware ownership.
+A policy can run on its own. An optional agent selects a capability and can
+propose a goal for a configured skill. Keep these responsibilities independent
+so one provider can plan a task while another predicts actions.
 
-Keep model-specific dependencies on that model's adapter target and lockfiles.
-Shared host/registry targets use shared dependencies only. Both Bazel imports
-and runtime venv locks must cover the adapter's imports. Never move robot setup
-or device ownership into a model adapter.
+- The [agent](inference/agent.py) receives offered routes, capabilities and
+  progress. The application decides which routes to expose and execute.
+- The [goal controller](inference/goals.py) manages one skill's lifetime,
+  goal admission, observations and cancellation. The skill tracks revisions
+  and binds the robot's configured evidence and command sink.
+- A policy adapter owns its weights or client, model-specific preprocessing,
+  prediction and output conversion. The [policy runtime](inference/runtime.py)
+  owns startup, validation, action scheduling and shutdown.
+- The ROS host or the skill connects the runtime to existing ROS interfaces.
+  Keep device ownership in the robot stack and recording in the data pipeline.
+
+Use the existing registry, manifest and spec to select policies. The protobuf
+preset remains authoritative for robot setup. A chat goal can change the task
+within those capabilities. It cannot add joints, publishers or actions.
+
+Keep provider dependencies on that provider's targets and locks. Shared code
+must work without a model SDK, checkpoint or chat server.
 
 ## Adding a model
 
@@ -65,8 +76,8 @@ or device ownership into a model adapter.
    ] + model_requirement("smolvla", "torch")  # model-specific only
    ```
 
-   Keep deps on the model's `adapter` target only — not on shared `host` or
-   `registry`.
+   Keep model dependencies on the provider targets that use them, including
+   the adapter, optional agent and their shared client.
 
 6. **Aggregate** — in `ai/models/BUILD`:
    - add `//ai/models/<model>:adapter` to `sources`
@@ -98,8 +109,8 @@ the engine never imports model-specific libraries directly.
 
 | Package | Role |
 | --- | --- |
-| [`inference/`](inference/) | Inference engine: ROS host, launcher, per-model venvs |
-| [`models/`](models/) | Model plug-ins: adapters, config protos, manifests, locks |
+| [`inference/`](inference/) | Agent and goal contracts, policy runtime, ROS host and launcher |
+| [`models/`](models/) | Policy adapters, optional agents, config protos, manifests and locks |
 | [`proto/`](proto/) | Shared catalog (`ModelType`, `SingleModel`) |
 | [`train/`](train/) | Data collection (`DataStore`) — separate from inference |
 
@@ -111,41 +122,32 @@ the engine never imports model-specific libraries directly.
 
 ## Inference architecture
 
-```
-config preset (.pbtxt)
-       │
-       ▼
-ros2/inference.py  ──▶  inference_launcher
-       │                    reads config → ModelType
-       │                    loads model.textproto manifest
-       │                    ensure_model_env → os.execve
-       ▼
-host_main  ──▶  InferenceHost (rclpy Node)
-       │           decode ROS → Observation
-       │           registry.create_adapter() → InferenceAdapter
-       │           publish ActionCommand → ROS
-       ▼
-ai/models/<model>/adapter.py   (ROS-free plug-in, in model venv)
+```text
+Goal selection (optional)
+  Agent → application → GoalController → skill
+  Agent ← application ← goal feedback ← skill
+
+Policy execution
+  Protobuf preset → registry → policy adapter
+                                    ↕
+  ROS host or skill → samples → PolicyRuntime → checked actions → sink
 ```
 
-**Engine vs plug-in**
+The [registry](models/registry.py) imports the entrypoint from the selected
+model's manifest. The ROS launcher prepares the model environment and starts
+`InferenceHost`. SmolVLA and RandomNoise use scalar publishers. The camera
+demo binds named samples and commands explicitly for live, simulation and
+replay runs. Both paths use the [runtime contract](inference/AGENTS.md).
 
-- **Engine** (`ai/inference/`) owns ROS (pub/sub, QoS, decoding, scheduling).
-  You do not edit it to add a model.
-- **Plug-in** (`ai/models/<model>/`) owns model logic in a **dedicated venv**.
-  Adapters receive `Observation` and return `ActionCommand`; they never
-  import `rclpy`.
-
-**Registry** (`ai/models/registry.py`) is manifest-driven: it loads
-`ai/models/<model>/model.textproto` and imports the adapter entrypoint on
-demand. You do not edit `registry.py` when adding a model.
-
----
+Agents are supplied by the calling application. For example, the chat router
+uses [DecisionsAgent](models/decisions/agent.py) by default. An application can
+supply another agent without changing policy registration. A new skill needs
+a source of observations, a command binding and a way to report progress.
 
 ## Per-model dependencies
 
-Every model runs in its own venv. The launcher always re-execs into a cached
-environment built from **two layers**:
+The ROS inference launcher re-execs into a cached model environment with
+two layers. Standalone Bazel tools use their declared dependencies.
 
 1. **Global base** — `requirements.lock` / `requirements_3.12.lock` at repo root.
 2. **Model-specific** — optional `ai/models/<model>/requirements.lock`, installed
@@ -176,10 +178,6 @@ rm -rf ~/.cache/joshua/envs/<model>-*
 ```
 
 ---
-
-## Adding a model
-
-Follow the model registration and verification procedure in [AGENTS.md](AGENTS.md#adding-a-model).
 
 ## Bazel vs runtime deps
 

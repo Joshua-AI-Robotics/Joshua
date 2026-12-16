@@ -465,3 +465,61 @@ where appropriate, rather than adding another runtime or opening hardware driver
 Joshua must continue to work through protobuf configuration and the normal launcher
 without MCP. Capability claims must match merged implementations and their recorded
 evidence; configured components do not imply a verified composed task.
+
+## Operator requests through Decisions
+
+An MCP client sends each whole Joshua turn to `request_decision(text, sequence)`.
+The [chat router](decisions_chat_router.py) offers the session’s routes to an
+[injected agent](../../ai/inference/AGENTS.md#agents-and-goals). The default
+[Decisions agent](../../ai/models/decisions/agent.py) receives capability
+descriptions and goal feedback including the current goal, revision, state
+and outcome. Raw tracking records stay with the skill. The router applies
+the confidence threshold, dispatches the accepted route and returns the
+outcome, reply and per-call usage. [GoalChat](goal_chat.py) derives capabilities
+from the preset and formats status for chat. The shared goal controller owns
+skill startup, retargeting and cancellation.
+
+The transcript belongs
+to the client. Each stdio connection starts at sequence 1, retains four recent
+turns and accepts one active request. A retry of the last completed sequence
+and text returns the cached result. MCP cancellation consumes that sequence.
+The 20-second local monotonic deadline bounds network wait independently of
+RobotTime. Current messages and bounded conversational history go to OpenAI.
+Follow-ups can refer to the first 1,000 characters of a successful status reply,
+including the process names shown to the operator. Raw runtime snapshots stay
+with the observation reader.
+
+Run `./scripts/joshua_mcp.sh prepare` once after checking out this revision.
+Register a stdio server in the MCP client with the absolute path to
+`scripts/joshua_mcp.sh` as its command and `serve-decisions` as its argument.
+Give that server process `OPENAI_API_KEY` through its environment. Its
+prepared Docker service can reach OpenAI and mounts the generation read-only.
+Add `--observation-dir /absolute/private/snapshot-directory` to read an
+operator-selected runtime snapshot. A missing or stale snapshot yields an
+unavailable status. The inspection entry point is documented under
+[local preparation and launch](#local-preparation-and-launch).
+
+In a Docker dev shell, run `bazel test //tools/mcp:decisions_request_test`.
+
+### Chat-controlled tracking in a recording
+
+Prepare the server and configure the MCP chat client to launch
+`scripts/joshua_mcp.sh serve-decisions --tracking-bag /absolute/path/to/bag`
+with `OPENAI_API_KEY`. Pass `--tracking-preset /absolute/path/to/preset.pbtxt` to use the recording’s topic bindings and encoder calibration. The default is the hardware tracking preset. Use the [tracking replay packet topics](../AGENTS.md#camera-head-tracking-replay).
+Chat advertises the configured camera input, measured joint, calibrated range
+and action choices to Decisions. A read-only observation turn returns a fresh
+image and aligned encoder measurement to the answer provider. The operator can request an ongoing goal such
+as “Keep the mug on the left of the image”, a single step, a stop, or status.
+Decisions assesses feasibility and can request clarification or decline a task.
+Directional presets offer `center_subject` for centered following and
+`set_goal` for other ongoing tasks. The latter preserves the requested framing
+using the configured steps and hold. Neither route uses local phrase matching.
+An accepted turn carries its full wording and bounded conversation context
+into frame evaluation. Goal changes invalidate pending frame decisions.
+A model-selected stop can interrupt a pending chat turn. Direct cancellation
+of a chat turn remains available through the MCP tool.
+
+Playback opens the recording and selected preset read-only. Changing a goal
+uses the current playback position. A goal admitted after playback finishes
+restarts the recording. Closing chat reaps the reader. Replay commands stay in
+memory. Physical actuation belongs to the camera-head bench bridge.

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
+#include "re2/re2.h"
 #include "robot/board/factory/board_resolver.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
 #include "robot/comm/factory/comm_config_validation.h"
@@ -458,12 +459,233 @@ absl::Status ValidateEthercatBoards(
   return absl::OkStatus();
 }
 
+absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy, bool simulation_only) {
+  using Policy = ai::inference::MotorPolicy;
+  if (policy.requirements().version() != 1)
+    return absl::InvalidArgumentError("ai.motor_policy.requirements.version must be 1");
+  if (policy.questions().empty())
+    return absl::InvalidArgumentError("ai.motor_policy.questions must contain a question");
+
+  std::map<std::string, Policy::Evidence::Kind> evidence;
+  for (const auto& input : policy.requirements().evidence()) {
+    if (input.name().empty() || !evidence.emplace(input.name(), input.kind()).second)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Missing or duplicate evidence name: ", input.name()));
+    if (!Policy::Evidence::Kind_IsValid(input.kind()) ||
+        input.kind() == Policy::Evidence::KIND_UNSPECIFIED)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Unsupported evidence kind for ", input.name()));
+  }
+
+  std::map<std::string, const Policy::Joint*> joints;
+  for (const auto& joint : policy.requirements().joints()) {
+    if (joint.name().empty() || !joints.emplace(joint.name(), &joint).second)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Missing or duplicate policy joint: ", joint.name()));
+    if (joint.mode() != Policy::Joint::ABSOLUTE_POSITION || joint.unit() != Policy::Joint::RADIANS)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Expected absolute position in radians for ", joint.name()));
+    if (!joint.has_minimum() || !joint.has_maximum() || !std::isfinite(joint.minimum()) ||
+        !std::isfinite(joint.maximum()) || joint.minimum() >= joint.maximum())
+      return absl::InvalidArgumentError(
+          absl::StrCat("Invalid policy position limits for ", joint.name()));
+  }
+
+  std::set<std::string> questions;
+  for (const auto& question : policy.questions()) {
+    if (question.id().empty() || !questions.insert(question.id()).second ||
+        (!question.has_operator_goal() && question.prompt().empty()))
+      return absl::InvalidArgumentError(
+          absl::StrCat("Expected unique question ID and instructions for ", question.id()));
+    auto joint = joints.find(question.joint_name());
+    if (joint == joints.end())
+      return absl::InvalidArgumentError(
+          absl::StrCat("Unknown joint for policy question ", question.id()));
+    if (question.inputs().empty() || question.choices().empty())
+      return absl::InvalidArgumentError(
+          absl::StrCat("Missing inputs or choices for ", question.id()));
+    if (question.has_tracking()) {
+      const auto& tracking = question.tracking();
+      if (tracking.has_calibration()) {
+        const auto& cal = tracking.calibration();
+        if (cal.native_unit().empty() || cal.native_unit() == "rad" || !cal.has_zero() ||
+            !std::isfinite(cal.zero()) || !std::isfinite(cal.radians_per_unit()) ||
+            cal.radians_per_unit() == 0)
+          return absl::InvalidArgumentError("Invalid tracking encoder calibration");
+      }
+      if (tracking.has_horizontal_focal_length_widths() &&
+          (!std::isfinite(tracking.horizontal_focal_length_widths()) ||
+           tracking.horizontal_focal_length_widths() <= 0))
+        return absl::InvalidArgumentError("Tracking focal length must be finite and positive");
+      if (!tracking.max_sample_skew_ms())
+        return absl::InvalidArgumentError("Tracking requires positive sample skew");
+      if (!simulation_only && !tracking.has_max_displacement_rad())
+        return absl::InvalidArgumentError(
+            "Tracking requires max_displacement_rad outside hardware-free simulation");
+      if (!std::isfinite(tracking.max_displacement_rad()) || tracking.max_displacement_rad() < 0)
+        return absl::InvalidArgumentError("Tracking displacement must be finite and nonnegative");
+    }
+    std::set<std::string> inputs;
+    for (const auto& input : question.inputs()) {
+      if (!evidence.count(input) || !inputs.insert(input).second)
+        return absl::InvalidArgumentError(
+            absl::StrCat("Unknown or duplicate input for ", question.id(), ": ", input));
+    }
+    std::set<std::string> choices;
+    for (const auto& choice : question.choices()) {
+      if (choice.label().empty() || !choices.insert(choice.label()).second)
+        return absl::InvalidArgumentError(
+            absl::StrCat("Missing or duplicate choice for ", question.id()));
+      switch (choice.outcome_case()) {
+        case Policy::Choice::kNoCommand:
+          if (!Policy::NoCommand::GoalEffect_IsValid(choice.no_command().goal_effect()) ||
+              (!question.has_operator_goal() &&
+               choice.no_command().goal_effect() != Policy::NoCommand::KEEP_GOAL))
+            return absl::InvalidArgumentError("Invalid goal effect for no-motion choice");
+          break;
+        case Policy::Choice::kPosition:
+          if (std::isfinite(choice.position()) && choice.position() >= joint->second->minimum() &&
+              choice.position() <= joint->second->maximum())
+            break;
+          return absl::InvalidArgumentError(
+              absl::StrCat("Position outside policy limits for ", choice.label()));
+        case Policy::Choice::kPositionDelta:
+          if (std::isfinite(choice.position_delta())) break;
+          return absl::InvalidArgumentError(
+              absl::StrCat("Nonfinite position_delta for ", choice.label()));
+        default:
+          return absl::InvalidArgumentError(absl::StrCat("Missing outcome for ", choice.label()));
+      }
+    }
+    if (question.has_operator_goal()) {
+      if (!question.has_tracking() || inputs != std::set<std::string>{"frame", "goal"} ||
+          evidence.at("frame") != Policy::Evidence::RGB8 ||
+          evidence.at("goal") != Policy::Evidence::JSON)
+        return absl::InvalidArgumentError(
+            "An operator goal requires a frame, goal text and joint feedback");
+      bool has_hold = false, negative = false, positive = false;
+      for (const auto& choice : question.choices()) {
+        if (choice.has_no_command()) {
+          has_hold |= choice.no_command().goal_effect() == Policy::NoCommand::KEEP_GOAL;
+        } else if (choice.has_position_delta() && choice.position_delta() != 0) {
+          negative |= choice.position_delta() < 0;
+          positive |= choice.position_delta() > 0;
+        } else {
+          return absl::InvalidArgumentError(
+              "An operator goal may only select a bounded step or no motion");
+        }
+      }
+      if (!has_hold || !(negative || positive) || choices.size() > 255)
+        return absl::InvalidArgumentError(
+            "An operator goal requires a hold and a bounded step, with at most 255 choices");
+      if (question.operator_goal().directional_tracking() &&
+          (!negative || !positive || question.operator_goal().allow_measured_targets() ||
+           (!simulation_only && !question.tracking().has_horizontal_focal_length_widths())))
+        return absl::InvalidArgumentError(
+            "Directional tracking requires both directions, no named targets and calibrated "
+            "hardware camera geometry");
+    }
+  }
+  return absl::OkStatus();
+}
+
+absl::Status ValidateTrackingEndpoints(const Robot& robot,
+                                       const ai::models::SingleModel& model,
+                                       const std::string& joint) {
+  const auto& inputs = model.node().subscriptions();
+  if (inputs.size() != 2 || inputs[0].topic().empty() || inputs[1].topic().empty() ||
+      inputs[0].ros2_data_type() != ros2::data_type::UINT8_MULTI_ARRAY ||
+      inputs[1].ros2_data_type() != ros2::data_type::UINT8_MULTI_ARRAY)
+    return absl::InvalidArgumentError("Tracking requires camera and encoder packet inputs");
+  const robot::action::SingleAction* pan = nullptr;
+  for (const auto& action : robot.actions().single_actions()) {
+    if (!action.has_actuator() || action.actuator().actuator_name() != joint) continue;
+    if (pan) return absl::InvalidArgumentError("Ambiguous tracking actuator: " + joint);
+    pan = &action;
+  }
+  if (!pan || pan->node().node_type() != ros2::node::BOARD_PUBSUB ||
+      !pan->actuator().sts3215_config().hold_position_on_enable() ||
+      pan->node().subscriptions_size() != 1)
+    return absl::InvalidArgumentError("Tracking requires a board actuator with position hold: " +
+                                      joint);
+  const auto& command = pan->node().subscriptions(0);
+  ABSL_ASSIGN_OR_RETURN(auto field, ros2_utils::ParseActionTypeFromTopic(command.topic()));
+  if (field != "position" || command.ros2_data_type() != ros2::data_type::FLOAT32)
+    return absl::InvalidArgumentError("Tracking requires a FLOAT32 position command: " + joint);
+
+  auto topic = [](const std::string& name) {
+    return !name.empty() && name.front() == '/' ? name : "/" + name;
+  };
+  const auto feedback = topic(inputs[1].topic());
+  if (topic(inputs[0].topic()) == feedback)
+    return absl::InvalidArgumentError("Tracking requires distinct camera and encoder topics");
+  int matches = 0;
+  for (const auto& sensor : robot.perceptions().single_perceptions()) {
+    for (const auto& output : sensor.node().publishers()) {
+      if (topic(output.topic()) != feedback) continue;
+      const auto& encoder = sensor.sts3215_encoder_config();
+      if (!output.observation_packet() || !sensor.has_sts3215_encoder_config() ||
+          sensor.node().node_type() != ros2::node::BOARD_PUBSUB ||
+          sensor.node().id() != pan->node().id() ||
+          encoder.board_name() != pan->actuator().board_name() ||
+          encoder.channel() != pan->actuator().channel())
+        return absl::InvalidArgumentError(
+            "Tracking encoder must share the actuator board and channel: " + feedback);
+      ++matches;
+    }
+  }
+  if (matches != 1)
+    return absl::InvalidArgumentError("Tracking requires exactly one encoder publisher: " +
+                                      feedback);
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 absl::Status ValidateConfig(const config::Config& config) {
   if (!config::General::Ros2LogMode_IsValid(config.general().ros2_log_mode()))
     return absl::InvalidArgumentError("Unknown general.ros2_log_mode");
   ABSL_RETURN_IF_ERROR(joshua::ValidateRobotClockConfig(config.general().robot_clock()));
+  const bool simulation_only =
+      config.general().operation_mode() == General::MODE_SIMULATION && !config.has_robot();
+  if (config.ai().has_motor_policy())
+    ABSL_RETURN_IF_ERROR(ValidateMotorPolicy(config.ai().motor_policy(), simulation_only));
+  for (const auto& model : config.ai().models().single_models()) {
+    if ((model.model_type() == ai::models::DECISIONS) != model.has_decisions_config())
+      return absl::InvalidArgumentError("DECISIONS requires a matching decisions_config");
+    if (!model.has_decisions_config()) continue;
+    const auto& settings = model.decisions_config();
+    if (settings.model() != "gpt-6-luna")
+      return absl::InvalidArgumentError("decisions_config.model must be gpt-6-luna");
+    if (!settings.has_min_confidence() || !std::isfinite(settings.min_confidence()) ||
+        settings.min_confidence() < 0 || settings.min_confidence() > 1)
+      return absl::InvalidArgumentError("decisions_config.min_confidence must be in [0,1]");
+    if (settings.has_jpeg_quality() &&
+        (settings.jpeg_quality() < 1 || settings.jpeg_quality() > 100))
+      return absl::InvalidArgumentError("decisions_config.jpeg_quality must be in [1,100]");
+    if (settings.has_min_route_confidence() &&
+        (!std::isfinite(settings.min_route_confidence()) || settings.min_route_confidence() < 0 ||
+         settings.min_route_confidence() > 1))
+      return absl::InvalidArgumentError("decisions_config.min_route_confidence must be in [0,1]");
+    if (!settings.max_receipt_age_ms() || !settings.deadline_ms() || settings.max_attempts() < 1 ||
+        settings.max_attempts() > 3)
+      return absl::InvalidArgumentError(
+          "Decisions requires positive age and deadline, and 1..3 attempts");
+    ABSL_RETURN_IF_ERROR(ValidateMotorPolicy(settings.policy(), simulation_only));
+    for (const auto& question : settings.policy().questions()) {
+      if (question.has_operator_goal() && config.has_robot() &&
+          config.general().operation_mode() == General::MODE_TEST)
+        ABSL_RETURN_IF_ERROR(
+            ValidateTrackingEndpoints(config.robot(), model, question.joint_name()));
+      if (question.choices_size() < 2 || question.choices_size() > 255)
+        return absl::InvalidArgumentError("A Decisions question requires 2..255 choices");
+      static const RE2 non_whitespace(R"([^\p{Z}\x09-\x0D\x1C-\x1F\x{85}])");
+      for (const auto& choice : question.choices()) {
+        if (!RE2::PartialMatch(choice.label(), non_whitespace))
+          return absl::InvalidArgumentError("A Decisions choice requires a nonblank label");
+      }
+    }
+  }
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
   for (const auto& board : robot.boards()) {
@@ -483,6 +705,28 @@ absl::Status ValidateConfig(const config::Config& config) {
           "Legacy am243_config is retired; endpoint fields belong in comm.ethercat_config");
   }
   for (const auto& action : robot.actions().single_actions()) {
+    const auto& actuator = action.actuator();
+    const auto& sts = actuator.sts3215_config();
+    if (sts.hold_position_on_enable()) {
+      ABSL_ASSIGN_OR_RETURN(
+          auto channel,
+          robot::board::ResolveChannelConfig(
+              robot.boards(), actuator.actuator_name(), actuator.board_name(), actuator.channel()));
+      if (action.action_type() != robot::action::ACTUATOR ||
+          actuator.motor_type() != robot::action::MOTOR_STS3215 ||
+          channel.board->board_type() != robot::board::FEETECH_BUS ||
+          channel.channel->drive() != robot::board::SERVO_BUS_UART ||
+          !channel.channel->has_servo_bus() ||
+          (sts.servo_id() && sts.servo_id() != channel.channel->servo_bus().servo_id()))
+        return absl::InvalidArgumentError(
+            "Position hold requires a matching Feetech STS3215 channel");
+      if (!(0 <= actuator.operational_lower_limit() &&
+            actuator.operational_lower_limit() < actuator.operational_upper_limit() &&
+            actuator.operational_upper_limit() <= 4095) ||
+          !sts.move_speed() || sts.move_speed() > 32767)
+        return absl::InvalidArgumentError(
+            "STS3215 position hold requires single-turn limits and positive speed");
+    }
     if (action.node().node_type() == ros2::node::BOARD_PUBSUB &&
         (!action.has_actuator() || action.action_type() != robot::action::ACTUATOR ||
          (action.actuator().motor_type() != robot::action::MOTOR_STS3215 &&

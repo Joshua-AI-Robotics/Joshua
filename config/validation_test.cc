@@ -5,6 +5,8 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
+#include <string>
 
 #include "google/protobuf/text_format.h"
 #include "gtest/gtest.h"
@@ -42,6 +44,295 @@ config::Config MakeConfig() {
       )pb",
       &robot));
   return config;
+}
+
+TEST(ValidationTest, StsPositionHoldRequiresBoundedSpeedLimitsAndMatchingChannel) {
+  auto config = MakeConfig();
+  config.mutable_robot()->clear_perceptions();
+  auto* action = config.mutable_robot()->mutable_actions()->add_single_actions();
+  action->set_action_type(robot::action::ACTUATOR);
+  action->mutable_node()->set_node_type(ros2::node::ACTUATOR_SUBSCRIBER);
+  auto* actuator = action->mutable_actuator();
+  actuator->set_motor_type(robot::action::MOTOR_STS3215);
+  actuator->set_board_name("bus");
+  actuator->set_channel(1);
+  actuator->set_operational_upper_limit(4095);
+  auto* sts = actuator->mutable_sts3215_config();
+  sts->set_hold_position_on_enable(true);
+  sts->set_move_speed(100);
+  ASSERT_TRUE(ValidateConfig(config).ok()) << ValidateConfig(config);
+  for (auto speed : {0, 32768}) {
+    sts->set_move_speed(speed);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+  }
+  sts->set_move_speed(100);
+  sts->set_servo_id(2);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  sts->set_servo_id(1);
+  actuator->set_operational_upper_limit(4096);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  sts->set_hold_position_on_enable(false);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+}
+
+TEST(ValidationTest, ValidatesMotorPolicyBindingsAndLimits) {
+  Config config;
+  auto* policy = config.mutable_ai()->mutable_motor_policy();
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        requirements {
+          version: 1
+          evidence { name: "instruction" kind: TEXT }
+          joints { name: "wrist" mode: ABSOLUTE_POSITION unit: RADIANS minimum: 0 maximum: 1 }
+        }
+        questions {
+          id: "pose"
+          prompt: "Which pose?"
+          inputs: "instruction"
+          joint_name: "wrist"
+          choices { label: "low" position: 0 }
+          choices { label: "high" position: 1 }
+          choices {
+            label: "rest"
+            no_command {}
+          }
+        }
+      )pb",
+      policy));
+  ASSERT_TRUE(ValidateConfig(config).ok()) << ValidateConfig(config);
+  using Policy = ai::inference::MotorPolicy;
+  auto invalid = [&](const auto& change) {
+    Config candidate = config;
+    change(*candidate.mutable_ai()->mutable_motor_policy());
+    EXPECT_EQ(ValidateConfig(candidate).code(), absl::StatusCode::kInvalidArgument);
+  };
+  invalid([](Policy& p) { p.mutable_requirements()->set_version(2); });
+  invalid([](Policy& p) { p.clear_questions(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_evidence(0)->clear_name(); });
+  invalid(
+      [](Policy& p) { *p.mutable_requirements()->add_evidence() = p.requirements().evidence(0); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_evidence(0)->clear_kind(); });
+  invalid([](Policy& p) {
+    p.mutable_requirements()->mutable_evidence(0)->set_kind(
+        static_cast<Policy::Evidence::Kind>(99));
+  });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_name(); });
+  invalid([](Policy& p) { *p.mutable_requirements()->add_joints() = p.requirements().joints(0); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_mode(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_unit(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_minimum(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_maximum(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->set_minimum(1); });
+  invalid([](Policy& p) {
+    p.mutable_requirements()->mutable_joints(0)->set_maximum(
+        std::numeric_limits<double>::infinity());
+  });
+  invalid([](Policy& p) { p.mutable_questions(0)->clear_id(); });
+  invalid([](Policy& p) { *p.add_questions() = p.questions(0); });
+  invalid([](Policy& p) { p.mutable_questions(0)->clear_prompt(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->set_joint_name("missing"); });
+  invalid([](Policy& p) { p.mutable_questions(0)->clear_inputs(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->add_inputs("missing"); });
+  invalid([](Policy& p) { p.mutable_questions(0)->add_inputs("instruction"); });
+  invalid([](Policy& p) { p.mutable_questions(0)->clear_choices(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->clear_label(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->set_label("rest"); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->clear_position(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->set_position(-0.01); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->set_position(1.01); });
+  invalid([](Policy& p) {
+    p.mutable_questions(0)->mutable_choices(0)->set_position_delta(
+        std::numeric_limits<double>::quiet_NaN());
+  });
+}
+
+TEST(ValidationTest, ValidatesOperatorGoalActions) {
+  Config config;
+  auto* policy = config.mutable_ai()->mutable_motor_policy();
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        requirements {
+          version: 1
+          evidence { name: "goal" kind: JSON }
+          evidence { name: "frame" kind: RGB8 }
+          joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -1 maximum: 1 }
+        }
+        questions {
+          id: "locate"
+          operator_goal {}
+          tracking { max_sample_skew_ms: 20 max_displacement_rad: 0.1 }
+          inputs: "goal"
+          inputs: "frame"
+          joint_name: "pan"
+          choices { label: "pan_left" position_delta: -0.1 }
+          choices { label: "pan_right" position_delta: 0.1 }
+          choices {
+            label: "hold"
+            no_command {}
+          }
+          choices {
+            label: "finished"
+            no_command {}
+          }
+          choices {
+            label: "ask_operator"
+            no_command {}
+          }
+        }
+      )pb",
+      policy));
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  auto invalid = [&](auto change) {
+    Config candidate = config;
+    change(*candidate.mutable_ai()->mutable_motor_policy());
+    EXPECT_FALSE(ValidateConfig(candidate).ok());
+  };
+  invalid([](auto& p) { p.mutable_questions(0)->clear_tracking(); });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_inputs()->RemoveLast(); });
+  invalid([](auto& p) {
+    p.mutable_requirements()->mutable_evidence(0)->set_kind(
+        ai::inference::MotorPolicy::Evidence::TEXT);
+  });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position(0); });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position_delta(0); });
+  auto* question = policy->mutable_questions(0);
+  question->mutable_operator_goal()->set_directional_tracking(true);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  question->mutable_tracking()->set_horizontal_focal_length_widths(1.08);
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  invalid([](auto& p) {
+    p.mutable_questions(0)->mutable_operator_goal()->set_allow_measured_targets(true);
+  });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position_delta(0.1); });
+  invalid([](auto& p) {
+    auto* question = p.mutable_questions(0);
+    question->clear_choices();
+    auto* step = question->add_choices();
+    step->set_label("step");
+    step->set_position_delta(0.1);
+  });
+}
+
+TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
+  Config config;
+  auto* model = config.mutable_ai()->mutable_models()->add_single_models();
+  model->set_model_type(ai::models::DECISIONS);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  auto* settings = model->mutable_decisions_config();
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        model: "gpt-6-luna"
+        min_confidence: 0
+        deadline_ms: 1
+        max_receipt_age_ms: 1
+        max_attempts: 1
+        policy {
+          requirements {
+            version: 1
+            evidence { name: "part" kind: TEXT }
+            joints { name: "hinge" mode: ABSOLUTE_POSITION unit: RADIANS minimum: 0 maximum: 1 }
+          }
+          questions {
+            id: "pose"
+            prompt: "Move?"
+            inputs: "part"
+            joint_name: "hinge"
+            choices {
+              label: "hold"
+              no_command {}
+            }
+            choices { label: "move" position: 1 }
+          }
+        }
+      )pb",
+      settings));
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  auto* limits = settings->mutable_policy()->mutable_questions(0)->mutable_tracking();
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  limits->set_max_sample_skew_ms(10);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  config.mutable_general()->set_operation_mode(General::MODE_SIMULATION);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  config.mutable_robot();
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  config.clear_robot();
+  limits->set_max_displacement_rad(std::numeric_limits<double>::infinity());
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  limits->set_max_displacement_rad(-0.1);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  config.mutable_general()->set_operation_mode(General::MODE_INFERENCE);
+  limits->set_max_displacement_rad(0);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  for (double invalid_focal_length : {0.,
+                                      -1.,
+                                      std::numeric_limits<double>::infinity(),
+                                      std::numeric_limits<double>::quiet_NaN()}) {
+    limits->set_horizontal_focal_length_widths(invalid_focal_length);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+  }
+  limits->set_horizontal_focal_length_widths(1.08);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  auto* calibration = limits->mutable_calibration();
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  calibration->set_native_unit("ticks");
+  calibration->set_zero(2048);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  calibration->set_radians_per_unit(-0.001);
+  settings->set_min_route_confidence(0);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  settings->set_min_route_confidence(1);
+  settings->set_min_confidence(1);
+  settings->set_max_attempts(3);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  auto invalid = [&](auto change) {
+    Config candidate = config;
+    change(*candidate.mutable_ai()
+                ->mutable_models()
+                ->mutable_single_models(0)
+                ->mutable_decisions_config());
+    EXPECT_FALSE(ValidateConfig(candidate).ok());
+  };
+  invalid([](auto& s) { s.set_jpeg_quality(0); });
+  invalid([](auto& s) { s.set_jpeg_quality(101); });
+  for (unsigned quality : {1u, 100u}) {
+    settings->set_jpeg_quality(quality);
+    EXPECT_TRUE(ValidateConfig(config).ok());
+  }
+  invalid([](auto& s) { s.set_min_route_confidence(-0.1); });
+  invalid([](auto& s) { s.set_min_route_confidence(1.1); });
+  invalid([](auto& s) { s.set_min_route_confidence(std::numeric_limits<double>::quiet_NaN()); });
+  invalid([](auto& s) { s.clear_min_confidence(); });
+  invalid([](auto& s) { s.set_min_confidence(-0.1); });
+  invalid([](auto& s) { s.set_min_confidence(1.1); });
+  invalid([](auto& s) { s.set_min_confidence(std::numeric_limits<double>::quiet_NaN()); });
+  invalid([](auto& s) { s.clear_model(); });
+  invalid([](auto& s) { s.clear_deadline_ms(); });
+  invalid([](auto& s) { s.clear_max_receipt_age_ms(); });
+  invalid([](auto& s) { s.clear_max_attempts(); });
+  invalid([](auto& s) { s.set_max_attempts(4); });
+  invalid([](auto& s) { s.clear_policy(); });
+  invalid(
+      [](auto& s) { s.mutable_policy()->mutable_questions(0)->mutable_choices()->RemoveLast(); });
+  for (const std::string blank : {" \t", "\u00a0\u3000"}) {
+    invalid([&](auto& s) {
+      s.mutable_policy()->mutable_questions(0)->mutable_choices(0)->set_label(blank);
+    });
+  }
+  auto* question = settings->mutable_policy()->mutable_questions(0);
+  question->mutable_choices(0)->set_label("\u3000\u5de6");
+  for (int i = question->choices_size(); i < 255; ++i) {
+    auto* choice = question->add_choices();
+    choice->set_label(std::to_string(i));
+    choice->mutable_no_command();
+  }
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  invalid([](auto& s) {
+    auto* extra = s.mutable_policy()->mutable_questions(0)->add_choices();
+    extra->set_label("extra");
+    extra->mutable_no_command();
+  });
+  model->set_model_type(ai::models::RANDOM_NOISE);
+  EXPECT_FALSE(ValidateConfig(config).ok());
 }
 
 TEST(ValidationTest, ResolvesBoardWithoutOpeningHardware) {
