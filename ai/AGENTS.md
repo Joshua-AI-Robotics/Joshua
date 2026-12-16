@@ -10,16 +10,17 @@ Use [the adapter guide](models/AGENTS.md) for registration.
 
 ## Architecture contract
 
-Inference adapters own model-specific loading and observation handling. The
-shared host/registry owns model discovery and dispatch; add adapters through the
-existing manifest/spec interface instead of model switches in the shared host.
-Use ROS topics and existing recording interfaces for data flow. Training/demo
-recording remains separate from runtime inference and hardware ownership.
+- A policy adapter owns its weights or client, model-specific preprocessing,
+  prediction and output conversion. The [policy runtime](inference/runtime.py)
+  owns startup, validation, action scheduling and shutdown.
+- The ROS host or the skill connects the runtime to existing ROS interfaces.
+  Keep device ownership in the robot stack and recording in the data pipeline.
 
-Keep model-specific dependencies on that model's adapter target and lockfiles.
-Shared host/registry targets use shared dependencies only. Both Bazel imports
-and runtime venv locks must cover the adapter's imports. Never move robot setup
-or device ownership into a model adapter.
+Use the existing registry, manifest and spec to select policies. The protobuf
+preset remains authoritative for robot setup.
+
+Keep provider dependencies on that provider's targets and locks. Shared code
+must work without a model SDK, checkpoint or chat server.
 
 ## Adding a model
 
@@ -65,8 +66,8 @@ or device ownership into a model adapter.
    ] + model_requirement("my_model", "torch")  # model-specific only
    ```
 
-   Keep deps on the model's `adapter` target only — not on shared `host` or
-   `registry`.
+   Keep model dependencies on the provider targets that use them, including
+   the adapter and its client.
 
 6. **Aggregate** — in `ai/models/BUILD`:
    - add `//ai/models/<model>:adapter` to `sources`
@@ -105,8 +106,8 @@ the engine never imports model-specific libraries directly.
 
 | Package | Role |
 | --- | --- |
-| [`inference/`](inference/) | Inference engine: ROS host, launcher, per-model venvs |
-| [`models/`](models/) | Model plug-ins: adapters, config protos, manifests, locks |
+| [`inference/`](inference/) | Policy runtime, ROS host and launcher |
+| [`models/`](models/) | Policy adapters, config protos, manifests and locks |
 | [`proto/`](proto/) | Shared catalog (`ModelType`, `SingleModel`) |
 
 **Related docs**
@@ -117,49 +118,26 @@ the engine never imports model-specific libraries directly.
 
 ## Inference architecture
 
-```
-config preset (.pbtxt)
-       │
-       ▼
-ros2/inference.py  ──▶  inference_launcher
-       │                    reads config → ModelType
-       │                    loads model.textproto manifest
-       │                    ensure_model_env → os.execve
-       ▼
-host_main  ──▶  InferenceHost (rclpy Node)
-       │           decode ROS → Observation
-       │           registry.create_adapter() → InferenceAdapter
-       │           publish ActionCommand → ROS
-       ▼
-ai/models/<model>/adapter.py   (ROS-free plug-in, in model venv)
+```text
+Policy execution
+  Protobuf preset → registry → policy adapter
+                                    ↕
+  ROS host or skill → samples → PolicyRuntime → checked actions → sink
 ```
 
-**Engine vs plug-in**
-
-- **Engine** (`ai/inference/`) owns ROS (pub/sub, QoS, decoding, scheduling).
-  You do not edit it to add a model.
-- **Plug-in** (`ai/models/<model>/`) owns model logic in a **dedicated venv**.
-  Adapters receive `Observation` and return `ActionCommand`; they never
-  import `rclpy`.
-
-**Registry** (`ai/models/registry.py`) is manifest-driven: it loads
-`ai/models/<model>/model.textproto` and imports the adapter entrypoint on
-demand. You do not edit `registry.py` when adding a model.
-
----
+The [registry](models/registry.py) imports the entrypoint from the selected
+model's manifest. The ROS launcher prepares the model environment and starts
+`InferenceHost`. SmolVLA and RandomNoise use scalar publishers. A skill
+binds named samples and commands explicitly. Both paths use the [runtime contract](inference/AGENTS.md).
 
 ## Per-model dependencies
 
-Every model runs in its own venv. The launcher always re-execs into a cached
-environment built from **two layers**:
+The ROS inference launcher re-execs into a cached model environment with
+two layers. Standalone Bazel tools use their declared dependencies.
 
 </details>
 
 ---
-
-## Adding a model
-
-Follow the model registration and verification procedure in [AGENTS.md](AGENTS.md#adding-a-model).
 
 ## Bazel vs runtime deps
 
