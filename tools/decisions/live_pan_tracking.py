@@ -215,17 +215,24 @@ class LivePanBridge(LivePanTracking):
         self._hold = True
         return None
 
+    def _enabled_feedback(self, now):
+        sample = self.latest
+        age_ns = self.settings.max_receipt_age_ms * 1_000_000
+        if sample is None or not 0 <= now - sample.received_monotonic_ns < age_ns:
+            raise RuntimeError("Pan feedback invalid while enabled")
+        return sample
+
     async def _confirm_position(self, result, tick):
         enabled_ns = self.now()
         self.rows[result.request_id.sequence]["enabled_ns"] = enabled_ns
         while self._request is not None and self._request.id == result.request_id:
+            now = self.now()
             remaining = (
-                min(result.expires_monotonic_ns, enabled_ns + self._idle_ns)
-                - self.now()
+                min(result.expires_monotonic_ns, enabled_ns + self._idle_ns) - now
             )
-            if remaining <= 0 or self.latest is None:
+            if remaining <= 0:
                 return False
-            if self.latest.received_monotonic_ns > enabled_ns:
+            if self._enabled_feedback(now).received_monotonic_ns > enabled_ns:
                 return self._motion_tick(result) == tick
             self._feedback.clear()
             try:
@@ -297,12 +304,7 @@ class LivePanBridge(LivePanTracking):
             while revision == self.goal_revision and segment == self.segment:
                 self._feedback.clear()
                 now = self.now()
-                sample = self.latest
-                if (
-                    sample is None
-                    or not 0 <= now - sample.received_monotonic_ns < age_ns
-                ):
-                    raise RuntimeError("Pan feedback invalid while enabled")
+                sample = self._enabled_feedback(now)
                 self._check_arrival(row)
                 moving = row["motor_status"] == "moving"
                 if (self.single_step and not moving) or (self._hold and moving):
@@ -346,14 +348,15 @@ class LivePanBridge(LivePanTracking):
         revision = row["goal_revision"]
         row["motor_status"] = "rejected"
         segment = self.segment
-        armed = failed = False
+        release = None
         try:
             tick = self._motion_tick(result)
             if tick is None or revision != self.goal_revision:
                 return
             self._hold = False
-            armed = True
+            release = self.motor.stop
             await self.motor.enable()
+            release = self.motor.disable
             if (
                 not await self._confirm_position(result, tick)
                 or revision != self.goal_revision
@@ -364,14 +367,14 @@ class LivePanBridge(LivePanTracking):
             self._publish(event, tick)
             await self._track(row, segment)
         except Exception:
-            failed = True
+            if release is not None:
+                release = self.motor.stop
             if row["motor_status"] == "rejected":
                 row["motor_status"] = "failed"
             raise
         finally:
             try:
-                if armed:
-                    release = self.motor.stop if failed else self.motor.disable
+                if release is not None:
                     stop = asyncio.create_task(release())
                     try:
                         await asyncio.shield(stop)

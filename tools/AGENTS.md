@@ -229,8 +229,11 @@ The bridge sends no synthetic keepalive. A hold during motion, single-step
 completion, cancellation, goal change or sensor gap releases torque.
 A camera or encoder gap also invalidates pending work and cached samples.
 
-Invalid feedback, stalled travel or an arrival timeout triggers a latched
-stop. The arrival budget is 920 ms or nominal travel time plus 250 ms,
+Cancelling a pending enable requests a latched stop because the service
+request may still execute. After enable succeeds, routine cancellation uses
+disable. Invalid feedback during confirmation or travel, stalled travel and
+arrival timeouts trigger a latched stop. The arrival budget is 920 ms or
+nominal travel time plus 250 ms,
 whichever is longer, bounded by the same 80% lease deadline. Movement
 must show progress within 920 ms. Motion deadlines and the 600 ms ROS
 service waits use local monotonic elapsed time so they remain bounded when
