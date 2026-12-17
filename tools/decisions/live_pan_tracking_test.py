@@ -220,7 +220,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.submit.call_args.args[0].measured.id.sequence, 2)
 
     @asynccontextmanager
-    async def tracking_frame(self, motor, choice, tick):
+    async def tracking_frame(self, motor, choice, tick, *, error=None):
         tracker = LivePanBridge(self.config, self.trace, motor)
         clock = ReplayClock()
         tracker.now = lambda: clock.now
@@ -274,9 +274,62 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(tracker.receive_frame(frame))
                 yield tracker, clock, position, frame
             finally:
-                task.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await task
+                if error is None:
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                else:
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        await asyncio.wait_for(task, 2)
+
+    async def test_cancel_pending_enable_latches_stop(self):
+        entered = asyncio.Event()
+
+        async def enable():
+            entered.set()
+            await asyncio.Future()
+
+        motor = Mock(enable=enable, disable=AsyncMock(), stop=AsyncMock())
+        async with self.tracking_frame(motor, "pan_left", 2048):
+            await asyncio.wait_for(entered.wait(), 2)
+        motor.stop.assert_awaited_once()
+        motor.disable.assert_not_awaited()
+        motor.publish.assert_not_called()
+
+    async def test_cancel_after_acknowledged_enable_uses_normal_disable(self):
+        enabled = asyncio.Event()
+        motor = Mock(
+            enable=AsyncMock(side_effect=enabled.set),
+            disable=AsyncMock(),
+            stop=AsyncMock(),
+        )
+        async with self.tracking_frame(motor, "pan_left", 2048):
+            await asyncio.wait_for(enabled.wait(), 2)
+        motor.disable.assert_awaited_once()
+        motor.stop.assert_not_awaited()
+        motor.publish.assert_not_called()
+
+    async def test_invalid_feedback_during_confirmation_latches_stop(self):
+        enabled = asyncio.Event()
+        motor = Mock(
+            enable=AsyncMock(side_effect=enabled.set),
+            disable=AsyncMock(),
+            stop=AsyncMock(),
+        )
+        async with self.tracking_frame(
+            motor, "pan_left", 2048, error="Pan feedback invalid while enabled"
+        ) as state:
+            tracker, clock, position, _ = state
+            await asyncio.wait_for(enabled.wait(), 2)
+            clock.advance(tracker.now() + 1_000_000)
+            position.sample_metadata.sequence += 1
+            position.sample_metadata.host_receipt_steady_ns = tracker.now()
+            position.sample_metadata.measurement_valid = False
+            tracker.position(position)
+        motor.stop.assert_awaited_once()
+        motor.disable.assert_not_awaited()
+        motor.publish.assert_not_called()
+        self.assertEqual(tracker.rows[1]["motor_status"], "failed")
 
     async def test_pan_continues_past_previous_demo_endpoints(self):
         for choice, origin, target in (
