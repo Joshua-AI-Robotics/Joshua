@@ -70,10 +70,12 @@ jobs:
             service: test-u22
             shell: joshua-u22
             python: "3.10"
+            ubuntu_mirror: ""
           - os: u24
             service: test-u24
             shell: joshua-u24
             python: "3.12"
+            ubuntu_mirror: http://mirrors.edge.kernel.org/ubuntu/
 
     steps:
       - name: Checkout
@@ -99,11 +101,9 @@ jobs:
           df -h
 
       - name: Build Docker image
-        # Avoid archive.ubuntu.com/security.ubuntu.com DNS and mirror outages.
-        # Package signatures are still checked against Ubuntu's archive keyring.
         run: >-
           docker compose build
-          --build-arg UBUNTU_AMD64_MIRROR=http://mirrors.edge.kernel.org/ubuntu/
+          --build-arg UBUNTU_AMD64_MIRROR=${{ matrix.ubuntu_mirror }}
           ${{ matrix.service }}
 
       # Regression check for the non-interactive ROS bug: task commands must
