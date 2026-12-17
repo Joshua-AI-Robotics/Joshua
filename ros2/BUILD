@@ -1,5 +1,5 @@
 # System ROS2 rules (using system-installed ROS2 libraries)
-load("@rules_python//python:defs.bzl", "py_library")
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
 load("//:requirements.bzl", "requirement")
 load("//:system_ros2_rules.bzl", "ros2_cpp_binary", "ros2_cpp_library", "ros2_cpp_test", "ros2_py_binary")
 
@@ -49,7 +49,7 @@ py_library(
         "//ros2/proto:trajectory_py_proto",
         "//ros2/utils:ros_python_paths_py",
         # rclpy is provided by the selected Docker image's ROS2 installation.
-    ] + requirement("protobuf") + requirement("PyYAML"),
+    ] + requirement("numpy") + requirement("protobuf") + requirement("PyYAML"),
 )
 
 py_library(
@@ -464,4 +464,11 @@ ros2_cpp_test(
         "@ros2_deps//:cpp_std_srvs",
         "@ros2_deps//:rclcpp",
     ],
+)
+
+py_test(
+    name = "trajectory_startup_test",
+    srcs = ["trajectory_startup_test.py"],
+    data = [":trajectory_publisher"],
+    tags = ["local"],
 )

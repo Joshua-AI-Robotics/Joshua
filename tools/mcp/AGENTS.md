@@ -1,467 +1,279 @@
 # MCP adapters
 
-Follow the repository [AGENTS.md](../../AGENTS.md) and
-[coding guidelines](../../AGENTS.md#coding-guidelines). This file owns the rules and architecture
-contract for `tools/mcp/`; child directories inherit it unless they add local rules.
+Follow the root [instructions](../../AGENTS.md) and
+[coding guidelines](../../AGENTS.md#coding-guidelines). These directory rules
+also apply to children unless they add more-specific guidance.
 
 ## Architecture contract
 
-This directory owns bounded stdio adapters and read-only observation readers.
-C++ parsing/`ValidateConfig` owns config acceptance; factory tables own software
-discovery; curated model support and historical test records remain distinct.
-NodeManager owns runtime processes and snapshot publication. MCP consumes those
-contracts through thin adapters and never initializes drivers, commands devices,
-launches/stops a robot, or turns missing/stale observations into permission to move.
+MCP owns bounded stdio adapters and passive readers. C++ parsing/`ValidateConfig`
+owns config acceptance, factory tables own implementation discovery, and
+NodeManager owns runtime processes and snapshots. Keep curated hardware support
+and historical test evidence distinct from software discovery and live state.
+MCP must not initialize drivers, command devices, launch/stop robots, or interpret
+missing/stale observations as permission to move.
 
-Keep tool-selected paths confined to the configured root. Tool arguments cannot
-choose helper executables or metadata sources. Preserve bounded input/output,
-helper deadlines, cancellation/reaping, and one-helper admission behavior.
-Runtime snapshots preserve source identity, receipt freshness, and provenance
-limitations. Do not equate process readiness, protocol acknowledgment, historical
-hardware evidence, or publication timestamps with current physical readiness.
+Confine requested paths to the configured root; requests cannot select helpers
+or metadata sources. Preserve input/output bounds, deadlines, one-helper admission,
+cancellation and reaping. Preserve source identity, clocks and provenance limits;
+process presence, acknowledgments, history and publication time do not prove
+physical readiness.
 
 ## Verification
 
-Use the existing SDK stdio, helper-process, path-confinement, observation, and
-catalog tests in [BUILD](BUILD). Exercise malformed/oversized data, cancellation,
-missing/stale sources, and independent model/test-history failures. Run the
-changed `//tools/mcp:..._test` targets in both Docker test stacks. Follow the
-AGENTS.md for setup smoke checks; do not launch an operator's robot to test an adapter.
-
-## Read-only inspection MCP tools
+Run affected [BUILD](BUILD) tests in both Docker stacks. Cover SDK stdio,
+path confinement, malformed/oversized reports, cancellation, stale/missing sources,
+and independent catalog/history failures. New readers must verify their own
+payload and lifecycle obligations. Do not launch an operator's robot for adapter
+tests; synthetic evidence does not establish hardware behavior.
 
 ## Local preparation and launch
 
-Start with `./scripts/joshua_mcp.sh setup` for guided preparation and AI IDE
-registration. See [MCP setup](../../docs/MCP_SETUP.md) for prerequisites, generic
-client settings and recovery. The commands below remain useful for development.
+Use `./scripts/joshua_mcp.sh setup` for preparation and client registration;
+see [MCP setup](../../docs/MCP_SETUP.md) for prerequisites and recovery.
+For iteration: `prepare`, `check`, then client stdio command `serve`; use `doctor`
+for diagnostics. `--stack u24` selects Jazzy instead of Humble. The launcher defaults
+`--config-root` to `config/config_preset`; direct server startup defaults to cwd.
+After source changes, prepare again and reconnect. Connection never builds or
+installs dependencies. Prepared artifacts pin the image and local Docker daemon;
+default serving needs no GPU, host ROS/Bazel, devices or robot launch.
 
-Run `./scripts/joshua_mcp.sh prepare`, then `./scripts/joshua_mcp.sh check`
-from the repository root. Use the absolute path to `scripts/joshua_mcp.sh` with
-argument `serve` as a stdio client command. `--stack u24` selects Jazzy;
-`--config-root /absolute/workspace/config` selects the actual configuration
-directory to inspect. The default is this checkout's `config/config_preset`.
+Direct startup requires `--validator`; `--inspector` enables the ten default
+read-only tools. Without inspector/observations, validation-only startup remains
+available. Executables and the opened config-root descriptor are pinned at startup;
+renaming/replacing its pathname does not redirect queries. Build the validator,
+inspector and server in Docker with the root stack/config/Python flags.
 
-This CPU-only launcher retains complete artifacts and pins their image and
-local Docker daemon. It needs no GPU, host ROS/Bazel, hardware mounts or robot
-launch. Client connection never compiles or installs dependencies. Use `doctor`
-for diagnostics; after source changes, prepare again and reconnect the client.
-The manual Bazel commands below remain available for development.
+`validate_config(config_path)`, `list_devices(config_path)` and
+`describe_device(config_path, device_id)` inspect multiple candidates per session.
+Paths are relative POSIX UTF-8, at most 4096 bytes, with no empty, `.` or `..`
+components, NUL or symlinks. Preserve the accepted reference in reports. Nofollow
+lookup does not sandbox hard links, mounts, root relocation or concurrent writes.
+The C++ parser/validator remain authoritative: malformed protobuf yields a bounded
+one-based parser location; an empty config retains its valid result. Completed
+invalid configs have `isError=false`; missing input and adapter failures are errors.
 
-`config_validation_server` exposes ten read-only tools over stdio when started
-with `--inspector`. `list_supported_components()` discovers factory-owned build
-metadata without a config. `list_supported_hardware(kind=None, usb_id=None, query=None)`
-searches curated model support metadata. `list_hardware_test_records(hardware_id=None)`
-retrieves separate historical test runs. Neither requires a candidate config.
-`validate_config(config_path)`,
-`list_devices(config_path)` and `describe_device(config_path, device_id)` inspect
-candidate protobuf files beneath an operator-selected root. One session can
-inspect several candidates. For example:
-
-```json
-{"config_path":"so100/teleoperate.pbtxt"}
-```
-
-Build in the checkout on Ubuntu 22/Humble:
-
-```sh
-docker compose -f docker-compose.yml -f docker-compose.cpu.yml run --rm -T joshua-u22 bazel build --config=u22 --config=x86-base --@rules_python//python/config_settings:python_version=3.10 //config:joshua_validate_config //config:joshua_inspect_config //tools/mcp:config_validation_server
-```
-
-Set the MCP client's command to `docker`, working directory to this checkout,
-and arguments equivalent to:
-
-```sh
-compose -f docker-compose.yml -f docker-compose.cpu.yml run --rm -T -e ENABLE_MOCK_SERIAL_PORTS=false joshua-u22 /workspace/bazel-bin/tools/mcp/config_validation_server --validator /workspace/bazel-bin/config/joshua_validate_config --inspector /workspace/bazel-bin/config/joshua_inspect_config --config-root /workspace/config/config_preset
-```
-
-`--validator` is required. The executable paths cannot be overridden by a tool
-call. Starting without `--inspector` and `--observation-dir` preserves the
-validation-only one-tool interface.
-`--config-root` is optional and defaults to the server's startup working
-directory. The server opens and pins the root directory at startup, so renaming
-or replacing its original pathname does not redirect subsequent calls. The
-server need not find any particular config until that config is requested.
-Use `joshua-u24`, `u24`, and Python `3.12` for the Jazzy stack.
-
-`config_path` is exactly one UTF-8 string of at most 4096 bytes. It must be a
-relative POSIX path with nonempty components, no `.` or `..`, and no NUL.
-Requests cannot select the validator or root. The helper rejects symlinks in
-any requested component, even when they point back inside the root. Missing or
-inaccessible files return bounded input errors; malformed protobuf returns a
-completed validation result with a bounded, one-based parser location. The
-public report keeps the exact accepted relative reference.
-
-The root tree is operator managed. Descriptor-relative nofollow lookup confines
-request traversal; it is not a sandbox against hard links, mount changes,
-operator-controlled directory relocation, or concurrent writes to an already
-opened file. The C++ parser and `ValidateConfig` remain the authorities. The
-tool does not launch Joshua, initialize ROS, open devices declared by a config,
-or certify implementation support or hardware readiness. An empty config
-retains the current validator's valid result.
-
-The adapter permits one helper at a time, caps each stdout and stderr pipe at
-64 KiB, and enforces a ten-second helper deadline including process creation
-and file access. It kills and reaps ordinary local children on failure,
-cancellation, and shutdown. If cleanup cannot finish within its two-second
-budget, the service refuses further validation with `UNAVAILABLE` and an
-operator restart instruction; an ordinary overlapping request receives
-`RESOURCE_EXHAUSTED`. A completed invalid config is a tool result
-(`isError=false`); missing input, adapter errors, timeouts, and output failures
-are errors. The tests exercise the actual SDK stdio exchange in both ROS stacks.
+Allow one helper, 64 KiB each for stdout/stderr, and ten seconds including spawn
+and file access. Failure/cancellation/shutdown kills and reaps ordinary local
+children within two seconds. Failed cleanup poisons the service until restart
+(`UNAVAILABLE`); overlapping requests return `RESOURCE_EXHAUSTED`.
 
 ## Catalog and device reports
 
-`query_hardware_catalog(view="history", hardware_id="ti-lp-am243", limit=20)`
-reads complete inline tests from the [device catalog](../../docs/hardware_catalog/AGENTS.md).
-The default view is bounded device summaries; `view="history"` returns tests with
-embedded setups, criteria, results, evidence and attribution. Optional filters are
-`hardware_id`, `kind`, `query`, `result` (history only), and `validated_by` (history
-only). Continue with `next_cursor` and the same filters. A large entry returns an
-explicit size error; its complete device source remains available.
+Each device has one authoritative JSON file in the
+[device catalog](../../docs/hardware_catalog/AGENTS.md), with tests inline.
+`query_hardware_catalog` defaults to bounded summaries; `view="history"` returns
+complete setups, criteria, results, evidence and attribution. Filters are
+`hardware_id`, `kind`, `query`, plus history-only `result`/`validated_by`.
+Continue `next_cursor` with identical filters; oversized entries fail explicitly.
 
-Each device/board has one authoritative JSON file. Add a device by adding that
-file; append tests in that same file. No separate metadata or generated pages need
-updating. The original two APIs below preserve their v1 camera compatibility views
-by projecting from the same device files at query time.
+Compatibility APIs project the same sources:
+`list_supported_hardware(kind=None, usb_id=None, query=None)` returns model
+metadata without measurements; `list_hardware_test_records(hardware_id=None)`
+returns historical runs, defaulting to legacy camera runs. Model and history scopes
+remain `hardware_catalog` and `hardware_test_history`. Stable hardware IDs connect
+models and multiple runs; tests neither copy model metadata nor change support
+claims. Unknown IDs/no matches return empty lists; broken references are `DATA_LOSS`.
+See [supported hardware](../../docs/SUPPORTED_HARDWARE.md) and
+[test history](../../docs/TESTED_HARDWARE.md).
 
-`list_supported_hardware` reads the bundled
-[device catalog](../../docs/hardware_catalog/), linked from
-the [supported hardware guide](../../docs/SUPPORTED_HARDWARE.md). It requires no selected config root, factory enumeration, or runtime
-observations. Call with `{}` for all models,
-`{"kind":"camera","query":"XWF-1080P"}` for the
-Sunplus camera, or `{"query":"SPCA2281"}` for an alias search.
-`usb_id` is a case-insensitive, exact USB VID:PID match for records containing
-that identifier; the Sunplus record uses model and aliases instead.
-`query` is a case-insensitive substring of model, manufacturer, aliases, record
-ID, driver, or identifier values. `kind` is an exact match. Filters combine
-with AND. Omit unused filters; nulls and unknown arguments are rejected.
-No match is an OK report with an empty `hardware` list. Model results use the
-`hardware_catalog` scope and include a stable hardware ID, aliases, driver,
-example preset, and intended support scope. No measurements are embedded in
-model entries. Absence does not prove incompatibility with an existing driver.
+`kind` and hardware ID match exactly; USB VID:PID matches exactly ignoring case.
+`query` matches substrings ignoring case across model, manufacturer, aliases, ID,
+driver and identifiers. Filters combine with AND; omit unused fields, reject nulls
+and unknown arguments. No selected config, device scan or runtime is required.
+Missing metadata is `UNAVAILABLE`, malformed data `DATA_LOSS`, oversized reports
+`RESOURCE_EXHAUSTED`. Limits: 64 KiB/128 entries per v1 report, 256 KiB per device,
+32 MiB total. Shared-source validation means malformed history can block model
+queries. Absence does not prove incompatibility; metadata proves no live readiness.
 
-`list_hardware_test_records` derives separate query results from
-[device validation history](../../docs/hardware_catalog/), rendered as the
-[test history guide](../../docs/TESTED_HARDWARE.md). Call with `{}` for legacy camera runs
-or `{"hardware_id":"sunplus-spca2281-xwf-1080p"}` for the model's history.
-`hardware_id` is an exact match. Results use the `hardware_test_history` scope,
-with a `records` list containing run IDs, hardware references, dates,
-Joshua commits, environments, evidence paths, measurements, and limitations.
-Unknown IDs and models without tests return an empty list. Multiple runs can
-reference one model; model metadata is not copied into individual runs. A new
-test does not automatically add a model or change its intended support scope.
-Broken model references produce `DATA_LOSS` rather than an apparent test result.
+`list_supported_components()` enumerates fixed factory tables without calling
+creators/drivers. `installed`, `test_only`, `demo_only`, `unimplemented`, and
+transport requirements describe software selection, not qualified combinations.
+`MOCK` is test-only; retired TI-demo/standalone EtherCAT entries stay absent.
+JoshuaWire EtherCAT exposes paired message/cyclic transport with endpoint/timing
+requirements.
 
-Both operations read metadata only and do not scan devices or establish current
-connectivity, readiness, or compatibility of every revision. Encoded v1 reports
-are bounded to 64 KiB and 128 entries. The shared device loader admits at most
-256 KiB per device and 32 MiB overall. Oversized reports return
-`RESOURCE_EXHAUSTED`, malformed data returns `DATA_LOSS`, and missing data returns
-`UNAVAILABLE`. Default projections validate the same device sources, so malformed
-history can also prevent model discovery. Requests cannot select metadata paths.
-The software catalog below and existing validation/inspection report schemas
-retain their meanings.
-
-Factory implementation metadata comes from the same fixed C++ tables used to construct boards,
-transports, motors and sensors. Enumeration calls no creator or driver.
-`installed`, `test_only`, `demo_only` and `unimplemented` describe software
-selection, with transport configuration requirements attached to each entry.
-They do not certify a particular combination or physical hardware. `MOCK` is
-only C++ test infrastructure. The retired TI-demo motor and standalone EtherCAT
-cyclic transport are not listed; JoshuaWire EtherCAT exposes paired message and
-cyclic transport with explicit endpoint and timing requirements.
-
-Device identities are `board:<name>`, `actuator:<name>` or `sensor:<name>`.
-Inventory includes at most 128 entries with identities of at most 512 UTF-8
-bytes and reports the omitted count. A description searches the complete
-candidate and rejects an absent or ambiguous identity. Reports include declared
-configuration, topics, references and limits, with compatibility and hardware
-readiness explicitly unverified. Helper output and each MCP text report are
-capped at 64 KiB, including Unicode escaping; a larger report returns
-`RESOURCE_EXHAUSTED`. The session remains usable for subsequent requests.
+Device IDs are `board:<name>`, `actuator:<name>`, `sensor:<name>` (512 UTF-8 bytes
+maximum). Inventory returns at most 128 entries plus omitted count; descriptions
+search the complete candidate and reject missing/ambiguous IDs. Reports retain
+config, topics, references and limits without asserting compatibility/readiness.
+Helper output and MCP text are capped at 64 KiB including Unicode escaping;
+oversize errors leave the session usable. Existing report schemas retain meaning.
 
 ## Typed observation contract
 
-[observation_source.py](observation_source.py) implements the standalone,
-stdlib-only ABC and validated metadata records. The configured image adapter
-implements this contract; the ABC itself adds no MCP tool. Existing setup and runtime-observation tools retain their schemas.
+[observation_source.py](observation_source.py) defines a stdlib-only ABC and frozen
+metadata records; it adds no MCP tool or lifecycle engine. Camera implements this
+contract; audio and composed position readers remain unimplemented.
 
 ### Reader interface
 
-`ObservationSource[T]` has exactly three abstract methods:
+`ObservationSource[T]` requires `describe() -> SourceDescriptor` (cached, valid
+after close, no discovery/device access), `async read_latest() -> ObservationResult[T]`
+(non-destructive, bounded latest sample or explicit unavailability), and
+`async aclose() -> None` (idempotent, concurrent-safe reader/query cleanup).
 
-| Method | Adapter obligation |
-|---|---|
-| `describe() -> SourceDescriptor` | Return stable cached metadata, including after close, without discovery or device access. |
-| `async read_latest() -> ObservationResult[T]` | Non-destructively return the latest bounded sample or explicit unavailability; repeated reads can return the same sample. |
-| `async aclose() -> None` | Idempotently release reader resources and source-owned queries; concurrent calls are safe. |
-
-Close cancels source-owned query work. Reads still pending when closure wins return
-`UNAVAILABLE/CLOSED`; subsequent reads stay closed. An already completed read is
-not retroactively changed. Cancellation of a caller's read task propagates after
-query cleanup; closing a source must not cancel consumer-owned tasks.
-
-**The ABC implements no lifecycle engine.** Concrete adapters enforce deadlines,
-concurrency, payload validation and byte bounds, source binding, clock
-comparability, freshness, and cleanup. A subclass that merely implements the
-three method names has not proved those obligations. Reusable transport/codec
-helpers can be composed outside the base when real adapters need them.
-
-Bind policy at reader creation; requests cannot create unlimited helpers or
-subscriptions. Configured IDs select operator-enabled readers, excluding arbitrary
-model-selected ROS topics, paths or endpoints. One device can expose multiple
-sources, such as image and audio.
+If close wins, pending/subsequent reads return `UNAVAILABLE/CLOSED`; completed
+reads remain unchanged. Caller cancellation propagates after query cleanup;
+source closure must not cancel consumer-owned tasks. Adapters enforce deadlines,
+concurrency, validation, byte bounds, binding, clocks and freshness themselves.
+Bind policy at creation: configured IDs select enabled readers, not arbitrary
+model-selected topics/paths/endpoints or unlimited subscriptions/helpers.
+A device may expose multiple sources; share helpers outside the ABC only when needed.
 
 ### Metadata and results
 
-Four frozen records describe the contract:
-
-| Record | Fields and meaning |
+| Record | Contract |
 |---|---|
-| `ObservationLimits` | Positive finite `read_timeout_seconds` and `freshness_seconds`; positive integer `max_payload_bytes` and `max_in_flight_reads`. Defaults: 10 seconds, 3 seconds, 64 KiB and one read. |
-| `SourceDescriptor` | Required `source_id`, `kind`, `schema_name`; optional `encoding`, `units`, `reference`; default limits. References configured identity without copying wiring or calibration. |
-| `ObservationTime` | Integer `nanoseconds` and optional `clock_id`. Signed source time, including zero, is valid; `None` means unknown clock origin. |
-| `ObservationResult[T]` | Required source ID and `Availability`; optional typed payload, receipt/source times, runtime instance, sequence, diagnostic and `UnavailableReason`. |
+| `ObservationLimits` | Positive finite timeout/freshness, positive integer bytes/in-flight reads; defaults 10 s, 3 s, 64 KiB, one read. Adapters enforce these policies. |
+| `SourceDescriptor` | Required source ID, kind, schema; optional encoding, units, reference; default limits. Reference configured identity without duplicating wiring/calibration. |
+| `ObservationTime` | Integer nanoseconds, optional clock ID; signed/zero source times are valid, unknown origin is `None`. |
+| `ObservationResult[T]` | Source ID, availability; optional payload, receipt/source times, runtime instance, sequence, diagnostic and unavailable reason. |
 
-`FRESH` and `STALE` require a payload and a receipt time with a known clock ID;
-they prohibit an unavailable reason. `UNAVAILABLE` requires no payload, a
-nonempty human diagnostic and one stable reason: `NO_DATA`, `BUSY`, `TIMEOUT`,
-`CLOSED`, `INVALID_DATA` or `BACKEND_ERROR`. These codes describe outcomes;
-they do not promise that retry is safe. Callers never need to parse diagnostics
-to identify the outcome.
+`FRESH`/`STALE` require payload and receipt time with known clock ID, without an
+unavailable reason. `UNAVAILABLE` requires no payload, a nonempty diagnostic and
+one reason: `NO_DATA`, `BUSY`, `TIMEOUT`, `CLOSED`, `INVALID_DATA`, `BACKEND_ERROR`.
+Reasons need no diagnostic parsing and do not imply retry safety.
 
-Constructors enforce these metadata invariants, exact integer types (excluding
-bool), and optional nonnegative sequence numbers. Text is UTF-8 without NUL,
-at most 512 bytes per field; diagnostics allow 4096 bytes and can be empty for
-available results. Optional text uses `None` when unknown; supplied identity,
-format and clock text must be nonempty. The limits are policies for adapters to
-enforce, not universal media defaults or automatic runtime bounds.
+Constructors reject bool-as-integer, negative sequences, NUL and invalid UTF-8.
+Text is bounded to 512 bytes, diagnostics to 4096; available diagnostics may be
+empty. Optional unknown text is `None`; supplied identity/format/clock text is
+nonempty. Rereads preserve sample identity, sequence and receipt/source times;
+unknown sequence/runtime identity remains `None`.
 
-A reread preserves backend sample identity, sequence and receipt/source timestamps.
-Unknown sequence or runtime identity stays `None`. Receipt freshness does not
-establish acquisition freshness. Clock comparisons require a known comparable
-origin, including boot/time namespace where applicable; the generic layer never
-subtracts unrelated timestamps. A nonempty clock label alone verifies no
-synchronization.
-
-`Generic[T]` is a static payload contract, not runtime validation. Adapters
-validate actual payload type, representation size, units and source binding.
-Frozen records do not deep-freeze arbitrary payloads: supply immutable payloads
-or independent owned copies. ROS adapters must preserve verified
-domain/node/publisher association before reporting data; required but unverifiable
-association makes a source unavailable. Such association is not physical hardware
-authentication. Transport-specific provenance records remain deferred.
+Receipt freshness is not acquisition freshness. Compare clocks only with verified
+common origins, including boot/time namespace; labels alone prove no synchronization.
+`Generic[T]` is static typing, not payload validation. Adapters validate type,
+size, units and binding, and provide immutable payloads or independent copies.
+Required but unverifiable ROS domain/node/publisher association makes configured
+sources unavailable; association does not authenticate hardware.
 
 ### Usage with a fake
 
-Constructing metadata needs only the descriptor's three identifying fields.
-An available sample additionally needs its payload and original known receipt
-time. This example uses an invented clock and opens no device:
-
-```python
-from dataclasses import dataclass
-
-from tools.mcp.observation_source import (
-    Availability, ObservationResult, ObservationTime, SourceDescriptor,
-)
-
-@dataclass(frozen=True)
-class Reading:
-    value: float
-
-descriptor = SourceDescriptor("sensor:example", "numeric", "example.numeric/v1")
-sample = ObservationResult(
-    source_id=descriptor.source_id,
-    availability=Availability.FRESH,
-    payload=Reading(2.5),
-    receipt_time=ObservationTime(1_000_000_000, "fake-boot:fake-namespace:monotonic"),
-)
-```
-
-A caller uses the same methods for either payload kind. The following uses the
-[test-only cooperative fake](observation_source_test.py), not a
-production adapter. The fixture supplies its known immutable sample metadata.
-
-```python
-import asyncio
-
-from tools.mcp.observation_source import Availability, ObservationSource
-from tools.mcp.observation_source_test import FakeObservationSource, NumericReading
-
-async def inspect(source: ObservationSource[NumericReading]) -> None:
-    try:
-        print(source.describe())
-        first = await source.read_latest()
-        second = await source.read_latest()  # Can repeat the same sample identity.
-        if second.availability is Availability.UNAVAILABLE:
-            print(second.unavailable_reason, second.diagnostic)
-        else:
-            print(first.sample_sequence, second.sample_sequence, second.payload)
-    finally:
-        await source.aclose()
-
-asyncio.run(inspect(FakeObservationSource(NumericReading(2.5), lambda: 1_000_000_000)))
-```
-
-[observation_source_test.py](observation_source_test.py) verifies metadata,
-incomplete-ABC rejection, and SDK/ROS-free imports. Its cooperative fake covers
-sample identity, freshness, errors, overlap, deadline cleanup, caller cancellation,
-concurrent close, and read-after-close. Those tests establish the fake's behavior;
-new adapters must independently verify their lifecycle and payload obligations.
-The configured camera reader is implemented separately; audio and composed
-position readers remain unimplemented.
+Use [observation_source_test.py](observation_source_test.py) for examples and the
+cooperative fake. Tests cover metadata/ABC validation, SDK/ROS-free imports,
+identity, freshness, errors, overlap, deadlines, cancellation, concurrent close
+and read-after-close. They establish the fake's behavior, not a new adapter's
+lifecycle or payload correctness.
 
 ## Optional runtime observations
 
 `get_runtime_status()`, `get_recent_logs(cursor=None, limit=50, min_level="WARN")`
-and `get_feedback(sensor_id)` read an operator-selected private snapshot
-directory. Without `--observation-dir`, these tools report `UNAVAILABLE`.
-The launcher and NodeManager own runtime processes; adapter `aclose()` only
-closes observation descriptors. MCP never launches, stops or commands a robot.
+and `get_feedback(sensor_id)` consume a private snapshot directory. Without
+`--observation-dir`, return `UNAVAILABLE`; closing MCP only closes reader resources.
+For an authorized runtime, use a UID-owned `0700` local directory and launcher
+`--observation_dir=<directory>`. Optional `--observe_sensor=<name>` selects one
+POSITION_PUBLISHER with exactly one JOINT_STATE topic and no competing configured
+publisher. Validate settings and exclusive directory lease before launching children.
+Simulation observation is unsupported; real presets require root hardware approval.
 
-For an operator-authorized runtime, create a directory owned by its UID with
-mode `0700` on an ordinary local filesystem, then add `--observation_dir=<directory>` to the normal launcher
-arguments. Optionally select one configured POSITION encoder with
-`--observe_sensor=<sensor_name>`. It must use POSITION_PUBLISHER with exactly
-one JOINT_STATE publisher topic and no other configured publisher on that
-topic. Observation settings and the exclusive directory lease are checked
-before children launch. Simulation observation is currently unsupported.
-Starting a real preset requires the current hardware confirmation in
-[AGENTS.md](../../AGENTS.md).
+MCP must see the same directory, UID, Linux boot and time namespace. Match container
+UIDs explicitly; default root runtime containers cannot use a host-owned private
+directory. Reject non-private paths, symlinks, special files, multiple hard links
+and snapshots over 64 KiB. Atomic snapshots carry CLOCK_BOOTTIME, runtime instance
+and sequence. Freshness defaults to three seconds; older snapshots remain `stale`.
+Publication follows roughly one-second process monitoring with bounded ROS spin,
+without hard-realtime filesystem/DDS guarantees. Config provenance identifies the
+launcher's loaded config; children may reload its path with different contents.
 
-Start MCP separately with `--observation-dir <directory>` pointing at that same
-directory in the same Linux boot and time namespace. Container mounts must
-preserve the directory and UID. Default Compose containers run as root; create
-the shared directory from that same container UID or explicitly match the
-runtime and reader UIDs. A host-owned `0700` directory will not work with the
-default root container. Files and directories must be private; symlinks,
-special files, multiple hard links and snapshots larger than 64 KiB are rejected.
-Atomic snapshots use CLOCK_BOOTTIME, a runtime instance ID and a sequence.
-`--freshness-seconds` defaults to 3; old snapshots remain visible as `stale`.
-Publication follows the roughly one-second process-monitoring cadence with a
-bounded ROS spin budget; filesystem and DDS work have no hard realtime
-guarantee.
-The config provenance is the launcher's loaded config; children can reload its
-path, so no identical-content claim is made.
+Status includes process facts, retained exits and observation failures. Logs are
+bounded partial `/rosout` history for configured logger names, with
+`runtime_association_unverified`. Instance/sequence cursors report gaps, reset on
+restart and reject future sequences. Discard invalid source stamps/severities;
+count retention/size evictions, and advance filtering without skipping matching pages.
 
-Status reports process facts, retained exits and observation failures. ROS logs
-are bounded partial `/rosout` history for configured logger names; those names
-do not prove runtime provenance (`runtime_association_unverified`). Cursors
-include instance and sequence, report retention gaps, reset on a new instance
-and reject future sequence numbers. Invalid source timestamps/severities are
-discarded; drop counts also include retention and encoded-size evictions.
-Filtering advances across examined records
-without skipping a later matching page.
+Feedback requires the sole expected graph publisher and received-message GID to
+match; missing/wrong/multiple/changed publishers invalidate cached data. Preserve
+source stamps and receipt age. Position is radians relative to device zero and
+may measure a leader; it proves neither acquisition freshness, controlled-actuator
+position, accuracy, connectivity, readiness nor completion. Hardware declarations
+remain in protobuf; use subsystem/[firmware](../../firmware/AGENTS.md) guidance for
+wiring/calibration. MCP adds no commissioning, config writing or motion capability.
 
-Feedback requires the sole expected graph publisher and the actual message's
-publisher GID to match. Missing, wrong, multiple or changed publishers invalidate
-the cached sample. Measurements preserve source stamps and receipt age;
-publication time does not establish acquisition freshness. Position is radians
-relative to device zero and may measure a leader sensor. It does not establish
-controlled-actuator position, tool accuracy, connectivity, readiness or task
-completion. Missing observations are not permission to move.
-
-Use protobuf presets for hardware declarations and the relevant subsystem and
-[firmware](../../firmware/AGENTS.md) guides for wiring, firmware versions,
-calibration and limits. New hardware requires implementation and verification;
-configuration writing, motion, commissioning, and general task execution are
-not capabilities of this read-only adapter.
-
-The isolated pip locks are regenerated inside the matching Docker images with
-an ephemeral venv and `pip==25.2 pip-tools==7.5.2`:
-
-```sh
-python3 -m venv /tmp/mcp-lock-env
-/tmp/mcp-lock-env/bin/python -m pip install pip==25.2 pip-tools==7.5.2
-/tmp/mcp-lock-env/bin/pip-compile --allow-unsafe --output-file=tools/mcp/requirements.lock tools/mcp/requirements.in
-```
-
-Use `requirements_3.12.lock` for the Python 3.12 run. Root and model lockfiles
-are independent of this tool.
+Regenerate isolated MCP locks inside the matching Docker image using an ephemeral
+venv with `pip==25.2`, `pip-tools==7.5.2` and `pip-compile --allow-unsafe` on
+`tools/mcp/requirements.in`. Output `requirements.lock` for Python 3.10 or
+`requirements_3.12.lock` for 3.12; root/model locks remain independent.
 
 ## Optional configured camera image
 
-Build `//tools/mcp:image_observer` alongside the MCP/inspection targets above.
-The existing ten tools remain the default; opting in adds
-`get_camera_image(camera_id)`. The launcher and configured ROS node remain the
-only owners of camera execution. MCP owns a passive native ROS 2 subscription,
-one bounded sample and its JPEG presentation. No launcher, node, driver or
-private camera manifest is added for MCP.
+Build `//tools/mcp:image_observer`; opt-in adds `get_camera_image(camera_id)` to
+the ten defaults. The configured runtime owns acquisition; MCP owns a passive
+subscription, one sample and JPEG formatting. Use startup `--ros-config <relative-preset>`,
+`--image-observer <helper>` and `--camera-id sensor:<name>`. Standalone `serve` also
+requires `--runtime-container`; see [camera setup](../../docs/MCP_SETUP.md#optional-camera-images).
+The runtime must already be authorized/running with matching DDS domain, its own
+non-host network namespace and shareable IPC. MCP joins its namespaces without
+host networking, device mounts, driver changes or runtime startup.
 
-Start an operator-authorized camera runtime through its normal launcher, after
-reading the entire preset and confirming readiness under the
-[hardware rules](../../AGENTS.md#hardware-safety--read-this-first). Configure
-MCP separately with these startup arguments:
+The bounded protobuf loader resolves one configured IMAGE sensor and one IMAGE
+topic on its declared node; full validation remains `validate_config`. Shared
+nodes are allowed with distinct topics; normalized overlapping ownership is rejected.
+Requests select only the enabled camera ID. Reread config at query boundaries;
+changed mappings clear data and restart the passive helper. Require the sole
+expected graph endpoint and message publisher GID, recheck on query, and clear
+samples/refresh subscriptions on publisher changes. This associates a configured
+ROS endpoint, not authenticated hardware or a verified loaded preset:
+`runtime_instance` stays null and runtime/config association unknown.
 
-```sh
---ros-config example/publish_camera.pbtxt --image-observer /workspace/bazel-bin/tools/mcp/image_observer --camera-id sensor:webcam
-```
+Fresh reads return standard MCP `image/jpeg` plus metadata; stale reads return
+metadata only, unavailable/invalid/ambiguous sources no image. Clients display or
+interpret images; the tool performs no inference. Limits: one camera/helper/query,
+five-second read, two-second cleanup, 16 KiB metadata, 64 KiB stderr, RGB8/BGR8 up
+to 1920×1080/8 MiB with checked stride. JPEG preserves aspect, never upscales, and
+is at most 640×480, quality 80, 512 KiB; serialized MCP result at most 1 MiB.
+DDS allocation can precede validation. Failed cleanup blocks reads until restart.
 
-`--ros-config` is relative to the selected `--config-root`. The helper uses the
-existing bounded protobuf inspection loader to resolve a
-unique configured IMAGE sensor and exactly one IMAGE topic on its declared node.
-This confines and parses the candidate; full configuration validation remains
-the separate `validate_config` tool. The reader does not require a particular
-camera driver. Cameras may share a node when each owns a distinct IMAGE topic;
-overlapping configured IMAGE-topic ownership is rejected, including relative
-and absolute spellings of the same topic. Requests select only the enabled
-camera ID; they cannot choose arbitrary ROS topics, paths, devices or programs.
-The config is reread at query boundaries. Changed endpoint mappings invalidate
-cached data and restart the passive helper before a new sample can be returned.
+Receipt freshness uses comparable boot/time-namespace CLOCK_BOOTTIME (three seconds
+default). Rereads preserve receipt/header time and helper nonce/counter `sample_id`;
+`sample_sequence` is null, acquisition freshness unknown. Silence becomes stale;
+MCP does not restart/reconfigure the camera. Synthetic SDK tests cover JPEG,
+source/publisher changes, staleness and cleanup. The [C920 record](../../docs/hardware_tests/logitech_c920_mcp_2026-11-13.md)
+covers native ROS/SDK and runtime restart; USB unplug/replug, client rendering and
+fresh-host installation require separate evidence/authorization.
 
-ROS discovery must reach the already-running publisher in the same
-`ROS_DOMAIN_ID`; set that environment consistently at startup. The default
-CPU-only MCP launcher remains isolated, read-only and unprivileged and does not
-configure a ROS network connection. To opt in through the standalone launcher,
-prepare this revision, then add `--ros-config`, `--camera-id` and
-`--runtime-container` to `serve`; see [camera setup](../../docs/MCP_SETUP.md#optional-camera-images).
-The launcher selects the existing runtime's network/IPC namespaces and ROS
-settings while keeping devices with the runtime. ROS image observation requires
-this explicitly configured and tested DDS arrangement. A hardware-free Humble check
-verified separate read-only, unprivileged CPU containers using `--network container:<runtime>` and `--ipc container:<runtime>`
-with a shareable runtime IPC namespace. This is an explicit opt-in arrangement;
-MCP never enables host networking, exposes devices or starts the runtime.
+## Live ROS topic inspection
 
-Call `get_camera_image` with `{"camera_id":"sensor:webcam"}`. A fresh result
-contains one standard MCP `image/jpeg` block and bounded metadata. Stale results
-contain metadata only; missing, invalid or ambiguous sources contain no image.
-A compatible AI client displays or interprets the image; the tool does no
-inference. The helper checks the sole expected graph endpoint and the received
-message's publisher GID, then checks again on query. Publisher changes clear the
-sample and refresh the subscription. These checks associate the image with a
-configured ROS endpoint; they do not authenticate hardware or prove which preset
-the runtime loaded. `runtime_instance` stays null and runtime/config-loaded
-association remains unknown.
+After preparation, `serve --ros-inspection --runtime-container <running-container>`
+adds `list_ros_topics()`, `get_ros_topic_info(topic)` and
+`read_ros_topic_once(topic, timeout_seconds=3)`. It uses the camera path's pinned
+container/domain/localhost settings and namespace requirements, without camera or
+preset selection; both interfaces may coexist. Offline/validation-only defaults
+remain unchanged. Direct startup pins `--ros-inspector <helper>`; tool calls cannot
+choose helper, domain, config root or container.
 
-Limits: one camera/helper/query, a five-second read deadline and two-second
-cleanup budget, 16 KiB image metadata, 64 KiB helper stderr, and RGB8/BGR8 input
-up to 1920×1080 and 8 MiB with checked row stride. One sample is retained. JPEG
-is aspect preserving, never upscaled, at most 640×480, quality 80 and 512 KiB.
-The entire serialized MCP result is capped at 1 MiB. DDS may allocate before
-application validation, so accepted-data limits are not a strict process memory
-bound. Failed cleanup disables further reads until MCP restarts.
+`RosInspector` reuses `ValidationService` admission, ten-second deadline, 64 KiB
+pipes and two-second kill/drain/reap budget; failed cleanup blocks calls until
+restart. Only the child initializes native rclpy discovery/subscriptions and loads
+installed message types. No shell `ros2`, drivers, commands or runtime lifecycle.
+Listing observes one second and at most 256 topics; info admits 128 total endpoints
+with types, node/namespace, GID and QoS. Snapshots are bounded/non-atomic, not complete;
+unresolved endpoint names/namespaces are null. Require absolute native topic names
+of at most 256 characters, without substitutions or caller-selected Python imports.
 
-Receipt freshness uses comparable boot/time-namespace CLOCK_BOOTTIME time, with
-a three-second default. Rereads preserve original receipt time, ROS header time
-(`source_header_time`) and helper nonce/counter `sample_id`; ROS Image supplies
-no native sequence, so `sample_sequence` is null. Acquisition freshness stays
-unknown. Silence becomes stale; MCP never restarts or configures the camera.
+Reads allow 0.1–5 seconds for discovery/reception after ROS initialization, using
+depth-one, best-effort, volatile QoS; no retained history. Reject multiple types;
+uninstalled types return `UNIMPLEMENTED`. Generated fields become nested JSON,
+bytes base64, numeric arrays values, nonfinite floats explicit objects. Limits:
+60 KiB serialized message/helper report, 8192 values, 16 levels; oversize returns
+`RESOURCE_EXHAUSTED` without successful truncation. DDS/deserialization allocations
+can precede checks, so these are not strict process memory bounds.
 
-Synthetic ROS → helper → actual MCP SDK tests decode the JPEG and exercise
-source changes, publisher replacement, stale data and bounded cleanup. The
-[physical C920 record](../../docs/hardware_tests/logitech_c920_mcp_2026-11-13.md)
-verifies this native ROS boundary through the actual MCP SDK, including runtime
-stop/restart in the same session. Physical USB unplug/replug, AI IDE rendering
-and fresh-host installation remain separate acceptance checks requiring their
-own evidence and applicable operator confirmation.
+This unbound graph-debugging interface is not a configured `ObservationSource` or
+trusted feedback path. Exact sample publisher association, source timestamp,
+acquisition freshness, loaded configuration and hardware readiness remain unknown.
+Preserve endpoint GIDs as graph facts and headers as message fields; do not infer
+sample provenance. Receipt time is helper-local monotonic for elapsed-time bounds,
+not RobotTime or cross-process time. Camera source checks/JPEG remain unchanged.
+`ros_inspection_test` covers arguments/helper failures/cancellation;
+`ros_topic_inspector_test` covers native discovery, types, limits, short deadlines
+and SDK calls with synthetic publishers on both stacks.
 
 ## Integration boundary
 
-Before MCP exposes an operation, its implementing subsystem must define and test
-inputs, outputs, state transitions, cancellation, errors, observability, and limits.
-Adapters use that established interface, including ROS topics/services/actions
-where appropriate, rather than adding another runtime or opening hardware drivers.
-Joshua must continue to work through protobuf configuration and the normal launcher
-without MCP. Capability claims must match merged implementations and their recorded
-evidence; configured components do not imply a verified composed task.
+Expose an operation only after its owning subsystem defines/tests inputs, outputs,
+state transitions, cancellation, errors, observability and limits. Adapt established
+ROS topics/services/actions rather than adding a runtime or opening drivers.
+Joshua must work through protobuf and its normal launcher without MCP. Match
+capability claims to implemented behavior and evidence; configured components do
+not establish a verified composed task.

@@ -90,7 +90,7 @@ class RuntimeTest(unittest.TestCase):
                 code = 1
             else:
                 stage = Path(kwargs["env"]["JOSHUA_MCP_ARTIFACTS"])
-                for name in (*runtime.BINARIES, "tools/mcp/image_observer"):
+                for name in runtime.PREPARED_BINARIES:
                     if name.endswith("/image_observer") and self.missing_camera_helper:
                         continue
                     target = stage / name
@@ -253,6 +253,42 @@ class RuntimeTest(unittest.TestCase):
             any("start" in args or "exec" in args for args, _ in self.calls)
         )
 
+    def test_generic_ros_serve_needs_no_camera_selection(self):
+        self.prepare()
+        call = self.serve(ros_inspection=True, runtime_container="running-graph")
+        command, env = call.args[0], call.kwargs["env"]
+        self.assertIn("--ros-inspector", command)
+        self.assertEqual(
+            command[command.index("--ros-inspector") + 1],
+            "/opt/joshua-mcp/tools/mcp/ros_topic_inspector",
+        )
+        self.assertNotIn("--camera-id", command)
+        self.assertNotIn("--image-observer", command)
+        self.assertEqual(env["JOSHUA_MCP_ROS_DOMAIN_ID"], "42")
+        self.assertEqual(
+            env["JOSHUA_MCP_NETWORK_MODE"], "container:" + self.camera_runtime["Id"]
+        )
+
+    def test_ros_inspection_requires_explicit_runtime_before_docker_access(self):
+        self.prepare()
+        self.calls.clear()
+        with self.assertRaises(runtime.McpError):
+            self.runtime.serve(ros_inspection=True)
+        self.assertEqual(self.calls, [])
+
+    def test_camera_and_generic_ros_can_share_one_runtime_connection(self):
+        self.prepare()
+        self.calls.clear()
+        call = self.serve(
+            ros_inspection=True,
+            runtime_container="runtime",
+            ros_config="camera.pbtxt",
+            camera_id="sensor:webcam",
+        )
+        self.assertIn("--ros-inspector", call.args[0])
+        self.assertIn("--image-observer", call.args[0])
+        self.assertEqual(sum("container" in args for args, _ in self.calls), 1)
+
     def test_default_serve_does_not_join_runtime_or_inherit_namespace_options(self):
         self.prepare()
         self.runtime.environ.update(
@@ -370,6 +406,7 @@ class RuntimeTest(unittest.TestCase):
                 ros_config="camera.pbtxt",
                 camera_id="sensor:webcam",
                 runtime_container="runtime",
+                ros_inspection=False,
             )
         cleanup = [args[-1] for args, _ in self.calls if "rm" in args]
         self.assertTrue(cleanup)
@@ -772,6 +809,7 @@ class ProtocolInputTest(unittest.TestCase):
                 ros_config="camera.pbtxt",
                 camera_id="sensor:webcam",
                 runtime_container="runtime",
+                ros_inspection=False,
             )
         for command in ("check", "prepare", "doctor"):
             with self.subTest(command=command), mock.patch.object(
@@ -1181,7 +1219,7 @@ class PackagingTest(unittest.TestCase):
     def test_prepare_builds_and_retains_image_observer_with_its_runfiles(self):
         bazel = self.root / "bazel"
         binary_root = bazel / "bin"
-        for name in (*runtime.BINARIES, "tools/mcp/image_observer"):
+        for name in runtime.PREPARED_BINARIES:
             target = binary_root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("executable")
@@ -1205,6 +1243,10 @@ class PackagingTest(unittest.TestCase):
         ):
             self.assertEqual(packager.main(), 0)
         self.assertIn("//tools/mcp:image_observer", build.call_args.args[0])
+        self.assertIn("//tools/mcp:ros_topic_inspector", build.call_args.args[0])
+        self.assertEqual(
+            (output / "tools/mcp/ros_topic_inspector").read_text(), "executable"
+        )
         self.assertEqual(
             (output / "tools/mcp/image_observer").read_text(), "executable"
         )
