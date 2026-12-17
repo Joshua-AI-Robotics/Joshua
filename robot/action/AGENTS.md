@@ -17,6 +17,11 @@ explicit field presence, normalized/native/SI position meaning, invalid-command
 rejection before writes, and runtime errors. Shared field validation must not
 claim support for a driver-specific command combination.
 
+[ControlGate](interfaces/control_gate.h) owns ordinary disable and latched
+stop. Normal disable releases the actuator and preserves an existing
+interlock. Only explicit recovery can acknowledge a completed stop. See the
+[ROS control lifecycle](../../ros2/AGENTS.md#shared-control-lifecycle).
+
 ## Verification
 
 Use factory-backed mock channels and existing motor/factory tests. Check supported
