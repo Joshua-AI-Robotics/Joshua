@@ -88,13 +88,12 @@ class FeetechBusChannel : public BoardChannel {
     return feedback;
   }
 
-  absl::Status EnableAtPresentPosition(float lower, float upper) override {
+  absl::Status EnableAtPresentPosition(float lower, float upper, uint32_t move_speed) override {
     std::lock_guard lock(state_->bus_mutex);
     if (state_->feedback_uncertain)
       return absl::FailedPreconditionError(
           "Restart the Feetech session after uncertain feedback before position hold");
-    if (!(0 <= lower && lower < upper && upper <= 4095) || staged_move_speed_ == 0 ||
-        staged_move_speed_ > 32767)
+    if (!(0 <= lower && lower < upper && upper <= 4095) || move_speed == 0 || move_speed > 32767)
       return absl::InvalidArgumentError(
           "Position hold requires single-turn limits and positive speed");
     ABSL_ASSIGN_OR_RETURN(auto model, ReadForEnableLocked(feetech::kRegModelNumber, 2));
@@ -117,6 +116,7 @@ class FeetechBusChannel : public BoardChannel {
       return absl::FailedPreconditionError(
           "Position hold requires a disabled, stationary servo within limits");
 
+    staged_move_speed_ = static_cast<uint16_t>(move_speed);
     auto status = HoldPositionLocked(position);
     if (!status.ok()) {
       auto disabled = WriteTorqueEnableLocked(false);
@@ -266,12 +266,12 @@ absl::Status ValidateConfig(const robot::board::Board& config) {
                                                      channel.index(),
                                                      " must use the SERVO_BUS_UART drive."));
     }
-    if (!channel.has_servo_bus() || channel.servo_bus().servo_id() == 0) {
+    if (!feetech::IsValidServoId(channel.servo_bus().servo_id())) {
       return absl::InvalidArgumentError(absl::StrCat("FEETECH_BUS board '",
                                                      config.name(),
                                                      "' channel ",
                                                      channel.index(),
-                                                     " has no servo_bus.servo_id."));
+                                                     " requires servo_bus.servo_id in [1, 253]."));
     }
     if (!seen_servo_ids.insert(channel.servo_bus().servo_id()).second) {
       return absl::InvalidArgumentError(absl::StrCat("FEETECH_BUS board '",

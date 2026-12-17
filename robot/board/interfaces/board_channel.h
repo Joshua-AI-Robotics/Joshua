@@ -34,7 +34,7 @@ class BoardChannel {
   // torque target; a channel with no such register returns
   // UnimplementedError from it rather than reinterpreting it as on/off.
   virtual absl::Status Enable() = 0;
-  virtual absl::Status EnableAtPresentPosition(float minimum, float maximum) {
+  virtual absl::Status EnableAtPresentPosition(float minimum, float maximum, uint32_t move_speed) {
     return absl::UnimplementedError("Channel cannot enable at a verified position");
   }
   virtual absl::Status Disable() = 0;

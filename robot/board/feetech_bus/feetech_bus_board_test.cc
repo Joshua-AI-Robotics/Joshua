@@ -1,5 +1,6 @@
 #include "robot/board/feetech_bus/feetech_bus_board.h"
 
+#include <algorithm>
 #include <memory>
 
 #include "absl/status/status.h"
@@ -122,6 +123,24 @@ TEST_F(FeetechBusBoardTest, InitRejectsNonServoBusDrive) {
   FeetechBusBoard board;
 
   EXPECT_EQ(board.Init(config).code(), absl::StatusCode::kInvalidArgument);
+}
+
+TEST_F(FeetechBusBoardTest, RejectsInvalidServoIdsBeforeIdentifyingAnyChannel) {
+  auto config = MakeArmBusBoard();
+  auto* channel = config.add_channels();
+  channel->set_index(2);
+  channel->set_drive(robot::board::SERVO_BUS_UART);
+  for (auto id : {0u, 254u, 255u, 256u, 257u}) {
+    channel->mutable_servo_bus()->set_servo_id(id);
+    FeetechBusBoard board;
+    EXPECT_EQ(board.Init(config).code(), absl::StatusCode::kInvalidArgument) << id;
+    EXPECT_EQ(transport_->exchange_calls_, 0);
+  }
+  channel->mutable_servo_bus()->set_servo_id(253);
+  QueueIdentifyAcks(5);
+  QueueIdentifyAcks(253);
+  FeetechBusBoard board;
+  EXPECT_TRUE(board.Init(config).ok());
 }
 
 TEST_F(FeetechBusBoardTest, InitRejectsDuplicateServoId) {
@@ -261,6 +280,35 @@ TEST_F(FeetechBusBoardTest, InvalidReturnLevelFailsBeforeAnyWrites) {
   EXPECT_EQ(transport_->write_calls_, 0);
 }
 
+TEST_F(FeetechBusBoardTest, PositionHoldRestoresConfiguredSpeedAfterZeroSpeedAndDisable) {
+  QueueIdentifyAcks(5);
+  FeetechBusBoard board;
+  ASSERT_TRUE(board.Init(MakeArmBusBoard()).ok());
+  auto channel = board.OpenChannel(1).value();
+  ASSERT_TRUE(channel->SetTarget(TargetMode::kVelocity, 0).ok());
+  auto reply = [&](std::vector<uint8_t> data) {
+    transport_->QueueResponse(MakeStatusResponse(5, 0, data));
+  };
+  reply({});
+  ASSERT_TRUE(channel->Disable().ok());
+  reply({9, 3});
+  reply({0});
+  reply({0, 0, 255, 15});
+  reply({0});
+  reply({0, 8, 0, 0});
+  reply({});
+  reply({0, 8, 40, 0, 100, 0});
+  reply({0, 8, 0, 0});
+  reply({1});
+  ASSERT_TRUE(channel->EnableAtPresentPosition(1700, 2300, 100).ok());
+  const auto hold = feetech::BuildWritePacket(5, feetech::kRegGoalPosition, {0, 8, 40, 0, 100, 0});
+  EXPECT_EQ(std::count(transport_->written_.begin(), transport_->written_.end(), hold), 1);
+  reply({});
+  ASSERT_TRUE(channel->SetTarget(TargetMode::kPosition, 2049).ok());
+  EXPECT_EQ(transport_->last_written_,
+            feetech::BuildWritePacket(5, feetech::kRegGoalPosition, {1, 8, 40, 0, 100, 0}));
+}
+
 TEST_F(FeetechBusBoardTest, FailedFeedbackPreservesPollingButBlocksPositionHold) {
   QueueIdentifyAcks(5);
   FeetechBusBoard board;
@@ -272,7 +320,7 @@ TEST_F(FeetechBusBoardTest, FailedFeedbackPreservesPollingButBlocksPositionHold)
   transport_->QueueResponse(MakeStatusResponse(5, 0, {0x14, 0x07}));
   ASSERT_TRUE((*channel)->ReadFeedback().ok());
   const auto calls = transport_->written_.size();
-  EXPECT_EQ((*channel)->EnableAtPresentPosition(1700, 2300).code(),
+  EXPECT_EQ((*channel)->EnableAtPresentPosition(1700, 2300, 100).code(),
             absl::StatusCode::kFailedPrecondition);
   EXPECT_EQ(transport_->written_.size(), calls);
 }
@@ -285,7 +333,7 @@ TEST_F(FeetechBusBoardTest, FailedPositionHoldReadRetiresBusAndAllowsBestEffortS
   ASSERT_TRUE(channel.ok());
   ASSERT_TRUE((*channel)->SetTarget(TargetMode::kVelocity, 100).ok());
   transport_->QueueResponse(MakeStatusResponse(6, 0, {9, 3}));
-  EXPECT_FALSE((*channel)->EnableAtPresentPosition(1700, 2300).ok());
+  EXPECT_FALSE((*channel)->EnableAtPresentPosition(1700, 2300, 100).ok());
   const auto calls = transport_->written_.size();
   EXPECT_FALSE((*channel)->SetTarget(TargetMode::kPosition, 1820).ok());
   EXPECT_EQ(transport_->written_.size(), calls);

@@ -23,9 +23,11 @@ interlock. Only explicit recovery can acknowledge a completed stop. See the
 [ROS control lifecycle](../../ros2/AGENTS.md#shared-control-lifecycle).
 
 For STS3215, `hold_position_on_enable: true` requests a measured-position
-hold on explicit enable. The driver supplies its operational limits to the
-channel. This setting requires a Feetech bus, single-turn limits and positive
-configured speed. Omitting it retains the existing torque-register enable.
+hold on explicit enable. The driver supplies its operational limits and configured
+`move_speed` on each hold enable. The channel restores that speed under the bus
+lock, replacing any speed staged before disable. This setting requires a
+Feetech bus, single-turn limits and positive configured speed. Omitting it
+retains the existing torque-register enable.
 The [board contract](../board/AGENTS.md#feetech-write-recovery) describes
 the register checks and failure handling.
 

@@ -8,6 +8,10 @@
 
 namespace robot::board::feetech {
 
+constexpr bool IsValidServoId(uint32_t id) {
+  return id >= 1 && id <= 253;
+}
+
 // Feetech STS/SCS register map used by FeetechBusBoard. Addresses match the
 // public STS3215 memory map; unverified against real hardware on this
 // branch (no LP servo bus wired up here — same caveat as the AM243 port's

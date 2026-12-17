@@ -73,6 +73,19 @@ TEST(ValidationTest, StsPositionHoldRequiresBoundedSpeedLimitsAndMatchingChannel
   EXPECT_TRUE(ValidateConfig(config).ok());
 }
 
+TEST(ValidationTest, FeetechServoIdsMustFitAnIndividualWireAddress) {
+  auto config = MakeConfig();
+  auto* servo = config.mutable_robot()->mutable_boards(0)->mutable_channels(0)->mutable_servo_bus();
+  for (auto id : {1u, 253u}) {
+    servo->set_servo_id(id);
+    EXPECT_TRUE(ValidateConfig(config).ok()) << id;
+  }
+  for (auto id : {0u, 254u, 255u, 256u, 257u}) {
+    servo->set_servo_id(id);
+    EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument) << id;
+  }
+}
+
 TEST(ValidationTest, ResolvesBoardWithoutOpeningHardware) {
   EXPECT_TRUE(ValidateConfig(MakeConfig()).ok());
 }

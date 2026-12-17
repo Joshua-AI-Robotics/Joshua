@@ -39,6 +39,10 @@ Board identity is distinct from transport peripherals and actuator drive hardwar
 
 ## Feetech write recovery
 
+Feetech channels require a servo ID from 1 through 253. Zero is unset in
+Joshua. Both configuration validation and board initialization reject invalid
+IDs before converting them to a wire address.
+
 At identification, read each servo's status-return level (register 8). Level 1
 writes must consume and validate the acknowledgment before releasing the bus.
 Level 0 writes are send-only. Preserve the configured reply policy and never

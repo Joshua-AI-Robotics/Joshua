@@ -10,6 +10,7 @@
 
 #include "absl/strings/str_cat.h"
 #include "robot/board/factory/board_resolver.h"
+#include "robot/board/feetech_bus/feetech_protocol.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
 #include "robot/comm/factory/comm_config_validation.h"
 #include "robot/comm/serial/serial_config_validation.h"
@@ -467,6 +468,17 @@ absl::Status ValidateConfig(const config::Config& config) {
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
   for (const auto& board : robot.boards()) {
+    if (board.board_type() == robot::board::FEETECH_BUS) {
+      for (const auto& channel : board.channels()) {
+        if (!robot::board::feetech::IsValidServoId(channel.servo_bus().servo_id()))
+          return absl::InvalidArgumentError(
+              absl::StrCat("Feetech board '",
+                           board.name(),
+                           "' channel ",
+                           channel.index(),
+                           " requires servo_bus.servo_id in [1, 253]"));
+      }
+    }
     ABSL_RETURN_IF_ERROR(robot::board::ValidateWatchdogPolicy(board));
     if (board.has_joshua_wire_host_policy()) {
       if (board.comm().comm_type() != robot::comm::SERIAL ||
