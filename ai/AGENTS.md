@@ -135,10 +135,12 @@ Policy execution
 
 The [registry](models/registry.py) imports the entrypoint from the selected
 model's manifest. The ROS launcher prepares the model environment and starts
-`InferenceHost`. SmolVLA and RandomNoise use scalar publishers. A skill
-binds named samples and commands explicitly. Both paths use the [runtime contract](inference/AGENTS.md).
+`InferenceHost`. SmolVLA and RandomNoise use scalar publishers. The camera
+demo binds named samples and commands explicitly for live, simulation and
+replay runs. Both paths use the [runtime contract](inference/AGENTS.md).
 
-Agents are supplied by the calling application. An application can
+Agents are supplied by the calling application. For example, the chat router
+uses [DecisionsAgent](models/decisions/agent.py) by default. An application can
 supply another agent without changing policy registration. A new skill needs
 a source of observations, a command binding and a way to report progress.
 
