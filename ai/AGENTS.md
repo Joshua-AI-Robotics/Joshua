@@ -6,6 +6,15 @@ contract for `ai/`; child directories inherit it unless they add local rules.
 
 ## Architecture contract
 
+A policy can run on its own. An optional agent selects a capability and can
+propose a goal for a configured skill. Keep these responsibilities independent
+so one provider can plan a task while another predicts actions.
+
+- The [agent](inference/agent.py) receives offered routes, capabilities and
+  progress. The application decides which routes to expose and execute.
+- The [goal controller](inference/goals.py) manages one skill's lifetime,
+  goal admission, observations and cancellation. The skill tracks revisions
+  and binds the robot's configured evidence and command sink.
 - A policy adapter owns its weights or client, model-specific preprocessing,
   prediction and output conversion. The [policy runtime](inference/runtime.py)
   owns startup, validation, action scheduling and shutdown.
@@ -13,7 +22,8 @@ contract for `ai/`; child directories inherit it unless they add local rules.
   Keep device ownership in the robot stack and recording in the data pipeline.
 
 Use the existing registry, manifest and spec to select policies. The protobuf
-preset remains authoritative for robot setup.
+preset remains authoritative for robot setup. A chat goal can change the task
+within those capabilities. It cannot add joints, publishers or actions.
 
 Keep provider dependencies on that provider's targets and locks. Shared code
 must work without a model SDK, checkpoint or chat server.
@@ -67,7 +77,7 @@ must work without a model SDK, checkpoint or chat server.
    ```
 
    Keep model dependencies on the provider targets that use them, including
-   the adapter and its client.
+   the adapter, optional agent and their shared client.
 
 6. **Aggregate** — in `ai/models/BUILD`:
    - add `//ai/models/<model>:adapter` to `sources`
@@ -99,8 +109,8 @@ the engine never imports model-specific libraries directly.
 
 | Package | Role |
 | --- | --- |
-| [`inference/`](inference/) | Policy runtime, ROS host and launcher |
-| [`models/`](models/) | Policy adapters, config protos, manifests and locks |
+| [`inference/`](inference/) | Agent and goal contracts, policy runtime, ROS host and launcher |
+| [`models/`](models/) | Policy adapters, optional agents, config protos, manifests and locks |
 | [`proto/`](proto/) | Shared catalog (`ModelType`, `SingleModel`) |
 | [`train/`](train/) | Data collection (`DataStore`) — separate from inference |
 
@@ -113,6 +123,10 @@ the engine never imports model-specific libraries directly.
 ## Inference architecture
 
 ```text
+Goal selection (optional)
+  Agent → application → GoalController → skill
+  Agent ← application ← goal feedback ← skill
+
 Policy execution
   Protobuf preset → registry → policy adapter
                                     ↕
@@ -123,6 +137,10 @@ The [registry](models/registry.py) imports the entrypoint from the selected
 model's manifest. The ROS launcher prepares the model environment and starts
 `InferenceHost`. SmolVLA and RandomNoise use scalar publishers. A skill
 binds named samples and commands explicitly. Both paths use the [runtime contract](inference/AGENTS.md).
+
+Agents are supplied by the calling application. An application can
+supply another agent without changing policy registration. A new skill needs
+a source of observations, a command binding and a way to report progress.
 
 ## Per-model dependencies
 
