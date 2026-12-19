@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 
 from ros2.proto import ros2_data_type_pb2
 
@@ -45,3 +46,10 @@ def tracking_topics(model):
             "Expected distinct frame and joint packet subscriptions in the preset"
         )
     return bindings[0].topic, bindings[1].topic
+
+
+def local_receipt_clock():
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    if not boot:
+        raise ValueError("Missing local boot clock")
+    return "linux-monotonic:" + boot

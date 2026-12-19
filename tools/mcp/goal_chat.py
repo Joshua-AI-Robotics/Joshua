@@ -6,13 +6,13 @@ from ai.inference.motor_policy import goal_capabilities
 
 
 class GoalChat(GoalController):
-    def __init__(self, open_tracking, config):
+    def __init__(self, open_tracking, config, *, action_range_rad=None):
         (model,) = config.ai.models.single_models
         policy = model.decisions_config.policy
         (question,) = policy.questions
         if not question.HasField("operator_goal"):
             raise ValueError("Chat requires an operator goal policy")
-        capabilities = goal_capabilities(policy, question)
+        capabilities = goal_capabilities(policy, question, action_range_rad)
         if question.operator_goal.directional_tracking:
             capabilities["center_subject"] = True
         super().__init__(open_tracking, capabilities)

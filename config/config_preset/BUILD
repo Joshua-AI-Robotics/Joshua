@@ -6,6 +6,11 @@ exports_files(
     ],
 )
 
+exports_files(
+    ["example/decisions_tracking_hardware.pbtxt"],
+    visibility = ["//tools/decisions:__pkg__"],
+)
+
 filegroup(
     name = "config_presets",
     srcs = glob(["**/*.pbtxt"]),

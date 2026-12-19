@@ -20,12 +20,12 @@ timing, simulator-connection, and evidence requirements used by the demo plans.
 
 - [Camera-head plan](CAMERA_HEAD_DEMO.md): shared head task, A/B hardware,
   controller comparison protocol, and R2S2R training/transfer work.
-- [Decisions API plan](OPENAI_DECISIONS_CAMERA_HEAD_DEMO.md): API adapter behavior
-  and its acceptance gates.
+- The [Decisions tracking demo](../tools/AGENTS.md#camera-head-demo-presets)
+  documents the hardware and simulation entry points.
 
 The shared contracts apply to the devices used in each demonstration. A first
 camera-head trial needs its qualified head subset; it does not require the full
-mixed-rig hardware matrix. N, C, and D gates track their respective scopes.
+mixed-rig hardware matrix. N and C gates track their respective scopes.
 
 ## 1. Product promise
 

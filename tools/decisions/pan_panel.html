@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pan tracking · Joshua</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#101519;color:#f2f6fa;font:15px/1.5 system-ui,sans-serif}
+main {width:min(1150px,94%);margin:4vh auto}
+header,.row {display:flex;align-items:center;justify-content:space-between;gap:12px}
+header {border-bottom:1px solid #334047;padding-bottom:18px}
+strong {letter-spacing:.16em;font-size:13px}
+strong:before {content:"";display:inline-block;width:11px;height:11px;border:3px solid #5ddbbd;transform:rotate(45deg);margin:0 12px -2px 3px}
+h1 {font-weight:550;font-size:clamp(24px,3vw,34px);letter-spacing:-.035em;margin:24px 0 18px}
+section {display:grid;grid-template-columns:1.8fr 1fr;gap:24px}
+figure {margin:0}
+#view {aspect-ratio:4/3;background:#080b0e;border-radius:14px;overflow:hidden;position:relative;display:grid;place-items:center}
+img {position:absolute;width:100%;height:100%;object-fit:contain}
+#view.stale img {opacity:.52}
+#stale {position:absolute;top:12px;padding:5px 12px;border-radius:6px;background:#ffd37e;color:#301c00;font-weight:650}
+#guide {position:absolute;height:100%;border-left:2px dashed #ffdb7d;filter:drop-shadow(0 0 1px #17191c)}
+#guide:before {content:"";height:20px;width:20px;border-radius:50%;border:2px solid #ffdb7d;position:absolute;top:calc(50% - 12px);left:-13px}
+figcaption {margin:14px 0}
+aside {background:#1b2329;padding:24px;border:1px solid #344149;border-radius:14px;align-self:start}
+small,p,figcaption,#waiting,#notice {font-size:14px;color:#adbdc6}
+p {margin:9px 0 0}
+label {cursor:pointer}
+h2 {font-size:19px;font-weight:550;margin:0}
+label[for] {font-weight:570}
+input {accent-color:#56dcba}
+input[type=range] {width:100%;margin:18px 0 0;cursor:pointer}
+input[type=number] {width:93px;text-align:right;background:#101519;color:#72e0c6;border:1px solid #41515b;border-radius:7px;padding:7px;font:16px monospace}
+input:disabled,button:disabled {opacity:.5;cursor:default}
+fieldset {border:none;border-top:1px solid #354049;min-width:0;padding:20px 0 0;margin:20px 0 0}
+button {padding:10px 12px;background:#28353c;border:1px solid #485960;border-radius:8px;cursor:pointer;color:#e1e7ea;font:inherit;width:100%;margin:22px 0 10px}
+button:enabled:hover {background:#38484f}
+#session {position:sticky;top:0;z-index:2;padding:12px 0 16px;background:#101519}
+#session .row {flex-wrap:wrap;justify-content:flex-start}
+#session button {width:auto;min-width:112px;margin:0;font-weight:650}
+#start {background:#63dfbe;color:#0c2921}
+#stop {background:#f96860;color:#290b0a}
+#session button:enabled:hover {filter:brightness(1.1)}
+#elapsed {font:17px monospace}
+#rec {font-weight:650;color:#a2b8c1}
+#rec.active {color:#ff837d}
+#tabNotice {color:#ffcf85;font-size:14px}
+@media(min-width:821px) and (max-height:900px){
+  main {margin:10px auto;width:min(1060px,96%)}
+  header {padding-bottom:6px}
+  h1 {font-size:22px;margin:6px 0}
+  #session {padding:4px 0 10px}
+  #session .row {gap:8px}
+  #session button {min-width:90px}
+  #session p {margin-top:4px;font-size:13px}
+  fieldset {padding-top:12px;margin-top:12px}
+  aside {padding:16px}
+  figcaption {margin:6px 0}
+}
+#clips {padding:0;list-style:none;max-height:170px;overflow:auto}
+#clips li {display:flex;gap:16px;align-items:center;border-top:1px solid #344149;padding:9px 0}
+#clips span {margin-right:auto}
+#clips a {color:#72e0c6;text-decoration:underline;text-underline-offset:3px}
+#note {font-size:14px;color:#ffcf85}
+#status {color:#b9c7cf}
+#status:before {content:"●";margin-right:7px}
+#status.live {color:#68dfbb}
+#notice {display:block;min-height:42px}
+@media(max-width:820px){section{grid-template-columns:1fr;gap:6px}main{margin:14px auto}h1{margin:14px 0}aside{padding:18px}}
+</style>
+<main>
+<header><strong>JOSHUA</strong><span id="status" role="status">Connecting</span></header>
+<h1>Pan tracking</h1>
+<div id="session" hidden>
+<div class="row">
+<button id="start" disabled>▶ Start</button>
+<button id="stop" disabled>■ Stop</button>
+<label>Run limit (seconds) <input type="number" id="seconds" step="1" min="1" required disabled></label>
+<span id="elapsed"></span>
+<label><input id="captureTab" type="checkbox" disabled> Record this tab</label>
+<label><input id="overlay" type="checkbox" checked disabled> Camera footer</label>
+<span id="rec" role="status"></span>
+<span id="note" role="status"></span>
+</div>
+<p>Choose this tab when prompted. Start resets thresholds, sends camera frames to OpenAI and can move the head. The panel video stays local.</p>
+<span id="tabNotice" role="status"></span>
+</div>
+<section>
+<figure>
+<div id="view"><span id="waiting">Waiting for camera</span><img hidden alt="Pan camera"><div id="guide" hidden></div><span id="stale" role="status" hidden>Stale frame · Last image</span></div>
+<figcaption class="row"><span id="camera">No video</span><label><input id="crosshair" type="checkbox" checked> Center guide</label></figcaption>
+<div id="recordings" hidden>
+<h2>Saved recordings</h2>
+<ul id="clips"></ul>
+</div>
+</figure>
+<aside>
+<h2>Decision thresholds</h2>
+<p>Release a slider or press Enter in a number field to apply a change.</p>
+<fieldset disabled>
+<div class="row"><label for="min_confidence">Min. confidence</label><input aria-label="Exact minimum confidence" type="number" min="0" max="1" step="any"></div>
+<input id="min_confidence" type="range" min="0" max="1" step="0.01">
+<small class="row"><span>0</span><span>1</span></small>
+<p>Lower values allow less certain choices.</p>
+</fieldset>
+<fieldset disabled>
+<div class="row"><label for="max_displacement_rad">Max. displacement (rad)</label><input aria-label="Exact maximum displacement in radians" type="number" min="0" step="any"></div>
+<input id="max_displacement_rad" type="range" min="0" max="1000" step="1">
+<small class="row"><span>0</span><span id="span"></span></small>
+<p>How far the head may turn while a decision is pending. Zero requires no movement.</p>
+</fieldset>
+<button id="restore" disabled>Restore preset</button>
+<output id="notice" aria-live="polite"></output>
+</aside>
+</section>
+<p>Closing this page leaves the demo running until its timer ends. Keep the physical stop within reach.</p>
+</main>
+<script src="/tab_capture.js"></script>
+<script>
+const config = PANEL_CONFIG;
+const $ = selector => document.querySelector(selector);
+const controls = [...document.querySelectorAll("fieldset")];
+const video = $("img");
+let liveUntil = 0, expiryTimer;
+const cameraLive = () => performance.now() < liveUntil;
+const cameraStatus = () => video.hidden ? "Waiting for camera" : "Stale frame";
+const statusText = $("#status");
+const keys = controls.map(el => el.querySelector("input[type=range]").id);
+let applied = null, saving = false, edit = null, revision = 0, message = "";
+$("#span").textContent = config.span.toFixed(3) + " rad";
+const limit = $("#seconds");
+let session = null, sequence = 0, requestPending = false;
+async function poll(read, interval) {
+  try {
+    await read();
+  } finally {
+    setTimeout(() => poll(read, interval), interval);
+  }
+}
+function setSession(next) {
+  if (session?.run_id !== next?.run_id || session?.state !== next?.state) {
+    ++revision;
+    applied = edit = null;
+    saving = false;
+    message = "";
+  }
+  session = next;
+}
+function renderRun() {
+  if (!config.maximum) return;
+  const state = session?.state;
+  const idle = state === "idle" && !requestPending;
+  limit.disabled = !idle;
+  $("#overlay").disabled = !idle;
+  tabOption.disabled = !idle || !handle || !!capture;
+  if (session) {
+    if (state === "running") $("#overlay").checked = session.overlay;
+    const rec = $("#rec");
+    rec.classList.toggle("active", session.recording || session.recording_error);
+    rec.textContent = session.recording_error ? "Recording failed" : session.recording ? "● REC" :
+      state === "stopping" ? "Saving…" : "MP4";
+    if (session.dropped) rec.textContent += " · " + session.dropped + " frames dropped";
+    const clips = $("#clips");
+    if (clips.dataset.latest !== session.videos.at(-1)) {
+      const runs = new Map();
+      clips.replaceChildren();
+      session.videos.forEach(name => {
+        const run = name.replace(/(-panel)?\.mp4$/, "");
+        if (!runs.has(run)) runs.set(run, runs.size+1);
+        const item = document.createElement("li");
+        const title = document.createElement("span");
+        title.textContent = "Run " + runs.get(run) + (name.endsWith("-panel.mp4") ? " · Full panel" : " · Camera");
+        const play = document.createElement("a");
+        play.href = "/recordings/" + encodeURIComponent(name);
+        play.target = "_blank";
+        play.rel = "noopener";
+        play.textContent = "Watch";
+        const download = document.createElement("a");
+        download.href = play.href;
+        download.download = name;
+        download.textContent = "Download MP4";
+        item.append(title, play, download);
+        clips.prepend(item);
+      });
+      clips.dataset.latest = session.videos.at(-1);
+      $("#recordings").hidden = !session.videos.length;
+    }
+  } else {
+    $("#rec").textContent = "";
+  }
+  $("#start").disabled = !idle || !!capture || !cameraLive() || !limit.checkValidity();
+  $("#stop").disabled = idle;
+  const elapsed = session?.elapsed || 0;
+  $("#elapsed").textContent = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2,"0");
+  statusText.textContent = ({idle:cameraLive() ? "Ready" : cameraStatus(),
+    running:!cameraLive() ? "Run active · " + cameraStatus() : applied ? "Tracking" : "Starting",
+    stopping:"Stopping…", fault:"Fault · Check hardware"})[state] || "Connection lost";
+  statusText.classList.toggle("live", state === "running" && cameraLive() && applied !== null);
+}
+async function runRequest(action="run") {
+  if (requestPending && action !== "stop") return;
+  if (action === "start" && !cameraLive()) return;
+  const id = ++sequence;
+  const writing = action !== "run";
+  const ticket = session?.ticket;
+  let source = null;
+  if (writing) {
+    requestPending = true;
+    $("#note").textContent = action === "start" ? "Starting…" : "Stopping…";
+    renderRun();
+  }
+  if (action === "start") {
+    if (tabOption.checked) {
+      tabNotice.textContent = "Share this Joshua tab to begin.";
+      try {
+        source = await selectTab();
+      } catch {
+        if (id === sequence) {
+          requestPending = false;
+          $("#note").textContent = "";
+          tabNotice.textContent = "Run not started. Share this tab or uncheck Record this tab.";
+          renderRun();
+        }
+        return;
+      }
+      if (id !== sequence || !cameraLive() || !source.matches()) {
+        source.track.stop();
+        if (id === sequence) {
+          requestPending = false;
+          $("#note").textContent = "";
+          tabNotice.textContent = "Run not started. Check the camera and try again.";
+          renderRun();
+        }
+        return;
+      }
+    } else if (handle) tabNotice.textContent = "Camera only";
+  }
+  try {
+    const options = writing ? {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({seconds:limit.valueAsNumber,ticket,overlay:$("#overlay").checked,capture_tab:!!source})} : {};
+    const reply = await fetch("/" + action, {...options,signal:AbortSignal.timeout(1800)});
+    if (!reply.ok) throw Error();
+    const data = await reply.json();
+    if (id !== sequence) return;
+    setSession(data);
+    if (source && data.state === "running") {
+      recordTab(source, ticket, data.run_id);
+      source = null;
+    }
+    if (capture && (data.state !== "running" || data.run_id !== capture.runId)) finishTab();
+    if (data.state !== "idle") limit.value = data.duration;
+    $("#note").textContent = "";
+    if (data.state === "fault") $("#note").textContent = "Check the physical stop and demo log.";
+  } catch {
+    if (id !== sequence) return;
+    setSession(null);
+    $("#note").textContent = action === "start" ? "Start unconfirmed. Check run status." : "Status unconfirmed. Use the physical stop if needed.";
+  } finally {
+    source?.track.stop();
+    if (id === sequence) {requestPending = false; render()}
+  }
+}
+if (config.maximum) {
+  setupTabCapture();
+  $("#session").hidden = false;
+  limit.max = limit.value = config.maximum;
+  limit.oninput = renderRun;
+  $("#start").onclick = () => runRequest("start");
+  $("#stop").onclick = () => runRequest("stop");
+  poll(runRequest, 550);
+}
+function render() {
+  const live = cameraLive();
+  const ready = live && applied !== null;
+  const stale = !video.hidden && !live;
+  $("#view").classList.toggle("stale", stale);
+  $("#stale").hidden = !stale;
+  $("#waiting").hidden = !video.hidden;
+  $("#camera").textContent = live ? "Live camera" : stale ? "Waiting for a fresh frame" : "No video";
+  statusText.textContent = !live ? cameraStatus() : ready ? "Live tracking" : "Camera only";
+  statusText.classList.toggle("live", ready);
+  renderRun();
+  $("#guide").hidden = video.hidden || !$("#crosshair").checked;
+  $("#restore").disabled = !ready || saving;
+  controls.forEach((el, i) => {
+    el.disabled = !ready || saving;
+    if (edit === el && ready) return;
+    const value = (applied || config.defaults)[keys[i]];
+    const slider = el.querySelector("[type=range]");
+    slider.value = i ? 1000 * Math.sqrt(value/config.span) : value;
+    slider.setAttribute("aria-valuetext", value + (i ? " radians" : ""));
+    el.querySelector("[type=number]").value = value;
+  });
+  if (!ready) edit = null;
+  $("#notice").textContent = saving ? "Applying…" : !ready ? "Controls unlock with a fresh frame and an active demo." :
+    message || "Applied · " + applied.min_confidence + " confidence / " + applied.max_displacement_rad + " rad";
+}
+$("#crosshair").onchange = render;
+async function settings(updates) {
+  if (config.maximum && (session?.state !== "running" || requestPending)) return;
+  if (saving || (updates && (!applied || !cameraLive()))) return;
+  const id = ++revision;
+  if (updates) { saving = true; edit = null; render(); }
+  try {
+    const headers = config.maximum ? {"X-Run-Id":session.run_id} : {};
+    const options = updates ? {method:"POST",body:JSON.stringify(updates)} : {};
+    if (updates) headers["Content-Type"] = "application/json";
+    const reply = await fetch("/thresholds", {...options,headers,signal:AbortSignal.timeout(2200)});
+    if (!reply.ok) throw Error();
+    const values = await reply.json();
+    if (id === revision) { applied = values; if (updates) message = ""; }
+  } catch {
+    if (id === revision) { applied = null; if (updates) message = "Change unconfirmed. Check the values before retrying."; }
+  } finally {
+    if (id === revision) { saving = false; render(); }
+  }
+}
+controls.forEach((el,i) => {
+  const [number, slider] = el.querySelectorAll("input");
+  slider.oninput = () => {
+    edit = el;
+    number.value = i ? (config.span * (slider.value/1000)**2).toFixed(4) : slider.value;
+    slider.setAttribute("aria-valuetext", number.value + (i ? " radians" : ""));
+  };
+  number.onfocus = () => {edit = el};
+  number.onblur = () => {if (edit === el) {edit = null; render()}};
+  number.onkeydown = e => {if(e.key === "Enter") number.blur()};
+  number.onchange = slider.onchange = () => {
+    if (number.value && number.checkValidity()) settings({[keys[i]]:number.valueAsNumber});
+    else {message = "Outside the allowed range. Value unchanged."; edit = null; render()}
+  };
+});
+$("#restore").onclick = () => settings(config.defaults);
+function markStale() {
+  clearTimeout(expiryTimer);
+  if (liveUntil === 0) return;
+  liveUntil = 0;
+  render();
+}
+async function refreshVideo() {
+  const started = performance.now();
+  let url;
+  try {
+    const reply = await fetch("/frame.jpg",{signal:AbortSignal.timeout(700)});
+    if (!reply.ok) throw Error();
+    const expires = started + Number(reply.headers.get("X-Frame-TTL-Ms"));
+    const next = new Image();
+    url = URL.createObjectURL(await reply.blob());
+    next.src = url;
+    await next.decode();
+    const remaining = expires - performance.now();
+    if (!(remaining > 0)) throw Error();
+    const resume = !cameraLive();
+    const old = video.src;
+    video.src = url;
+    if (old) URL.revokeObjectURL(old);
+    video.hidden = false;
+    liveUntil = expires;
+    clearTimeout(expiryTimer);
+    expiryTimer = setTimeout(markStale, remaining);
+    if (resume) render();
+  } catch {
+    if (url) URL.revokeObjectURL(url);
+    markStale();
+  }
+  setTimeout(refreshVideo, cameraLive() ? 67 : 150);
+}
+render();
+refreshVideo();
+poll(settings, 900);
+</script>
+</html>
