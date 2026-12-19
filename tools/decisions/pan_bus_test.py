@@ -1,15 +1,15 @@
 import asyncio
-import io
 import json
 import os
 import secrets
 import subprocess
+import threading
 import time
 import unittest
-from contextlib import asynccontextmanager, redirect_stderr
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from unittest.mock import patch
 
 import av
@@ -36,6 +36,7 @@ from tools.decisions.hardware_demo import (
     bind_thresholds,
     local_receipt_clock,
     pan_endpoint,
+    progress_output,
     run_hardware,
 )
 from tools.decisions.live_pan_tracking import LivePanBridge
@@ -47,6 +48,39 @@ from tools.decisions.sts_bus_fixture import SimulatedSts
 
 
 class RecordingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_blocked_progress_does_not_stall_stop_or_grow_backlog(self):
+        entered = threading.Event()
+        release = threading.Event()
+        writes = []
+        loop_thread = threading.current_thread()
+
+        def blocked(fd, data):
+            writes.append((threading.current_thread(), data))
+            entered.set()
+            release.wait(3)
+            return len(data)
+
+        with patch("tools.decisions.hardware_demo.os") as output:
+            output.write.side_effect = blocked
+            try:
+                with progress_output(2) as progress:
+                    progress("first")
+                    self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+                    self.assertIsNot(writes[0][0], loop_thread)
+                    stop = asyncio.Event()
+                    asyncio.get_running_loop().call_soon(stop.set)
+                    for _ in range(1200):
+                        progress("more")
+                    await asyncio.wait_for(stop.wait(), 1)
+                    self.assertEqual(len(writes), 1)
+                self.assertTrue(writes[0][0].is_alive())
+            finally:
+                release.set()
+                if writes and writes[0][0] is not loop_thread:
+                    await asyncio.to_thread(writes[0][0].join, 1)
+            self.assertFalse(writes[0][0].is_alive())
+            self.assertLessEqual(len(writes), 65)
+
     def packet(self, stamp, index):
         packet = PerceptionPacket()
         image = packet.image
@@ -536,6 +570,100 @@ class HardwareDemoTest(PanBusFixture):
         self.assertFalse(self.bus.torque)
         self.assertEqual(len(runs), 2)
 
+    async def test_panel_rejects_delayed_update_from_previous_run(self):
+        _, _, sample = self.sensor_publishers()
+
+        async def run(seconds, stop, recording):
+            demo = self.ros.create_node("decisions_pan_demo")
+            try:
+                refresh = bind_thresholds(
+                    demo, LivePanBridge(self.config, {"start_ns": 0}, None)
+                )
+                while not stop.is_set():
+                    self.ros.spin_once(demo, timeout_sec=0)
+                    refresh()
+                    await asyncio.sleep(0.003)
+            finally:
+                demo.destroy_node()
+
+        app = panel(
+            self.node,
+            self.config,
+            8765,
+            run=run,
+            maximum=10,
+            record_dir=Path(self.temp.name),
+        )
+        headers = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}
+        async with TestClient(TestServer(app), headers=headers) as client:
+
+            async def start():
+                for seq in range(100):
+                    sample(seq, True)
+                    await asyncio.sleep(0.02)
+                    state = await (await client.get("/run")).json()
+                    if state["state"] == "idle":
+                        body = dict(seconds=10, ticket=state["ticket"])
+                        response = await client.post("/start", json=body)
+                        if response.status == 503:
+                            continue
+                        self.assertEqual(response.status, 200)
+                        state = await response.json()
+                    self.assertEqual(state["state"], "running")
+                    run_headers = {"X-Run-Id": state["run_id"]}
+                    current = await client.get("/thresholds", headers=run_headers)
+                    if current.status == 200:
+                        self.assertEqual((await current.json())["min_confidence"], 0.5)
+                        return run_headers
+                self.fail("Tracking run did not become ready")
+
+            self.assertEqual((await client.get("/thresholds")).status, 409)
+            first = await start()
+            posted = asyncio.Event()
+            release = asyncio.Event()
+
+            async def delayed_update():
+                yield b'{"min_confidence":'
+                posted.set()
+                await release.wait()
+                yield b"0.01}"
+
+            pending = asyncio.create_task(
+                client.post(
+                    "/thresholds",
+                    data=delayed_update(),
+                    headers={**first, "Content-Type": "application/json"},
+                )
+            )
+            await asyncio.wait_for(posted.wait(), 1)
+            self.assertEqual(
+                (await client.get("/thresholds", headers=first)).status, 200
+            )
+            self.assertEqual((await client.post("/stop", json={})).status, 200)
+            self.assertEqual(
+                (await client.get("/thresholds", headers=first)).status, 409
+            )
+            for _ in range(100):
+                if (await (await client.get("/run")).json())["state"] == "idle":
+                    break
+                await asyncio.sleep(0.01)
+            second = await start()
+            self.assertNotEqual(first, second)
+            release.set()
+            self.assertEqual((await asyncio.wait_for(pending, 2)).status, 409)
+            for invalid in (first, {}):
+                rejected = await client.post(
+                    "/thresholds", headers=invalid, json={"min_confidence": 0.01}
+                )
+                self.assertEqual(rejected.status, 409)
+            current = await client.get("/thresholds", headers=second)
+            self.assertEqual((await current.json())["min_confidence"], 0.5)
+            changed = await client.post(
+                "/thresholds", headers=second, json={"min_confidence": 0.8}
+            )
+            self.assertEqual((await changed.json())["min_confidence"], 0.8)
+            self.assertEqual((await client.post("/stop", json={})).status, 200)
+
     async def test_panel_discards_interrupted_tab_video(self):
         _, _, sample = self.sensor_publishers()
 
@@ -697,10 +825,13 @@ class HardwareDemoTest(PanBusFixture):
             pan_endpoint(self.config, "/board")
 
     async def test_hardware_demo_completes_goal(self):
-        with redirect_stderr(io.StringIO()) as output:
-            report, rows = await self.run_demo("stop")
-        self.assertIn("min_confidence=0.5 max_displacement_rad=0.03", output.getvalue())
-        self.assertIn("totals goal_complete=1", output.getvalue())
+        with TemporaryFile() as output:
+            with progress_output(output.fileno()) as progress:
+                report, rows = await self.run_demo("stop", progress=progress)
+            output.seek(0)
+            log = output.read().decode()
+        self.assertIn("min_confidence=0.5 max_displacement_rad=0.03", log)
+        self.assertIn("totals goal_complete=1", log)
         self.assertEqual(report["route"], "center_subject")
         self.assertEqual(rows[-1]["outcome"], "goal_complete")
         self.assertEqual(
@@ -715,7 +846,7 @@ class HardwareDemoTest(PanBusFixture):
         self.assertFalse(self.bus.torque)
         self.assertEqual(self.bus.goals, [2048, 1982])
 
-    async def run_demo(self, choice, interrupt=False):
+    async def run_demo(self, choice, interrupt=False, progress=None):
         self.node.destroy_publisher(self.pub)
         _, _, sample = self.sensor_publishers()
         self.choice = choice
@@ -734,6 +865,7 @@ class HardwareDemoTest(PanBusFixture):
                     "Keep the mug centered.",
                     5,
                     asyncio.Event(),
+                    progress=progress,
                 )
             )
             try:

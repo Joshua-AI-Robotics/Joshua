@@ -242,6 +242,26 @@ on between runs. Closing the tab does not stop tracking. Keep the physical
 stop accessible. Inspect any fault before relaunching. Ctrl+C closes the
 panel and ends the current run. Shut down the board and camera separately.
 
+The combined panel sends the current `run_id` from `/run` as `X-Run-Id`
+on reads and writes to `/thresholds`. The server returns HTTP 409 for an
+inactive or mismatched run, including a slider change that finishes uploading
+after a restart. The standalone panel uses the ROS parameter services
+without a run ID. Each browser poll waits for its previous response or
+timeout. Stop can interrupt a pending poll.
+
+Run the browser regression test from the repository root with a simulated
+camera and delayed HTTP responses.
+
+```bash
+docker build -t joshua-panel-test - <<'EOF'
+FROM node:20-alpine
+RUN apk add --no-cache chromium && npm install --prefix /opt/test --no-audit --no-fund puppeteer-core@24.43.1
+USER node
+EOF
+docker run --rm --network none --shm-size=512m -v "$PWD/tools/decisions:/suite:ro" \
+  -e NODE_PATH=/opt/test/node_modules joshua-panel-test node --test /suite/pan_panel_test.js
+```
+
 Each Start in `hardware_demo --panel` automatically records the configured
 camera topic to a local H.264 MP4. Idle preview is never recorded. Toggle
 **Camera footer** before Start to include a footer with the latest
@@ -335,8 +355,11 @@ limits or stop behavior.
 The demo reads committed ROS parameters after each spin on the policy event
 loop. Each change discards outstanding predictions and unpublished commands.
 An already published target remains under the normal motion checks.
-Each frame receipt includes its effective `thresholds`. Standard error shows
-the choice, confidence, outcome and totals for that pair. Look for
+Each frame receipt includes its effective `thresholds`. A background thread
+writes the choice, confidence, outcome and totals for that pair to standard
+error. If the 64-line queue fills, the CLI drops progress lines so a slow
+terminal cannot stall ROS feedback or Stop. The totals and final JSON Lines
+receipts still include those decisions. Look for
 `low_confidence`, `feedback_moved` and `expired` alongside the model's
 `hold` choices. Changes last only until the demo exits.
 

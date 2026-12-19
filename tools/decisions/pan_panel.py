@@ -123,15 +123,15 @@ def panel(node, config, port, *, run=None, maximum=None, record_dir=None):
     failed = False
     ticket = secrets.token_urlsafe()
 
-    def status():
+    def run_state():
         if failed:
-            state = "fault"
-        elif task is None or task.done():
-            state = "idle"
-        elif stop.is_set():
-            state = "stopping"
-        else:
-            state = "running"
+            return "fault"
+        if task is None or task.done():
+            return "idle"
+        return "stopping" if stop.is_set() else "running"
+
+    def status():
+        state = run_state()
         return web.json_response(
             dict(
                 state=state,
@@ -270,10 +270,19 @@ def panel(node, config, port, *, run=None, maximum=None, record_dir=None):
             stop.set()
         return status()
 
+    def require_active_run(request):
+        if run is not None and (
+            run_state() != "running"
+            or request.headers.get("X-Run-Id") != recording.path.stem
+        ):
+            raise web.HTTPConflict(text="Tracking run changed or inactive")
+
     async def thresholds(request):
+        require_active_run(request)
         if request.method == "POST":
             try:
                 updates = await request.json()
+                require_active_run(request)
                 if (
                     not isinstance(updates, dict)
                     or not updates
@@ -296,7 +305,9 @@ def panel(node, config, port, *, run=None, maximum=None, record_dir=None):
             )
             if not reply.result.successful:
                 raise web.HTTPBadRequest(text=reply.result.reason)
+            require_active_run(request)
         response = await call(reader, GetParameters.Request(names=list(defaults)))
+        require_active_run(request)
         if len(response.values) != len(defaults) or any(
             p.type != Parameter.Type.DOUBLE.value for p in response.values
         ):

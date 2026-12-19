@@ -129,6 +129,22 @@ let applied = null, saving = false, edit = null, revision = 0, message = "";
 $("#span").textContent = config.span.toFixed(3) + " rad";
 const limit = $("#seconds");
 let session = null, sequence = 0, requestPending = false;
+async function poll(read, interval) {
+  try {
+    await read();
+  } finally {
+    setTimeout(() => poll(read, interval), interval);
+  }
+}
+function setSession(next) {
+  if (session?.run_id !== next?.run_id || session?.state !== next?.state) {
+    ++revision;
+    applied = edit = null;
+    saving = false;
+    message = "";
+  }
+  session = next;
+}
 function renderRun() {
   if (!config.maximum) return;
   const state = session?.state;
@@ -225,22 +241,22 @@ async function runRequest(action="run") {
     if (!reply.ok) throw Error();
     const data = await reply.json();
     if (id !== sequence) return;
-    session = data;
+    setSession(data);
     if (source && data.state === "running") {
       recordTab(source, ticket, data.run_id);
       source = null;
     }
     if (capture && (data.state !== "running" || data.run_id !== capture.runId)) finishTab();
     if (data.state !== "idle") limit.value = data.duration;
-    if (writing || data.state === "idle") $("#note").textContent = "";
+    $("#note").textContent = "";
     if (data.state === "fault") $("#note").textContent = "Check the physical stop and demo log.";
   } catch {
     if (id !== sequence) return;
-    session = null;
+    setSession(null);
     $("#note").textContent = action === "start" ? "Start unconfirmed. Check run status." : "Status unconfirmed. Use the physical stop if needed.";
   } finally {
     source?.track.stop();
-    if (id === sequence) {requestPending = false; renderRun()}
+    if (id === sequence) {requestPending = false; render()}
   }
 }
 if (config.maximum) {
@@ -250,8 +266,7 @@ if (config.maximum) {
   limit.oninput = renderRun;
   $("#start").onclick = () => runRequest("start");
   $("#stop").onclick = () => runRequest("stop");
-  runRequest();
-  setInterval(() => runRequest(), 550);
+  poll(runRequest, 550);
 }
 function render() {
   const live = cameraLive();
@@ -281,12 +296,15 @@ function render() {
 }
 $("#crosshair").onchange = render;
 async function settings(updates) {
+  if (config.maximum && (session?.state !== "running" || requestPending)) return;
   if (saving || (updates && (!applied || !cameraLive()))) return;
   const id = ++revision;
   if (updates) { saving = true; edit = null; render(); }
   try {
-    const options = updates ? {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify(updates)} : {};
-    const reply = await fetch("/thresholds", {...options,signal:AbortSignal.timeout(2200)});
+    const headers = config.maximum ? {"X-Run-Id":session.run_id} : {};
+    const options = updates ? {method:"POST",body:JSON.stringify(updates)} : {};
+    if (updates) headers["Content-Type"] = "application/json";
+    const reply = await fetch("/thresholds", {...options,headers,signal:AbortSignal.timeout(2200)});
     if (!reply.ok) throw Error();
     const values = await reply.json();
     if (id === revision) { applied = values; if (updates) message = ""; }
@@ -348,7 +366,6 @@ async function refreshVideo() {
 }
 render();
 refreshVideo();
-settings();
-setInterval(() => settings(), 900);
+poll(settings, 900);
 </script>
 </html>
