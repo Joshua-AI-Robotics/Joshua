@@ -108,6 +108,11 @@ py_library(
     ],
 )
 
+_AV = select({
+    "@rules_python//python/config_settings:is_python_3.12": ["@joshua_pip_video_312//av"],
+    "//conditions:default": ["@joshua_pip_video//av"],
+})
+
 py_test(
     name = "pan_bus_test",
     srcs = [
@@ -127,6 +132,8 @@ py_test(
         ":hardware_demo",
         ":live_pan_tracking",
         ":pan_command",
+        ":pan_panel",
+        ":pan_recording",
         "//ai/inference:motor_policy",
         "//ai/inference/proto:motor_policy_py_proto",
         "//ai/models:registry",
@@ -134,7 +141,7 @@ py_test(
         "//config/proto:config_py_proto",
         "//robot/perception/proto:perception_packet_py_proto",
         "//ros2/utils:ros_python_paths_py",
-    ] + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+    ] + _AV + requirement("aiohttp") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
 )
 
 py_library(
@@ -175,6 +182,7 @@ py_binary(
     deps = [
         ":live_pan_tracking",
         ":pan_command",
+        ":pan_panel",
         ":pan_tracking",
         ":samples",
         "//config/proto:config_py_proto",
@@ -182,7 +190,7 @@ py_binary(
         "//ros2/utils:ros_python_paths_py",
         "//tools/mcp:decisions_request",
         "//tools/mcp:goal_chat",
-    ] + requirement("numpy") + model_requirement("decisions", "openai"),
+    ] + requirement("aiohttp") + requirement("numpy") + model_requirement("decisions", "openai"),
 )
 
 py_binary(
@@ -224,4 +232,33 @@ py_test(
         "//robot/action/proto:action_packet_py_proto",
         "//simulation/mujoco:engine",
     ] + requirement("numpy") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+)
+
+py_binary(
+    name = "pan_panel",
+    srcs = ["pan_panel.py"],
+    data = [
+        "pan_panel.html",
+        "tab_capture.js",
+    ],
+    deps = [
+        ":live_pan_tracking",
+        ":pan_command",
+        ":pan_recording",
+        ":pan_tracking",
+        ":samples",
+        "//ai/inference:motor_policy",
+        "//robot/perception/proto:perception_packet_py_proto",
+        "//ros2/utils:ros_python_paths_py",
+    ] + requirement("aiohttp") + requirement("numpy") + requirement("pillow") + requirement("protobuf"),
+)
+
+exports_files(["requirements.lock"])
+
+py_library(
+    name = "pan_recording",
+    srcs = ["pan_recording.py"],
+    deps = [
+        ":pan_tracking",
+    ] + requirement("numpy") + requirement("pillow") + _AV,
 )

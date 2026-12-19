@@ -4,6 +4,7 @@ import io
 import json
 import unittest
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from unittest.mock import AsyncMock, Mock
 
 import httpx2
@@ -282,6 +283,76 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaisesRegex(RuntimeError, error):
                         await asyncio.wait_for(task, 2)
 
+    async def test_live_thresholds_apply_to_new_frames_only(self):
+        motor = Mock()
+        preset = self.config.SerializeToString()
+        self.trace["events"][3]["answer"]["confidence"] = 0.6
+        async with self.tracking_frame(motor, "hold", 2048) as state:
+            tracker, clock, position, frame = state
+            initial = tracker.thresholds
+            tracker.set_thresholds(initial)
+            self.assertTrue(tracker.pending)
+            tracker.set_thresholds(replace(initial, min_confidence=0.7))
+            self.assertFalse(tracker.pending)
+            self.assertEqual(tracker.rows[1]["outcome"], "inactive")
+            self.assertTrue(tracker.rows[1]["thresholds_changed"])
+            self.assertEqual(tracker.rows[1]["thresholds"]["min_confidence"], 0.5)
+            for minimum, displacement, expected in (
+                (0.7, 0.03, "low_confidence"),
+                (0.6, 0.03, "feedback_moved"),
+                (0.6, 0.12, "no_command"),
+                (0.0, 0.0, "feedback_moved"),
+            ):
+                tracker.set_thresholds(
+                    replace(
+                        initial,
+                        min_confidence=minimum,
+                        max_displacement_rad=displacement,
+                    )
+                )
+                tracker.changed.clear()
+                clock.advance(tracker.now() + tracker.sample_period_ns)
+                for packet in (position, frame):
+                    packet.sample_metadata.sequence += 1
+                    packet.sample_metadata.host_receipt_steady_ns = tracker.now()
+                tracker.position(position)
+                self.assertTrue(tracker.receive_frame(frame))
+                clock.advance(tracker.now() + 1_000_000)
+                position.sample_metadata.sequence += 1
+                position.sample_metadata.host_receipt_steady_ns = tracker.now()
+                position.position.position += 30
+                tracker.position(position)
+                await asyncio.wait_for(tracker.changed.wait(), 2)
+                row = tracker.rows[len(tracker.rows)]
+                self.assertEqual(row["outcome"], expected)
+                self.assertEqual(
+                    row["thresholds"],
+                    dict(min_confidence=minimum, max_displacement_rad=displacement),
+                )
+            self.assertEqual(self.config.SerializeToString(), preset)
+            motor.enable.assert_not_called()
+            motor.publish.assert_not_called()
+
+    async def test_threshold_change_discards_queued_command(self):
+        motor = Mock()
+        async with self.tracking_frame(motor, "pan_left", 2048) as state:
+            tracker = state[0]
+
+            async def retune(event):
+                tracker._receipt = event
+                tracker.set_thresholds(
+                    replace(tracker.thresholds, max_displacement_rad=0.12)
+                )
+
+            tracker._move = retune
+            await asyncio.wait_for(tracker.changed.wait(), 2)
+            self.assertFalse(tracker.pending)
+            self.assertIsNone(tracker._receipt)
+            self.assertTrue(tracker.rows[1]["thresholds_changed"])
+            self.assertEqual(tracker.rows[1]["outcome"], "not_published")
+            motor.enable.assert_not_called()
+            motor.publish.assert_not_called()
+
     async def test_cancel_pending_enable_latches_stop(self):
         entered = asyncio.Event()
 
@@ -430,6 +501,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
     async def test_stop_or_expiry_during_enable_prevents_publication(self):
         for reason in (
             "stop",
+            "thresholds",
             "expire",
             "moved",
             "stalled",
@@ -454,6 +526,11 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(entered.wait(), 2)
                     if reason == "stop":
                         tracker.set_goal(None)
+                    elif reason == "thresholds":
+                        tracker.set_thresholds(
+                            replace(tracker.thresholds, min_confidence=0.4)
+                        )
+                        self.assertTrue(tracker.rows[1]["thresholds_changed"])
                     elif reason == "expire":
                         clock.advance(tracker.now() + 500_000_000)
                     elif reason == "camera_gap":

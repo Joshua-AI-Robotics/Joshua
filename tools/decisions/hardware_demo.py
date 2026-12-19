@@ -3,11 +3,15 @@ import asyncio
 import json
 import math
 import signal
+import sys
 import time
 import uuid
+from collections import Counter, defaultdict
 from contextlib import nullcontext
+from dataclasses import asdict, replace
 from pathlib import Path
 
+from aiohttp import web
 from openai import AsyncOpenAI
 
 from config.proto.config_pb2 import General
@@ -15,18 +19,16 @@ from ros2.proto import ros2_data_type_pb2
 from ros2.utils.ros_python_paths import setup_import_paths
 from tools.decisions.live_pan_tracking import LivePanBridge
 from tools.decisions.pan_command import tracking_action
+from tools.decisions.pan_panel import panel
 from tools.decisions.pan_tracking import load_tracking_config
 from tools.decisions.ros_pan import RosPanMotor, subscribe_pan_inputs
-from tools.decisions.sample_validation import require_same_clock, validate_sample
+from tools.decisions.sample_validation import (
+    local_receipt_clock,
+    require_same_clock,
+    validate_sample,
+)
 from tools.mcp.decisions_chat_router import DecisionsRequests
 from tools.mcp.goal_chat import GoalChat
-
-
-def local_receipt_clock():
-    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    if not boot:
-        raise ValueError("Missing local boot clock")
-    return "linux-monotonic:" + boot
 
 
 def pan_endpoint(config, board_node):
@@ -105,7 +107,7 @@ async def connect_pan(node, config, board_node, stop):
                 joint_source=joint.source_instance_id,
                 host_clock_id=clock,
             )
-            bridge = LivePanBridge(config, trace, motor)
+            bridge = LivePanBridge(config, trace, motor, stopping=stop.is_set)
             bridge.position(samples["position"])
             samples.clear()
             return bridge, inputs, ready
@@ -113,12 +115,97 @@ async def connect_pan(node, config, board_node, stop):
     raise TimeoutError("Missing, stale or ambiguous camera, encoder or pan endpoint")
 
 
-async def run_hardware(node, config, board_node, api, goal, duration, stop):
+def bind_thresholds(node, bridge):
+    from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
+
+    initial = bridge.thresholds
+    check_settings = False
+    descriptions = {
+        "min_confidence": "Minimum action confidence in [0, 1]",
+        "max_displacement_rad": "Maximum absolute pan change since capture in radians",
+    }
+    for name, value in asdict(initial).items():
+        node.declare_parameter(
+            name,
+            value,
+            ParameterDescriptor(description=descriptions[name]),
+            ignore_override=True,
+        )
+
+    def validate(parameters):
+        nonlocal check_settings
+        updates = {}
+        for param in parameters:
+            if param.name in descriptions:
+                if param.name in updates:
+                    return SetParametersResult(
+                        successful=False, reason="Duplicate threshold"
+                    )
+                updates[param.name] = param.value
+        try:
+            replace(initial, **updates)
+        except ValueError as error:
+            return SetParametersResult(successful=False, reason=str(error))
+        if updates:
+            check_settings = True
+        return SetParametersResult(successful=True)
+
+    node.add_on_set_parameters_callback(validate)
+
+    def refresh():
+        nonlocal check_settings
+        if not check_settings:
+            return
+        check_settings = False
+        values = {p.name: p.value for p in node.get_parameters(list(descriptions))}
+        bridge.set_thresholds(replace(initial, **values))
+
+    return refresh
+
+
+def report_decisions(rows, statistics, sequence, recording):
+    while sequence in rows and "outcome" in rows[sequence]:
+        row = rows[sequence]
+        if recording is not None:
+            recording.latest = row
+        thresholds = row["thresholds"]
+        counts = statistics[
+            thresholds["min_confidence"], thresholds["max_displacement_rad"]
+        ]
+        outcome = (
+            "thresholds_changed" if row.get("thresholds_changed") else row["outcome"]
+        )
+        counts[outcome] += 1
+        totals = " ".join(f"{name}={count}" for name, count in counts.items())
+        decision = row.get("decision", {})
+        print(
+            f"frame={sequence} min_confidence={thresholds['min_confidence']} "
+            f"max_displacement_rad={thresholds['max_displacement_rad']} "
+            f"choice={decision.get('choice')} confidence={decision.get('confidence')} "
+            f"outcome={outcome} totals {totals}",
+            file=sys.stderr,
+            flush=True,
+        )
+        sequence += 1
+    return sequence
+
+
+async def run_hardware(
+    node, config, board_node, api, goal, duration, stop, *, recording=None
+):
     import rclpy
 
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Duration must be finite and positive")
-    bridge, inputs, ready = await connect_pan(node, config, board_node, stop)
+    try:
+        bridge, inputs, ready = await connect_pan(node, config, board_node, stop)
+    except InterruptedError:
+        if stop.is_set():
+            return {"outcome": "stopped"}, []
+        raise
+    refresh = bind_thresholds(node, bridge)
+    statistics = defaultdict(Counter)
+    sequence = 1
     goals = GoalChat(
         lambda: nullcontext(bridge), config, action_range_rad=bridge.action_range_rad
     )
@@ -128,8 +215,10 @@ async def run_hardware(node, config, board_node, api, goal, duration, stop):
     try:
         while not stop.is_set() and time.monotonic() < deadline:
             rclpy.spin_once(node, timeout_sec=0)
+            refresh()
             if not ready():
                 raise RuntimeError("Lost or ambiguous ROS endpoint")
+            sequence = report_decisions(bridge.rows, statistics, sequence, recording)
             if turn.done():
                 report = turn.result()
                 if report["outcome"] != "completed":
@@ -150,9 +239,12 @@ async def run_hardware(node, config, board_node, api, goal, duration, stop):
                 await asyncio.sleep(0.001)
             await shutdown
             await asyncio.gather(turn, return_exceptions=True)
+            report_decisions(bridge.rows, statistics, sequence, recording)
         if goals.task is not None and not goals.task.cancelled():
             goals.task.result()
     if turn.cancelled():
+        if stop.is_set():
+            return {"outcome": "stopped"}, list(bridge.rows.values())
         raise TimeoutError("Demo ended before routing completed")
     return turn.result(), list(bridge.rows.values())
 
@@ -169,26 +261,60 @@ async def main(args):
         loop.add_signal_handler(sig, stop.set)
     rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
     try:
-        node = rclpy.create_node("decisions_pan_demo")
-        try:
-            async with AsyncOpenAI(
-                base_url="https://api.openai.com/v1", max_retries=0
-            ) as api:
-                report, rows = await run_hardware(
+        async with AsyncOpenAI(
+            base_url="https://api.openai.com/v1", max_retries=0
+        ) as api:
+
+            async def run_once(duration, end, recording=None):
+                node = rclpy.create_node("decisions_pan_demo")
+                try:
+                    report, rows = await run_hardware(
+                        node,
+                        config,
+                        args.board_node,
+                        api,
+                        args.goal,
+                        duration,
+                        end,
+                        recording=recording,
+                    )
+                finally:
+                    node.destroy_node()
+                for item in (report, *rows):
+                    print(json.dumps(item, allow_nan=False))
+                sys.stdout.flush()
+
+            if not args.panel:
+                await run_once(args.duration_seconds, stop)
+                return
+            pan_endpoint(config, args.board_node)
+            if not math.isfinite(args.duration_seconds) or args.duration_seconds < 1:
+                raise ValueError("Panel duration must be at least one second")
+            node = rclpy.create_node("decisions_pan_panel")
+            try:
+                app = panel(
                     node,
                     config,
-                    args.board_node,
-                    api,
-                    args.goal,
-                    args.duration_seconds,
-                    stop,
+                    args.port,
+                    run=run_once,
+                    maximum=int(args.duration_seconds),
+                    record_dir=args.record_dir,
                 )
-        finally:
-            node.destroy_node()
+                runner = web.AppRunner(app, access_log=None)
+                await runner.setup()
+                try:
+                    await web.TCPSite(runner, "127.0.0.1", args.port).start()
+                    print(
+                        f"Waiting for Start at http://127.0.0.1:{args.port}/",
+                        file=sys.stderr,
+                    )
+                    await stop.wait()
+                finally:
+                    await runner.cleanup()
+            finally:
+                node.destroy_node()
     finally:
         rclpy.shutdown()
-    for item in (report, *rows):
-        print(json.dumps(item, allow_nan=False))
 
 
 if __name__ == "__main__":
@@ -200,4 +326,16 @@ if __name__ == "__main__":
     parser.add_argument("--goal", required=True)
     parser.add_argument("--duration-seconds", type=float, required=True)
     parser.add_argument("--enable-motion", action="store_true", required=True)
+    parser.add_argument(
+        "--panel",
+        action="store_true",
+        help="Wait for Start on the local panel and allow repeated runs",
+    )
+    parser.add_argument(
+        "--record-dir",
+        type=Path,
+        default=Path("output/decisions-live/recordings"),
+        help="Local MP4 directory for panel runs",
+    )
+    parser.add_argument("--port", type=int, default=8765)
     asyncio.run(main(parser.parse_args()))

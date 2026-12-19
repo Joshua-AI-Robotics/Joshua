@@ -1,17 +1,20 @@
 import asyncio
+import io
 import json
 import os
 import secrets
 import subprocess
 import time
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, redirect_stderr
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import av
 import httpx2
+from aiohttp.test_utils import TestClient, TestServer
 from google.protobuf import text_format
 from openai import AsyncOpenAI
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
@@ -30,14 +33,84 @@ from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
 from tools.decisions.hardware_demo import (
+    bind_thresholds,
     local_receipt_clock,
     pan_endpoint,
     run_hardware,
 )
 from tools.decisions.live_pan_tracking import LivePanBridge
 from tools.decisions.pan_command import verified_pan_tick
+from tools.decisions.pan_panel import panel
+from tools.decisions.pan_recording import PanRecording, decision_text
 from tools.decisions.ros_pan import RosPanMotor, subscribe_pan_inputs
 from tools.decisions.sts_bus_fixture import SimulatedSts
+
+
+class RecordingTest(unittest.IsolatedAsyncioTestCase):
+    def packet(self, stamp, index):
+        packet = PerceptionPacket()
+        image = packet.image
+        image.width, image.height, image.channels = 640, 480, 3
+        image.encoding = "rgb8"
+        image.data = bytes([32, 85, 162]) * (640 * 480)
+        meta = packet.sample_metadata
+        meta.source_instance_id = "test_camera"
+        meta.host_clock_id = "fixture"
+        meta.host_receipt_steady_ns = stamp
+        meta.sequence = index
+        meta.measurement_valid = True
+        return packet
+
+    async def test_h264_playback_timing_and_optional_footer(self):
+        row = dict(
+            decision=dict(choice="pan_right", confidence=0.67),
+            outcome="command",
+            thresholds=dict(min_confidence=0.5, max_displacement_rad=0.03),
+            input_feedback=dict(valid=True, source="joint", position_rad=0.02),
+            result_feedback=dict(valid=True, source="joint", position_rad=0.01),
+        )
+        for token in ("pan_right", "0.67", "0.0100 rad", "0.03"):
+            self.assertIn(token, decision_text(row))
+        with TemporaryDirectory() as folder:
+            for overlay in (False, True):
+                recording = PanRecording(Path(folder), overlay)
+                recording.latest = row
+                for index, ms in enumerate((-1, 0, 80, 250)):
+                    recording.offer(
+                        self.packet(recording.started_ns + ms * 1_000_000, index)
+                    )
+                path = await recording.finish()
+                self.assertIsNotNone(path)
+                with av.open(str(path)) as video:
+                    self.assertEqual(video.streams.video[0].codec_context.name, "h264")
+                    frames = list(video.decode(video=0))
+                    self.assertEqual(
+                        [round(f.time * 1000) for f in frames], [0, 80, 250]
+                    )
+                    self.assertEqual(frames[0].height, 540 if overlay else 480)
+                    if overlay:
+                        footer = frames[0].to_image().crop((0, 480, 640, 540))
+                        self.assertGreater(footer.getextrema()[0][1], 150)
+                metadata = [
+                    json.loads(line)
+                    for line in path.with_suffix(".jsonl").read_text().splitlines()
+                ]
+                self.assertEqual([r["sequence"] for r in metadata], [1, 2, 3])
+                self.assertEqual([r["pts_us"] for r in metadata], [0, 80000, 250000])
+            self.assertEqual(len(list(Path(folder).glob("*.mp4"))), 2)
+
+    async def test_backpressure_and_file_failure(self):
+        with TemporaryDirectory() as folder:
+            recording = PanRecording(Path(folder), False)
+            for i in range(recording.frames.maxsize + 1):
+                recording.offer(self.packet(recording.started_ns + i * 65_000_000, i))
+            self.assertEqual(recording.dropped, 1)
+            path = await recording.finish()
+            self.assertIsNotNone(path)
+            bad = PanRecording(path, False)
+            with self.assertLogs(level="ERROR"):
+                self.assertIsNone(await bad.finish())
+            self.assertTrue(path.is_file())
 
 
 class PanBusFixture(unittest.IsolatedAsyncioTestCase):
@@ -316,9 +389,282 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
 
         return camera, encoder, sample
 
+    def assert_camera_qos(self, subscription):
+        from rclpy.qos import HistoryPolicy, ReliabilityPolicy
+
+        qos = subscription.qos_profile
+        self.assertEqual(qos.reliability, ReliabilityPolicy.RELIABLE)
+        self.assertEqual(qos.history, HistoryPolicy.KEEP_LAST)
+        self.assertEqual(qos.depth, 1)
+
 
 class HardwareDemoTest(PanBusFixture):
     board_node = True
+
+    async def test_panel_stops_motion_and_starts_a_new_session(self):
+        self.node.destroy_publisher(self.pub)
+        camera, _, sample = self.sensor_publishers()
+        self.choice = "pan_left"
+        runs = []
+
+        async def run(seconds, stop, recording):
+            demo = self.ros.create_node(
+                "decisions_pan_demo",
+                cli_args=["--ros-args", "-r", f"/pan/position:={self.topic}"],
+            )
+            try:
+                runs.append(
+                    await run_hardware(
+                        demo,
+                        self.config,
+                        self.prefix.rsplit("/", 1)[0],
+                        api,
+                        "Keep the mug centered.",
+                        seconds,
+                        stop,
+                        recording=recording,
+                    )
+                )
+            finally:
+                demo.destroy_node()
+
+        headers = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}
+        app = panel(
+            self.node,
+            self.config,
+            8765,
+            run=run,
+            maximum=600,
+            record_dir=Path(self.temp.name),
+        )
+        async with AsyncOpenAI(
+            api_key="fixture",
+            http_client=httpx2.AsyncClient(
+                transport=httpx2.MockTransport(self.respond)
+            ),
+        ) as api, TestClient(TestServer(app), headers=headers) as client:
+
+            async def status():
+                response = await client.get("/run")
+                return await response.json()
+
+            idle = await status()
+            self.assertEqual(idle["state"], "idle")
+            script = await client.get("/tab_capture.js")
+            self.assertIn("javascript", script.content_type)
+            self.assertIn("getDisplayMedia", await script.text())
+            body = dict(seconds=600, ticket=idle["ticket"])
+            self.assertEqual((await client.post("/start", json=body)).status, 503)
+            for seq in range(100):
+                sample(seq, True)
+                await asyncio.sleep(0.01)
+                if (await client.get("/frame.jpg")).status == 200:
+                    break
+            for seconds in (0, -1, True, 601):
+                self.assertEqual(
+                    (
+                        await client.post("/start", json=dict(body, seconds=seconds))
+                    ).status,
+                    400,
+                )
+            denied = await client.post(
+                "/start", json=body, headers={"Origin": "https://example.com"}
+            )
+            self.assertEqual(denied.status, 403)
+            invalid = await client.post("/start", json=dict(body, capture_tab=1))
+            self.assertEqual(invalid.status, 400)
+            self.assertEqual((await client.post("/start", json=body)).status, 200)
+            self.assertEqual(
+                (await client.get("/tab-video/" + body["ticket"])).status, 403
+            )
+            self.assertEqual((await client.post("/start", json=body)).status, 409)
+            for seq in range(100, 400):
+                sample(seq, True)
+                await asyncio.sleep(0.01)
+                if self.bus.goal == 1982:
+                    break
+            self.assertTrue(self.bus.torque)
+            self.assertEqual(self.bus.goal, 1982)
+            self.assertEqual((await status())["duration"], 600)
+            self.assertEqual((await client.post("/stop", json={})).status, 200)
+            for _ in range(150):
+                idle = await status()
+                if idle["state"] == "idle":
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(idle["state"], "idle")
+            self.assertFalse(self.bus.torque)
+            self.assertEqual(len(runs), 1)
+            self.assertFalse(idle["recording_error"])
+            (video,) = idle["videos"]
+            response = await client.get("/recordings/" + video)
+            self.assertEqual(response.content_type, "video/mp4")
+            self.assertEqual(
+                await response.read(), (Path(self.temp.name) / video).read_bytes()
+            )
+            self.assertEqual((await client.get("/recordings/bus.pbtxt")).status, 404)
+            self.assertEqual((await client.post("/start", json=body)).status, 409)
+            body.update(ticket=idle["ticket"], seconds=120, capture_tab=True)
+            self.choice = "hold"
+            await asyncio.sleep(0.1)
+            sample(401, True)
+            await asyncio.sleep(0.03)
+            response = await client.post("/start", json=body)
+            self.assertEqual(response.status, 200)
+            name = (await response.json())["run_id"] + "-panel.mp4"
+            endpoint = "/tab-video/" + body["ticket"]
+            denied = await client.get(
+                endpoint, headers={"Origin": "https://example.com"}
+            )
+            self.assertEqual(denied.status, 403)
+            data = (Path(self.temp.name) / video).read_bytes()
+            async with client.ws_connect(endpoint) as socket:
+                self.assertEqual((await client.get(endpoint)).status, 403)
+                await socket.send_bytes(data[:32])
+                self.assertEqual((await client.get("/recordings/" + name)).status, 404)
+                self.node.destroy_publisher(camera)
+                self.assertEqual((await client.post("/stop", json={})).status, 200)
+                self.assertEqual(await socket.receive_str(timeout=4), "stop")
+                self.assertFalse(self.bus.torque)
+                await socket.send_bytes(data[32:])
+                await socket.send_str("finish")
+                self.assertEqual(await socket.receive_str(timeout=4), "saved")
+            self.assertIn(name, (await status())["videos"])
+            self.assertEqual(
+                await (await client.get("/recordings/" + name)).read(), data
+            )
+        self.assertFalse(self.bus.torque)
+        self.assertEqual(len(runs), 2)
+
+    async def test_panel_discards_interrupted_tab_video(self):
+        _, _, sample = self.sensor_publishers()
+
+        async def run(seconds, stop, recording):
+            await stop.wait()
+
+        directory = Path(self.temp.name) / "clips"
+        app = panel(
+            self.node, self.config, 8765, run=run, maximum=10, record_dir=directory
+        )
+        headers = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}
+        async with TestClient(TestServer(app), headers=headers) as client:
+            for seq in range(100):
+                sample(seq, True)
+                await asyncio.sleep(0.01)
+                if (await client.get("/frame.jpg")).status == 200:
+                    break
+            ticket = (await (await client.get("/run")).json())["ticket"]
+            body = dict(seconds=10, ticket=ticket, capture_tab=True)
+            self.assertEqual((await client.post("/start", json=body)).status, 200)
+            async with client.ws_connect("/tab-video/" + ticket) as socket:
+                await socket.send_bytes(b"\x00\x00\x00\x18ftypisom")
+            self.assertEqual((await client.post("/stop", json={})).status, 200)
+        self.assertFalse(list(directory.glob("*-panel.*")))
+
+    async def test_panel_with_camera_and_parameter_services(self):
+        self.settings.max_receipt_age_ms = 500
+        demo = self.ros.create_node("decisions_pan_demo")
+        self.addCleanup(demo.destroy_node)
+        bridge = LivePanBridge(self.config, {"start_ns": 0}, None)
+        refresh = bind_thresholds(demo, bridge)
+        camera, _, sample = self.sensor_publishers()
+        app = panel(self.node, self.config, 8765)
+        (images,) = [
+            s for s in self.node.subscriptions if s.topic_name == camera.topic_name
+        ]
+        self.assert_camera_qos(images)
+        headers = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}
+
+        async def serve():
+            while True:
+                self.ros.spin_once(demo, timeout_sec=0)
+                refresh()
+                await asyncio.sleep(0.003)
+
+        async with TestClient(TestServer(app), headers=headers) as client:
+            task = asyncio.create_task(serve())
+            try:
+                self.assertEqual((await client.get("/")).status, 200)
+                self.assertEqual((await client.get("/frame.jpg")).status, 503)
+                change = dict(min_confidence=0.3, max_displacement_rad=0.12)
+
+                async def update(**kwargs):
+                    return await client.post("/thresholds", json=change, **kwargs)
+
+                self.assertEqual((await update()).status, 503)
+                for seq in range(100):
+                    sample(seq, True)
+                    await asyncio.sleep(0.02)
+                    image = await client.get("/frame.jpg")
+                    state = await client.get("/thresholds")
+                    if image.status == state.status == 200:
+                        break
+                self.assertTrue((await image.read()).startswith(b"\xff\xd8"))
+                self.assertTrue(0 < int(image.headers["X-Frame-TTL-Ms"]) <= 500)
+                self.assertEqual((await state.json())["min_confidence"], 0.5)
+                denied = await update(headers={"Origin": "https://example.com"})
+                self.assertEqual(denied.status, 403)
+                bad = await client.post("/thresholds", json={"deadline_ms": 90})
+                self.assertEqual(bad.status, 400)
+                self.assertEqual((await (await update()).json()), change)
+                self.assertEqual(bridge.thresholds.min_confidence, 0.3)
+                await asyncio.sleep(0.51)
+                self.assertEqual((await client.get("/frame.jpg")).status, 503)
+                self.assertEqual((await update()).status, 503)
+                for seq in range(100, 150):
+                    sample(seq, True)
+                    await asyncio.sleep(0.01)
+                    if (await client.get("/frame.jpg")).status == 200:
+                        break
+                self.assertEqual((await client.get("/frame.jpg")).status, 200)
+                topic = camera.topic_name
+                self.node.destroy_publisher(camera)
+                await self.until(lambda: self.node.count_publishers(topic) == 0)
+                self.assertEqual((await client.get("/frame.jpg")).status, 503)
+                self.assertEqual((await update()).status, 503)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_atomic_tuning_via_ros_parameters(self):
+        from rcl_interfaces.srv import SetParametersAtomically
+        from rclpy.parameter import Parameter
+
+        bridge = LivePanBridge(self.config, {"start_ns": 0}, None)
+        refresh = bind_thresholds(self.node, bridge)
+        client = self.node.create_client(
+            SetParametersAtomically, "~/set_parameters_atomically"
+        )
+        await self.until(client.service_is_ready)
+
+        async def update(**values):
+            request = SetParametersAtomically.Request()
+            request.parameters = [
+                Parameter(name, value=value).to_parameter_msg()
+                for name, value in values.items()
+            ]
+            future = client.call_async(request)
+            await self.until(future.done)
+            refresh()
+            return future.result().result.successful
+
+        initial = bridge.thresholds
+        for invalid in (-1.0, float("nan"), float("inf")):
+            self.assertFalse(
+                await update(min_confidence=0.3, max_displacement_rad=invalid)
+            )
+            self.assertFalse(await update(min_confidence=invalid))
+        self.assertFalse(await update(min_confidence=1.01))
+        self.assertFalse(await update(min_confidence=True))
+        self.assertEqual(bridge.thresholds, initial)
+        self.assertTrue(await update(min_confidence=0.3, max_displacement_rad=0.12))
+        self.assertEqual(bridge.thresholds.max_displacement_rad, 0.12)
+        self.assertTrue(await update(max_displacement_rad=0.0))
+        self.assertEqual(
+            bridge.thresholds,
+            replace(initial, min_confidence=0.3, max_displacement_rad=0.0),
+        )
+        self.assertEqual(self.settings.min_confidence, initial.min_confidence)
 
     def test_hardware_demo_requires_opt_in_and_hold(self):
         command = [
@@ -351,9 +697,15 @@ class HardwareDemoTest(PanBusFixture):
             pan_endpoint(self.config, "/board")
 
     async def test_hardware_demo_completes_goal(self):
-        report, rows = await self.run_demo("stop")
+        with redirect_stderr(io.StringIO()) as output:
+            report, rows = await self.run_demo("stop")
+        self.assertIn("min_confidence=0.5 max_displacement_rad=0.03", output.getvalue())
+        self.assertIn("totals goal_complete=1", output.getvalue())
         self.assertEqual(report["route"], "center_subject")
         self.assertEqual(rows[-1]["outcome"], "goal_complete")
+        self.assertEqual(
+            rows[-1]["thresholds"], dict(min_confidence=0.5, max_displacement_rad=0.03)
+        )
         self.assertFalse(self.bus.torque)
         self.assertEqual(self.bus.goals, [])
 
@@ -487,7 +839,12 @@ class PanBusTest(PanBusFixture):
     async def test_live_bridge_samples_while_moving_and_stops_without_arrival(self):
         await self.live_bridge(retarget=False)
 
-    async def live_bridge(self, retarget):
+    async def test_live_tuning_discards_late_retarget_during_motion(self):
+        await self.live_bridge(retarget=False, tune=True)
+
+    async def live_bridge(self, retarget, tune=False):
+        from rclpy.qos import qos_profile_sensor_data
+
         self.node.destroy_publisher(self.pub)
         motor = RosPanMotor(self.node, self.topic, self.prefix)
         await self.until(motor.ready)
@@ -504,9 +861,11 @@ class PanBusTest(PanBusFixture):
         self.choice = "pan_left"
         tracker.sample_period_ns = 10_000_000
         camera, encoder, sample = self.sensor_publishers()
-        subscribe_pan_inputs(
+        image_sub, encoder_sub = subscribe_pan_inputs(
             self.node, self.config, tracker.receive_frame, tracker.position
         )
+        self.assert_camera_qos(image_sub)
+        self.assertEqual(encoder_sub.qos_profile, qos_profile_sensor_data)
         await self.until(
             lambda: all(pub.get_subscription_count() == 1 for pub in (camera, encoder))
         )
@@ -561,6 +920,16 @@ class PanBusTest(PanBusFixture):
                 sample(2, True)
                 await self.until(self.entered.is_set)
                 self.assertEqual(tracker.rows[2]["input_feedback"]["sequence"], 6)
+                if tune:
+                    tracker.set_thresholds(
+                        replace(tracker.thresholds, min_confidence=0.3)
+                    )
+                    self.release.set()
+                    await asyncio.sleep(0.03)
+                    self.assertEqual(tracker.rows[2]["outcome"], "inactive")
+                    self.assertTrue(self.bus.torque)
+                    self.assertEqual(tracker.rows[1]["motor_status"], "moving")
+                    self.assertEqual(self.bus.goals, [2048, 1982])
                 tracker.set_goal(None)
                 await self.until(lambda: not self.bus.torque)
                 for _ in range(5):

@@ -80,6 +80,12 @@ class RosPanMotor:
         await self._call(self._stop)
 
 
+def camera_qos():
+    from rclpy.qos import QoSProfile, ReliabilityPolicy
+
+    return QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)
+
+
 def subscribe_pan_inputs(node, config, receive_frame, position):
     from rclpy.qos import qos_profile_sensor_data
     from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
@@ -88,12 +94,12 @@ def subscribe_pan_inputs(node, config, receive_frame, position):
     (model,) = config.ai.models.single_models
     camera, encoder = tracking_topics(model)
 
-    def subscribe(topic, receive):
+    def subscribe(topic, receive, qos):
         def callback(message):
             receive(PerceptionPacket.FromString(bytes(message.data)))
 
-        return node.create_subscription(
-            UInt8MultiArray, topic, callback, qos_profile_sensor_data
-        )
+        return node.create_subscription(UInt8MultiArray, topic, callback, qos)
 
-    return subscribe(camera, receive_frame), subscribe(encoder, position)
+    return subscribe(camera, receive_frame, camera_qos()), subscribe(
+        encoder, position, qos_profile_sensor_data
+    )
