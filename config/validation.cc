@@ -459,12 +459,146 @@ absl::Status ValidateEthercatBoards(
   return absl::OkStatus();
 }
 
+absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy, bool simulation_only) {
+  using Policy = ai::inference::MotorPolicy;
+  if (policy.requirements().version() != 1)
+    return absl::InvalidArgumentError("ai.motor_policy.requirements.version must be 1");
+  if (policy.questions().empty())
+    return absl::InvalidArgumentError("ai.motor_policy.questions must contain a question");
+
+  std::map<std::string, Policy::Evidence::Kind> evidence;
+  for (const auto& input : policy.requirements().evidence()) {
+    if (input.name().empty() || !evidence.emplace(input.name(), input.kind()).second)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Missing or duplicate evidence name: ", input.name()));
+    if (!Policy::Evidence::Kind_IsValid(input.kind()) ||
+        input.kind() == Policy::Evidence::KIND_UNSPECIFIED)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Unsupported evidence kind for ", input.name()));
+  }
+
+  std::map<std::string, const Policy::Joint*> joints;
+  for (const auto& joint : policy.requirements().joints()) {
+    if (joint.name().empty() || !joints.emplace(joint.name(), &joint).second)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Missing or duplicate policy joint: ", joint.name()));
+    if (joint.mode() != Policy::Joint::ABSOLUTE_POSITION || joint.unit() != Policy::Joint::RADIANS)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Expected absolute position in radians for ", joint.name()));
+    if (!joint.has_minimum() || !joint.has_maximum() || !std::isfinite(joint.minimum()) ||
+        !std::isfinite(joint.maximum()) || joint.minimum() >= joint.maximum())
+      return absl::InvalidArgumentError(
+          absl::StrCat("Invalid policy position limits for ", joint.name()));
+  }
+
+  std::set<std::string> questions;
+  for (const auto& question : policy.questions()) {
+    if (question.id().empty() || !questions.insert(question.id()).second ||
+        (!question.has_operator_goal() && question.prompt().empty()))
+      return absl::InvalidArgumentError(
+          absl::StrCat("Expected unique question ID and instructions for ", question.id()));
+    auto joint = joints.find(question.joint_name());
+    if (joint == joints.end())
+      return absl::InvalidArgumentError(
+          absl::StrCat("Unknown joint for policy question ", question.id()));
+    if (question.inputs().empty() || question.choices().empty())
+      return absl::InvalidArgumentError(
+          absl::StrCat("Missing inputs or choices for ", question.id()));
+    if (question.has_tracking()) {
+      const auto& tracking = question.tracking();
+      if (tracking.has_calibration()) {
+        const auto& cal = tracking.calibration();
+        if (cal.native_unit().empty() || cal.native_unit() == "rad" || !cal.has_zero() ||
+            !std::isfinite(cal.zero()) || !std::isfinite(cal.radians_per_unit()) ||
+            cal.radians_per_unit() == 0)
+          return absl::InvalidArgumentError("Invalid tracking encoder calibration");
+      }
+      if (tracking.has_horizontal_focal_length_widths() &&
+          (!std::isfinite(tracking.horizontal_focal_length_widths()) ||
+           tracking.horizontal_focal_length_widths() <= 0))
+        return absl::InvalidArgumentError("Tracking focal length must be finite and positive");
+      if (!tracking.max_sample_skew_ms())
+        return absl::InvalidArgumentError("Tracking requires positive sample skew");
+      if (!simulation_only && !tracking.has_max_displacement_rad())
+        return absl::InvalidArgumentError(
+            "Tracking requires max_displacement_rad outside hardware-free simulation");
+      if (!std::isfinite(tracking.max_displacement_rad()) || tracking.max_displacement_rad() < 0)
+        return absl::InvalidArgumentError("Tracking displacement must be finite and nonnegative");
+    }
+    std::set<std::string> inputs;
+    for (const auto& input : question.inputs()) {
+      if (!evidence.count(input) || !inputs.insert(input).second)
+        return absl::InvalidArgumentError(
+            absl::StrCat("Unknown or duplicate input for ", question.id(), ": ", input));
+    }
+    std::set<std::string> choices;
+    for (const auto& choice : question.choices()) {
+      if (choice.label().empty() || !choices.insert(choice.label()).second)
+        return absl::InvalidArgumentError(
+            absl::StrCat("Missing or duplicate choice for ", question.id()));
+      switch (choice.outcome_case()) {
+        case Policy::Choice::kNoCommand:
+          if (!Policy::NoCommand::GoalEffect_IsValid(choice.no_command().goal_effect()) ||
+              (!question.has_operator_goal() &&
+               choice.no_command().goal_effect() != Policy::NoCommand::KEEP_GOAL))
+            return absl::InvalidArgumentError("Invalid goal effect for no-motion choice");
+          break;
+        case Policy::Choice::kPosition:
+          if (std::isfinite(choice.position()) && choice.position() >= joint->second->minimum() &&
+              choice.position() <= joint->second->maximum())
+            break;
+          return absl::InvalidArgumentError(
+              absl::StrCat("Position outside policy limits for ", choice.label()));
+        case Policy::Choice::kPositionDelta:
+          if (std::isfinite(choice.position_delta())) break;
+          return absl::InvalidArgumentError(
+              absl::StrCat("Nonfinite position_delta for ", choice.label()));
+        default:
+          return absl::InvalidArgumentError(absl::StrCat("Missing outcome for ", choice.label()));
+      }
+    }
+    if (question.has_operator_goal()) {
+      if (!question.has_tracking() || inputs != std::set<std::string>{"frame", "goal"} ||
+          evidence.at("frame") != Policy::Evidence::RGB8 ||
+          evidence.at("goal") != Policy::Evidence::JSON)
+        return absl::InvalidArgumentError(
+            "An operator goal requires a frame, goal text and joint feedback");
+      bool has_hold = false, negative = false, positive = false;
+      for (const auto& choice : question.choices()) {
+        if (choice.has_no_command()) {
+          has_hold |= choice.no_command().goal_effect() == Policy::NoCommand::KEEP_GOAL;
+        } else if (choice.has_position_delta() && choice.position_delta() != 0) {
+          negative |= choice.position_delta() < 0;
+          positive |= choice.position_delta() > 0;
+        } else {
+          return absl::InvalidArgumentError(
+              "An operator goal may only select a bounded step or no motion");
+        }
+      }
+      if (!has_hold || !(negative || positive) || choices.size() > 255)
+        return absl::InvalidArgumentError(
+            "An operator goal requires a hold and a bounded step, with at most 255 choices");
+      if (question.operator_goal().directional_tracking() &&
+          (!negative || !positive || question.operator_goal().allow_measured_targets() ||
+           (!simulation_only && !question.tracking().has_horizontal_focal_length_widths())))
+        return absl::InvalidArgumentError(
+            "Directional tracking requires both directions, no named targets and calibrated "
+            "hardware camera geometry");
+    }
+  }
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 absl::Status ValidateConfig(const config::Config& config) {
   if (!config::General::Ros2LogMode_IsValid(config.general().ros2_log_mode()))
     return absl::InvalidArgumentError("Unknown general.ros2_log_mode");
   ABSL_RETURN_IF_ERROR(joshua::ValidateRobotClockConfig(config.general().robot_clock()));
+  const bool simulation_only =
+      config.general().operation_mode() == General::MODE_SIMULATION && !config.has_robot();
+  if (config.ai().has_motor_policy())
+    ABSL_RETURN_IF_ERROR(ValidateMotorPolicy(config.ai().motor_policy(), simulation_only));
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
   for (const auto& board : robot.boards()) {
