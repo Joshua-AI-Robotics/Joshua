@@ -1,7 +1,9 @@
 import asyncio
+import copy
 from collections import deque
+from dataclasses import asdict
 
-from ai.inference.named_action_policy import NoCommand
+from ai.inference.named_action_policy import NoCommand, TrackingThresholds
 from tools.decisions.pan_command import (
     configured_pan_range,
     tracking_action,
@@ -135,14 +137,38 @@ class LivePanTracking(PanTracking):
 class LivePanBridge(LivePanTracking):
     _arrival_tolerance_ticks = 6
 
-    def __init__(self, config, trace, motor):
-        super().__init__(config, trace)
+    def __init__(self, config, trace, motor, *, stopping=None):
+        super().__init__(copy.deepcopy(config), trace)
         self.motor = motor
+        self._stopping = stopping
         self._feedback = asyncio.Event()
         self._receipt = None
         self._hold = False
         timeout_ms = self.actuator.control_policy.command_timeout_ms or 1000
         self._idle_ns = timeout_ms * 1_000_000 * 4 // 5
+
+    @property
+    def thresholds(self):
+        return TrackingThresholds.from_settings(self.settings)
+
+    def set_thresholds(self, thresholds: TrackingThresholds):
+        if not isinstance(thresholds, TrackingThresholds):
+            raise TypeError("Expected tracking thresholds")
+        if thresholds == self.thresholds:
+            return
+        if self._request is not None:
+            row = self.rows[self._request.id.sequence]
+            if row["command_rad"] is None:
+                row["thresholds_changed"] = True
+        if self.session is not None:
+            self.runtime.set_tracking_thresholds(thresholds)
+        thresholds.apply_to(self.settings)
+        self._request = None
+        if self._receipt is not None:
+            event, self._receipt = self._receipt, None
+            self.rows[event.request_id.sequence]["motor_status"] = "rejected"
+            super().record(event)
+        self._feedback.set()
 
     def position(self, packet):
         super().position(packet)
@@ -156,7 +182,10 @@ class LivePanBridge(LivePanTracking):
         if self.session is None:
             return False
         segment = self.segment
+        count = len(self.rows)
         accepted = self.sample_frame(self.session, self.generation, packet)
+        if len(self.rows) > count:
+            self.rows[count + 1]["thresholds"] = asdict(self.thresholds)
         if self.segment != segment:
             self._feedback.set()
         return accepted
@@ -193,6 +222,9 @@ class LivePanBridge(LivePanTracking):
         return round(cal.zero + self.latest.value / cal.radians_per_unit)
 
     def _motion_tick(self, result):
+        if self._stopping is not None and self._stopping():
+            return None
+
         def hold():
             self.rows[result.request_id.sequence]["motor_status"] = "target_passed"
             self._hold = True

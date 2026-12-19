@@ -182,6 +182,16 @@ the skill may end or pause a goal.
 `max_displacement_rad` bounds movement between capture and reply. Zero
 requires unchanged feedback. Only `MODE_SIMULATION` without a `robot` block
 may omit the field to accept any displacement during inference.
+
+For a running named policy with one tracking question and a configured
+displacement limit, call `PolicyRuntime.set_tracking_thresholds` on its
+session event loop with a `TrackingThresholds` value. A changed pair cancels
+outstanding requests before updating the session's private settings.
+The Decisions predictor reads the confidence threshold at request start.
+The caller owns any already dispatched command and must invalidate queued
+commands and use the same thresholds for its final feedback check. Closing
+the session discards its overrides.
+
 Recorded playback drives elapsed deadlines on the recorded host's
 steady-clock timeline. Real-time playback uses local monotonic elapsed time
 so cancellation and network deadlines continue if RobotTime pauses.

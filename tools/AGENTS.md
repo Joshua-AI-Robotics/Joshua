@@ -205,6 +205,143 @@ local monotonic time so paused RobotTime cannot extend them. A successful
 run prints the routing receipt followed by frame results as JSON Lines.
 Stop the board and camera nodes separately after the run.
 
+### Tuning a running pan demo
+
+The tracking demo and preview subscribe to camera packets with reliable
+delivery and keep only the latest sample. The camera publisher must offer
+reliable delivery, as the shipped hardware preset does. The encoder keeps
+its sensor data QoS. Both paths still enforce the configured receipt age.
+
+Before the first frame the preview shows **Waiting for camera**. On a
+failed request or expiry it dims the last image and marks it **Stale frame**.
+The server derives the remaining lifetime from the camera's host receipt
+time. The browser uses local elapsed time from the request start to expire
+the display even if a response stalls. The retained image is display only.
+Start and tuning require fresh frames. Stop remains available during a run,
+and live display resumes automatically with a fresh frame.
+
+For repeated operator-controlled trials, start the board and camera as above
+and run the following command **instead of** the one-shot demo and separate
+panel. Use a dedicated ROS domain. This command enables motion controls on
+the loopback interface. Only use it on a trusted local machine.
+
+```bash
+bazel-bin/tools/decisions/hardware_demo --config "$preset" \
+  --board-node /pan_test_board_pubsub --enable-motion --panel --duration-seconds 600 \
+  --goal "Follow any mug. Keep the center of the mug’s body aligned with the vertical centerline of the camera image."
+```
+
+Open `http://127.0.0.1:8765/` in the host browser. Verify the preview and
+travel before each Start. The duration argument sets the initial and maximum
+run length in seconds. Edit the limit while idle. Each Start opens a new
+demo node and policy session with preset thresholds. The elapsed display
+includes discovery. The tracking time limit begins after discovery.
+Stop cancels pending work and requests normal shutdown even if the preview
+is unavailable. Wait for Ready before starting again. The camera remains
+on between runs. Closing the tab does not stop tracking. Keep the physical
+stop accessible. Inspect any fault before relaunching. Ctrl+C closes the
+panel and ends the current run. Shut down the board and camera separately.
+
+Each Start in `hardware_demo --panel` automatically records the configured
+camera topic to a local H.264 MP4. Idle preview is never recorded. Toggle
+**Camera footer** before Start to include a footer with the latest
+completed decision, confidence, absolute pan change and effective limits.
+Pan change compares the input and result feedback in the decision receipt.
+The footer never enters the model input. Stop, timeout and normal completion
+finalize the file after motion cleanup. Use **Watch** or **Download MP4**
+under the preview for completed clips in this panel session. Files persist
+in `output/decisions-live/recordings` by default. Select a writable host
+mount with `--record-dir` when running in a temporary container.
+
+For a second MP4 of the visible panel, use desktop Chrome. Leave **Record
+this tab** checked, fit the preview and both sliders in the viewport, and
+enable **Center guide** if desired. While idle, **Check recording** tests
+sharing and MP4 encoding in memory without requesting motion or saving a
+clip. Choose the current Joshua tab. The panel checks its capture handle
+or, if the handle is absent, asks Chrome to crop the capture to this page's
+root element. If verification fails, check the displayed error.
+Press Start and share the current Joshua tab again to track.
+Canceling or choosing another tab leaves the run idle. Browsers without
+tab identity checks or MP4 recording offer camera recording alone.
+The **Full panel** clip shows the visible page as it changes, including
+slider movement, values, guide and timer. Browser controls, other tabs and
+audio are excluded. Only camera frames go to the policy.
+
+The recorder prefers H.264 `avc3` so a change in tab dimensions can carry
+updated decoder parameters. For the older MP4 fallback, keep the window
+size fixed. To verify resize handling in Chrome, use a simulated feed,
+record while changing the viewport width and height, then play the saved
+clip through each resize. Check every frame with
+`ffmpeg -v error -xerror -err_detect explode -i "$clip" -fps_mode passthrough -enc_time_base 1:30000 -f null -`.
+The frame count alone can hide decoder errors.
+
+Use the panel's Stop button and keep the tab open until **Tab saved**.
+Ending browser sharing alone ends tab recording while tracking continues.
+The browser streams MP4 chunks over a loopback WebSocket authorized once
+per run. This captures browser rendering that ROS topics cannot reproduce.
+Only completed uploads appear as `pan-<id>-panel.mp4` alongside the camera
+clip `pan-<id>.mp4`. The browser uses its own capture timing. The JSON Lines
+timestamps apply only to the camera clip.
+
+The panel reuses its validated ROS image subscription. The MP4 is a playable
+review copy. Use rosbag2 for full topic replay. The encoder runs on a
+worker thread with a six-frame queue. Overload drops frames instead of
+blocking motor control. The panel reports recorder drops and file errors.
+Frame presentation times use differences between camera host receipt stamps
+on the same local boot clock. The accompanying JSON Lines file maps video
+timestamps to camera identities, sequences, original timestamps, clock IDs,
+discontinuities and the latest decision request. A run with no valid frames
+produces no clip. The separate panel and one-shot CLI do not record.
+
+For video and sliders, build `//tools/decisions:pan_panel` and run it in a
+separate process in the same ROS domain as the camera and demo. In a
+host-networked dev container, open `http://127.0.0.1:8765/` on the host.
+
+```bash
+bazel build //tools/decisions:pan_panel
+bazel-bin/tools/decisions/pan_panel --config "$preset"
+```
+
+The loopback-only panel subscribes to the configured frame topic. It shows
+video as soon as the camera is publishing. Its controls require a fresh frame
+from a single publisher and the demo's ROS parameter services. Release a
+slider or edit its number to submit a change. The displacement slider gives
+more precision near zero and spans the configured travel. Restore preset
+applies both original thresholds atomically. Readback shows the committed
+values. The center guide is a browser overlay and never enters the policy
+input. The standalone panel cannot start or stop motion. Closing the tab leaves the
+demo running. Stop the panel process with Ctrl+C.
+
+After discovery, use another terminal in the same ROS domain and container.
+The hardware preset starts with `min_confidence=0.5` and
+`max_displacement_rad=0.03`. For example, change one value at a time and
+watch the terminal totals for each pair.
+
+```bash
+ros2 param get /decisions_pan_demo min_confidence
+ros2 param get /decisions_pan_demo max_displacement_rad
+ros2 param set /decisions_pan_demo min_confidence 0.3
+ros2 param set /decisions_pan_demo max_displacement_rad 0.12
+```
+
+Use decimal values. Action confidence accepts 0.0 through 1.0. Displacement
+accepts finite nonnegative radians and measures the absolute change in pan
+position since capture. Zero requires unchanged feedback. A higher limit
+allows a decision based on a frame captured farther from the current pan
+angle. A lower confidence threshold admits less certain decisions. Neither
+parameter changes the action size, routing confidence, deadlines, travel
+limits or stop behavior.
+
+The demo reads committed ROS parameters after each spin on the policy event
+loop. Each change discards outstanding predictions and unpublished commands.
+An already published target remains under the normal motion checks.
+Each frame receipt includes its effective `thresholds`. Standard error shows
+the choice, confidence, outcome and totals for that pair. Look for
+`low_confidence`, `feedback_moved` and `expired` alongside the model's
+`hold` choices. Changes last only until the demo exits.
+
+### Pan feedback and motion
+
 The bridge retains recent encoder samples, pairs each eligible frame with
 the closest receipt in the same host clock domain, and keeps the newest
 encoder reading for the final motion check. Invalid or unpaired frames do

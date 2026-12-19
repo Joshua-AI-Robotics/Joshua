@@ -11,6 +11,34 @@ from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 
 
 @dataclass(frozen=True)
+class TrackingThresholds:
+    min_confidence: float
+    max_displacement_rad: float
+
+    def __post_init__(self):
+        if type(self.min_confidence) is not float or not 0 <= self.min_confidence <= 1:
+            raise ValueError("min_confidence must be a double in [0, 1]")
+        if (
+            type(self.max_displacement_rad) is not float
+            or not math.isfinite(self.max_displacement_rad)
+            or self.max_displacement_rad < 0
+        ):
+            raise ValueError("max_displacement_rad must be a finite nonnegative double")
+
+    @classmethod
+    def from_settings(cls, settings):
+        (question,) = settings.policy.questions
+        if not question.tracking.HasField("max_displacement_rad"):
+            raise ValueError("Live tuning requires a configured displacement limit")
+        return cls(settings.min_confidence, question.tracking.max_displacement_rad)
+
+    def apply_to(self, settings):
+        (question,) = settings.policy.questions
+        settings.min_confidence = self.min_confidence
+        question.tracking.max_displacement_rad = self.max_displacement_rad
+
+
+@dataclass(frozen=True)
 class RequestId:
     run: str
     config: str

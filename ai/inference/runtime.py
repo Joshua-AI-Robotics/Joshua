@@ -15,6 +15,7 @@ from ai.inference.named_action_policy import (
     ChoiceAnswer,
     NoCommand,
     PolicyResult,
+    TrackingThresholds,
     bind_question,
     map_answer,
     sample_ids,
@@ -88,6 +89,7 @@ class PolicyRuntime:
         self._validate_spec = validate_spec
         self._expires_ns = 0
         self._session = None
+        self._session_settings = None
         self.adapter = adapter
         self.spec = None
         self._steps = deque()
@@ -124,6 +126,18 @@ class PolicyRuntime:
         self._steps.clear()
         if self._session is not None:
             self._session.cancel_pending()
+
+    def set_tracking_thresholds(self, thresholds: TrackingThresholds):
+        if not isinstance(thresholds, TrackingThresholds):
+            raise TypeError("Expected tracking thresholds")
+        if self._session_settings is None:
+            raise RuntimeError("No active named action policy")
+        settings, provider = self._session_settings
+        if thresholds == TrackingThresholds.from_settings(settings):
+            return
+        self.cancel_pending()
+        thresholds.apply_to(settings)
+        provider.min_confidence = thresholds.min_confidence
 
     def close(self):
         if self._session is not None:
@@ -221,9 +235,8 @@ class PolicyRuntime:
             settings = copy.deepcopy(self.adapter.settings)
             if settings.policy.requirements != spec.named_action_policy:
                 raise ValueError("Policy requirements changed after initialization")
-            async with self.adapter.predictor(
-                copy.deepcopy(settings), client
-            ) as predict:
+            provider = copy.deepcopy(settings)
+            async with self.adapter.predictor(provider, client) as predict:
                 session = PolicySession(
                     run=run,
                     config=config_id,
@@ -238,6 +251,7 @@ class PolicyRuntime:
                     schedule_at=schedule_at,
                 )
                 self._session = session
+                self._session_settings = settings, provider
                 try:
                     yield session
                 finally:
@@ -245,5 +259,6 @@ class PolicyRuntime:
                         await session.close()
                     finally:
                         self._session = None
+                        self._session_settings = None
         finally:
             self.close()
