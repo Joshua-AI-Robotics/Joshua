@@ -2,12 +2,15 @@ import argparse
 import asyncio
 import json
 import math
+import os
+import queue
 import signal
 import sys
+import threading
 import time
 import uuid
 from collections import Counter, defaultdict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -163,11 +166,41 @@ def bind_thresholds(node, bridge):
     return refresh
 
 
-def report_decisions(rows, statistics, sequence, recording):
+@contextmanager
+def progress_output(fd):
+    lines = queue.Queue(maxsize=64)
+
+    def emit(line):
+        with suppress(queue.Full):
+            lines.put_nowait(line)
+
+    def write():
+        with suppress(OSError):
+            while (line := lines.get()) is not None:
+                data = (line + "\n").encode()
+                while data:
+                    data = data[os.write(fd, data) :]
+
+    worker = threading.Thread(target=write, daemon=True)
+    worker.start()
+    try:
+        yield emit
+    finally:
+        if lines.full():
+            with suppress(queue.Empty):
+                lines.get_nowait()
+        lines.put_nowait(None)
+        worker.join(timeout=0.1)
+
+
+def report_decisions(rows, statistics, sequence, recording, progress):
     while sequence in rows and "outcome" in rows[sequence]:
         row = rows[sequence]
         if recording is not None:
             recording.latest = row
+        if progress is None:
+            sequence += 1
+            continue
         thresholds = row["thresholds"]
         counts = statistics[
             thresholds["min_confidence"], thresholds["max_displacement_rad"]
@@ -178,20 +211,27 @@ def report_decisions(rows, statistics, sequence, recording):
         counts[outcome] += 1
         totals = " ".join(f"{name}={count}" for name, count in counts.items())
         decision = row.get("decision", {})
-        print(
+        progress(
             f"frame={sequence} min_confidence={thresholds['min_confidence']} "
             f"max_displacement_rad={thresholds['max_displacement_rad']} "
             f"choice={decision.get('choice')} confidence={decision.get('confidence')} "
-            f"outcome={outcome} totals {totals}",
-            file=sys.stderr,
-            flush=True,
+            f"outcome={outcome} totals {totals}"
         )
         sequence += 1
     return sequence
 
 
 async def run_hardware(
-    node, config, board_node, api, goal, duration, stop, *, recording=None
+    node,
+    config,
+    board_node,
+    api,
+    goal,
+    duration,
+    stop,
+    *,
+    recording=None,
+    progress=None,
 ):
     import rclpy
 
@@ -218,7 +258,9 @@ async def run_hardware(
             refresh()
             if not ready():
                 raise RuntimeError("Lost or ambiguous ROS endpoint")
-            sequence = report_decisions(bridge.rows, statistics, sequence, recording)
+            sequence = report_decisions(
+                bridge.rows, statistics, sequence, recording, progress
+            )
             if turn.done():
                 report = turn.result()
                 if report["outcome"] != "completed":
@@ -239,7 +281,7 @@ async def run_hardware(
                 await asyncio.sleep(0.001)
             await shutdown
             await asyncio.gather(turn, return_exceptions=True)
-            report_decisions(bridge.rows, statistics, sequence, recording)
+            report_decisions(bridge.rows, statistics, sequence, recording, progress)
         if goals.task is not None and not goals.task.cancelled():
             goals.task.result()
     if turn.cancelled():
@@ -249,7 +291,7 @@ async def run_hardware(
     return turn.result(), list(bridge.rows.values())
 
 
-async def main(args):
+async def main(args, progress):
     config = load_tracking_config(args.config)
     setup_import_paths()
     import rclpy
@@ -277,6 +319,7 @@ async def main(args):
                         duration,
                         end,
                         recording=recording,
+                        progress=progress,
                     )
                 finally:
                     node.destroy_node()
@@ -304,10 +347,7 @@ async def main(args):
                 await runner.setup()
                 try:
                     await web.TCPSite(runner, "127.0.0.1", args.port).start()
-                    print(
-                        f"Waiting for Start at http://127.0.0.1:{args.port}/",
-                        file=sys.stderr,
-                    )
+                    progress(f"Waiting for Start at http://127.0.0.1:{args.port}/")
                     await stop.wait()
                 finally:
                     await runner.cleanup()
@@ -338,4 +378,6 @@ if __name__ == "__main__":
         help="Local MP4 directory for panel runs",
     )
     parser.add_argument("--port", type=int, default=8765)
-    asyncio.run(main(parser.parse_args()))
+    args = parser.parse_args()
+    with progress_output(sys.stderr.fileno()) as progress:
+        asyncio.run(main(args, progress))
