@@ -223,11 +223,7 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(
             command[command.index("mcp-serve") + 1 :],
             [
-                "/opt/joshua-mcp/tools/mcp/config_validation_server",
-                "--validator",
-                "/opt/joshua-mcp/config/joshua_validate_config",
-                "--inspector",
-                "/opt/joshua-mcp/config/joshua_inspect_config",
+                "/opt/joshua-mcp/tools/mcp/observation_server",
                 "--config-root",
                 "/configs",
                 "--ros-config",
@@ -237,6 +233,9 @@ class RuntimeTest(unittest.TestCase):
                 "--image-observer",
                 "/opt/joshua-mcp/tools/mcp/image_observer",
             ],
+        )
+        self.assertEqual(
+            env["JOSHUA_MCP_CONFIG_ROOT"], str(self.runtime.config_root)
         )
         immutable = "container:" + self.camera_runtime["Id"]
         self.assertEqual(env["JOSHUA_MCP_NETWORK_MODE"], immutable)
@@ -612,20 +611,57 @@ class RuntimeTest(unittest.TestCase):
             self.prepare()
         self.assertEqual(self.runtime.read_state(), first)
 
-    def test_check_runs_real_protocol_client_with_optional_candidate(self):
+    def test_check_runs_real_protocol_client(self):
         self.prepare()
         with mock.patch.object(runtime, "require_host"):
-            report = self.runtime.check("example/candidate.pbtxt")
+            report = self.runtime.check()
         self.assertTrue(report["ok"])
         command = next(args for args, _ in reversed(self.calls) if "mcp-check" in args)
         self.assertEqual(
-            command[-3:],
-            [
-                "/opt/joshua-mcp/tools/mcp/setup_smoke",
-                "--config",
-                "example/candidate.pbtxt",
-            ],
+            command[-1:],
+            ["/opt/joshua-mcp/tools/mcp/setup_smoke"],
         )
+
+    def test_legacy_prepared_generation_prompts_prepare_and_recovers(self):
+        state = self.prepare()
+        generation = self.runtime.state_dir / state["generation"]
+        mcp_dir = generation / "tools/mcp"
+        old_bin = mcp_dir / "config_validation_server"
+        new_bin = mcp_dir / "observation_server"
+        manifest_path = generation / "generation.json"
+        generation.chmod(0o755)
+        mcp_dir.chmod(0o755)
+        manifest_path.chmod(0o644)
+        new_bin.rename(old_bin)
+        manifest = json.loads(manifest_path.read_text())
+        manifest["files"] = runtime.file_hashes(generation)
+        manifest_path.write_text(json.dumps(manifest))
+        manifest_path.chmod(0o444)
+        mcp_dir.chmod(0o555)
+        generation.chmod(0o555)
+        self.calls.clear()
+        with mock.patch.object(runtime, "require_host"):
+            with self.assertRaisesRegex(
+                runtime.McpError, "observation_server.*prepare"
+            ):
+                self.runtime.serve()
+        self.assertFalse(any("mcp-serve" in args for args, _ in self.calls))
+        recovered = self.prepare()
+        self.assertNotEqual(recovered["generation"], state["generation"])
+        self.serve()
+
+    def test_camera_serve_rejects_unsafe_or_partial_config_before_container(self):
+        self.prepare()
+        self.calls.clear()
+        for kwargs in (
+            {"ros_config": "../outside.pbtxt", "camera_id": "sensor:webcam", "runtime_container": "camera-runtime"},
+            {"ros_config": "/etc/passwd", "camera_id": "sensor:webcam", "runtime_container": "camera-runtime"},
+            {"ros_config": "", "camera_id": "sensor:webcam", "runtime_container": "camera-runtime"},
+            {"ros_config": "example/publish_camera.pbtxt", "camera_id": "sensor:webcam"},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(runtime.McpError):
+                self.runtime.serve(**kwargs)
+        self.assertFalse(any("run" in args for args, _ in self.calls))
 
     def test_prepare_refuses_source_change_before_publication(self):
         with mock.patch.object(runtime, "require_host"), mock.patch.object(

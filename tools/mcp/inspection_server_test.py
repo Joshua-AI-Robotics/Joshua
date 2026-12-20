@@ -1,4 +1,4 @@
-"""Read-only inspection contract, including config-free discovery and test history."""
+"""Read-only runtime observation MCP contract and snapshot containment tests."""
 
 import asyncio
 import copy
@@ -13,436 +13,80 @@ from pathlib import Path
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from tools.mcp.config_validation_server import ValidationService
-from tools.mcp.inspection_adapters import CppSetupInspector
 from tools.mcp.snapshot_observer import SnapshotObserver
 
 RUNFILES = Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"]
-SERVER = RUNFILES / "tools/mcp/config_validation_server"
-VALIDATOR = RUNFILES / "config/joshua_validate_config"
-INSPECTOR = RUNFILES / "config/joshua_inspect_config"
+SERVER = RUNFILES / "tools/mcp/observation_server"
 FIXTURE = RUNFILES / "launcher/node_manager/observation_fixture"
 
 
-def candidate(name="camera", node_id=2):
-    return (
-        f'general {{name: "{name}"}} robot {{perceptions {{single_perceptions {{'
-        f'sensor_name: "{name}" sensor_type: IMAGE opencv_config {{fourcc: "MJPG"}} '
-        f"node {{id: {node_id} node_type: CAMERA_PUBLISHER}} }} }} }}"
-    )
-
-
-def oversized_candidate():
-    entries = []
-    for i in range(128):
-        name = str(i) + "x" * 390
-        entries.append(
-            f'single_perceptions {{sensor_name: "{name}" sensor_type: IMAGE '
-            'opencv_config {fourcc: "MJPG"} node {id: 2 node_type: CAMERA_PUBLISHER}}'
-        )
-    return "robot {perceptions {" + " ".join(entries) + "}}"
-
-
-class InspectionContractTest(unittest.TestCase):
-    def test_seven_async_methods_have_small_backend_interfaces(self):
+class ObservationContractTest(unittest.TestCase):
+    def test_runtime_observer_interface_has_three_async_methods(self):
         spec = importlib.util.find_spec("tools.mcp.interfaces")
-        self.assertIsNotNone(
-            spec, "Seven-tool SetupInspector/RuntimeObserver API is missing"
-        )
+        self.assertIsNotNone(spec, "RuntimeObserver API is missing")
         import inspect
 
-        from tools.mcp.interfaces import RuntimeObserver, SetupInspector
+        from tools.mcp.interfaces import RuntimeObserver
 
-        for cls, names in (
-            (
-                SetupInspector,
-                (
+        names = ("get_runtime_status", "get_recent_logs", "get_feedback")
+        self.assertEqual(set(RuntimeObserver.__abstractmethods__), set(names))
+        for name in names:
+            self.assertTrue(inspect.iscoroutinefunction(getattr(RuntimeObserver, name)))
+
+
+class ObservationServerCatalogTest(unittest.IsolatedAsyncioTestCase):
+    async def test_default_catalog_exposes_only_runtime_observation_tools(self):
+        params = StdioServerParameters(
+            command=str(SERVER),
+            args=[],
+            env={"LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", "")},
+        )
+        async with stdio_client(params) as (reader, writer):
+            async with ClientSession(reader, writer) as client:
+                initialized = await client.initialize()
+                self.assertEqual(initialized.serverInfo.name, "joshua-observation")
+                tools = (await client.list_tools()).tools
+                self.assertEqual(
+                    {t.name for t in tools},
+                    {"get_runtime_status", "get_recent_logs", "get_feedback"},
+                )
+                self.assertTrue(all(t.annotations.readOnlyHint for t in tools))
+                self.assertTrue(all(t.outputSchema for t in tools))
+                status = await client.call_tool("get_runtime_status", {})
+                self.assertTrue(status.isError)
+                self.assertEqual(status.structuredContent["status_code"], "UNAVAILABLE")
+                for removed in (
                     "list_supported_components",
+                    "list_supported_hardware",
+                    "list_hardware_test_records",
+                    "query_hardware_catalog",
                     "validate_config",
                     "list_devices",
                     "describe_device",
-                ),
-            ),
-            (
-                RuntimeObserver,
-                ("get_runtime_status", "get_recent_logs", "get_feedback"),
-            ),
-        ):
-            self.assertEqual(set(cls.__abstractmethods__), set(names))
-            for name in names:
-                self.assertTrue(inspect.iscoroutinefunction(getattr(cls, name)))
-        self.assertEqual(
-            list(
-                inspect.signature(SetupInspector.list_supported_components).parameters
-            ),
-            ["self"],
-        )
-
-
-class InspectionBehaviorTest(unittest.IsolatedAsyncioTestCase):
-    async def test_oversized_helper_report_is_one_bounded_error(self):
-        with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "large.pbtxt").write_text(oversized_candidate())
-            root_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                process = await asyncio.create_subprocess_exec(
-                    str(INSPECTOR),
-                    "--operation",
-                    "list_devices",
-                    "--config-root-fd",
-                    str(root_fd),
-                    "--config",
-                    "large.pbtxt",
-                    pass_fds=(root_fd,),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-            finally:
-                os.close(root_fd)
-            try:
-                stdout, stderr = await asyncio.wait_for(process.communicate(), 10)
-            finally:
-                if process.returncode is None:
-                    process.kill()
-                    await process.wait()
-            self.assertEqual(process.returncode, 1, stderr)
-            self.assertLessEqual(len(stdout), 65536)
-            self.assertTrue(stdout.endswith(b"\n"))
-            self.assertEqual(stdout.count(b"\n"), 1)
-            report = json.loads(stdout)
-            self.assertEqual(report["scope"], "setup_inspection")
-            self.assertEqual(report["stage"], "inspection")
-            self.assertEqual(report["status_code"], "RESOURCE_EXHAUSTED")
-            self.assertEqual(report["data"], {})
-            print(f"Bounded oversized helper report: {len(stdout)} bytes")
-
-    async def test_oversized_sdk_report_preserves_helper_error_and_recovers(self):
-        with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "large.pbtxt").write_text(oversized_candidate())
-            Path(directory, "small.pbtxt").write_text(candidate("small"))
-            params = StdioServerParameters(
-                command=str(SERVER),
-                args=[
-                    "--validator",
-                    str(VALIDATOR),
-                    "--inspector",
-                    str(INSPECTOR),
-                    "--config-root",
-                    directory,
-                ],
-                env={"LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", "")},
-            )
-            async with stdio_client(params) as (reader, writer):
-                async with ClientSession(reader, writer) as client:
-                    await client.initialize()
-                    result = await client.call_tool(
-                        "list_devices", {"config_path": "large.pbtxt"}
-                    )
-                    self.assertTrue(result.isError, result)
-                    report = result.structuredContent
-                    self.assertLessEqual(len(json.dumps(report).encode("utf-8")), 65536)
-                    self.assertEqual(report["scope"], "setup_inspection")
-                    self.assertEqual(report["operation"], "list_devices")
-                    self.assertEqual(report["stage"], "inspection")
-                    self.assertEqual(report["status_code"], "RESOURCE_EXHAUSTED")
-                    self.assertEqual(report["data"], {})
-                    result = await client.call_tool(
-                        "list_devices", {"config_path": "small.pbtxt"}
-                    )
-                    self.assertFalse(result.isError, result)
+                    "\u6f22" * 12000,
+                ):
+                    result = await client.call_tool(removed, {})
+                    self.assertTrue(result.isError, removed[:32])
+                    self.assertIsNone(result.structuredContent, removed[:32])
+                    raw_text = result.content[0].text
+                    self.assertLessEqual(len(raw_text.encode("utf-8")), 65536)
+                    payload = json.loads(raw_text)
                     self.assertEqual(
-                        result.structuredContent["data"]["devices"][0]["device_id"],
-                        "sensor:small",
+                        payload["status_code"], "INVALID_ARGUMENT", removed[:32]
                     )
-
-    async def test_non_ascii_mcp_report_is_bounded_and_recovers(self):
-        with tempfile.TemporaryDirectory() as directory:
-            text = "\u6f22" * 12000
-            large = candidate().replace('name: "camera"', f'name: "{text}"', 1)
-            Path(directory, "large.pbtxt").write_text(large, encoding="utf-8")
-            Path(directory, "small.pbtxt").write_text(candidate("small"))
-            backend = CppSetupInspector(
-                ValidationService(directory, str(VALIDATOR)), str(INSPECTOR)
-            )
-            self.addAsyncCleanup(backend.aclose)
-            report = await backend.list_devices("large.pbtxt")
-            self.assertEqual(report["status_code"], "OK", report)
-            self.assertLess(len(json.dumps(report, ensure_ascii=False).encode()), 65536)
-            self.assertGreater(len(json.dumps(report, ensure_ascii=True)), 65536)
-            params = StdioServerParameters(
-                command=str(SERVER),
-                args=[
-                    "--validator",
-                    str(VALIDATOR),
-                    "--inspector",
-                    str(INSPECTOR),
-                    "--config-root",
-                    directory,
-                ],
-                env={"LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", "")},
-            )
-            async with stdio_client(params) as (reader, writer):
-                async with ClientSession(reader, writer) as client:
-                    await client.initialize()
-                    result = await client.call_tool(
-                        "list_devices", {"config_path": "large.pbtxt"}
-                    )
-                    self.assertTrue(result.isError)
+                for name, args in (
+                    ("get_recent_logs", {"min_level": []}),
+                    ("get_feedback", {"sensor_id": []}),
+                    ("get_feedback", {"sensor_id": ""}),
+                    ("get_feedback", {"sensor_id": "bad\x00id"}),
+                ):
+                    result = await client.call_tool(name, args)
+                    self.assertTrue(result.isError, (name, args))
                     self.assertEqual(
-                        result.structuredContent["status_code"], "RESOURCE_EXHAUSTED"
+                        result.structuredContent["status_code"],
+                        "INVALID_ARGUMENT",
+                        (name, args),
                     )
-                    self.assertEqual(result.structuredContent["data"], {})
-                    self.assertLessEqual(len(result.content[0].text.encode()), 65536)
-                    result = await client.call_tool(
-                        "list_devices", {"config_path": "small.pbtxt"}
-                    )
-                    self.assertFalse(result.isError, result)
-                    self.assertEqual(
-                        result.structuredContent["data"]["devices"][0]["device_id"],
-                        "sensor:small",
-                    )
-
-    async def test_catalog_no_config_then_multiple_candidates_and_confined_errors(self):
-        with tempfile.TemporaryDirectory() as directory:
-            args = [
-                "--validator",
-                str(VALIDATOR),
-                "--inspector",
-                str(INSPECTOR),
-                "--config-root",
-                directory,
-            ]
-            async with stdio_client(
-                StdioServerParameters(
-                    command=str(SERVER),
-                    args=args,
-                    # The Docker entrypoint sources ROS; the SDK otherwise strips
-                    # its shared-library path from the server/helper environment.
-                    env={"LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", "")},
-                )
-            ) as (reader, writer):
-                async with ClientSession(reader, writer) as client:
-                    await client.initialize()
-                    tools = (await client.list_tools()).tools
-                    self.assertEqual(
-                        {t.name for t in tools},
-                        {
-                            "list_supported_components",
-                            "list_supported_hardware",
-                            "list_hardware_test_records",
-                            "query_hardware_catalog",
-                            "validate_config",
-                            "list_devices",
-                            "describe_device",
-                            "get_runtime_status",
-                            "get_recent_logs",
-                            "get_feedback",
-                        },
-                    )
-                    self.assertTrue(all(t.annotations.readOnlyHint for t in tools))
-                    self.assertTrue(all(t.outputSchema for t in tools))
-                    result = await client.call_tool(
-                        "list_supported_hardware",
-                        {"kind": "camera", "query": "XWF-1080P"},
-                    )
-                    self.assertFalse(result.isError, result)
-                    models = result.structuredContent
-                    self.assertEqual(models["scope"], "hardware_catalog")
-                    model = models["data"]["hardware"][0]
-                    self.assertEqual(model["model"], "XWF-1080P")
-                    self.assertNotIn("verification", model)
-                    self.assertNotIn("results", model)
-                    result = await client.call_tool(
-                        "list_hardware_test_records", {"hardware_id": model["id"]}
-                    )
-                    self.assertFalse(result.isError, result)
-                    history = result.structuredContent
-                    self.assertEqual(history["scope"], "hardware_test_history")
-                    run = history["data"]["records"][0]
-                    self.assertEqual(run["hardware_id"], model["id"])
-                    self.assertEqual(run["results"]["measured_fps"], 8.46)
-                    self.assertNotIn("model", run)
-                    self.assertNotIn("driver", run)
-                    self.assertIn("historical", history["limitations"][0])
-                    page = await client.call_tool(
-                        "query_hardware_catalog",
-                        {"view": "history", "hardware_id": "ti-lp-am243", "limit": 1},
-                    )
-                    self.assertFalse(page.isError, page)
-                    self.assertEqual(len(page.structuredContent["data"]["entries"]), 1)
-                    cursor = page.structuredContent["data"]["next_cursor"]
-                    self.assertIsNotNone(cursor)
-                    second_page = await client.call_tool(
-                        "query_hardware_catalog",
-                        {
-                            "view": "history",
-                            "hardware_id": "ti-lp-am243",
-                            "limit": 1,
-                            "cursor": cursor,
-                        },
-                    )
-                    self.assertFalse(second_page.isError, second_page)
-                    self.assertNotEqual(
-                        page.structuredContent["data"]["entries"][0]["id"],
-                        second_page.structuredContent["data"]["entries"][0]["id"],
-                    )
-                    self.assertIsNone(
-                        page.structuredContent["data"]["entries"][0]["validated_by"]
-                    )
-                    failed = await client.call_tool(
-                        "query_hardware_catalog",
-                        {"view": "history", "result": "failed"},
-                    )
-                    self.assertFalse(failed.isError, failed)
-                    self.assertEqual(
-                        len(failed.structuredContent["data"]["entries"]), 4
-                    )
-                    for invalid in (
-                        {"limit": True},
-                        {"limit": "1"},
-                        {"view": "unknown"},
-                        {"view": "devices", "result": "passed"},
-                    ):
-                        bad = await client.call_tool("query_hardware_catalog", invalid)
-                        self.assertTrue(bad.isError, bad)
-
-                    result = await client.call_tool(
-                        "list_hardware_test_records", {"hardware_id": "unknown-model"}
-                    )
-                    self.assertFalse(result.isError, result)
-                    self.assertEqual(result.structuredContent["data"]["records"], [])
-                    result = await client.call_tool(
-                        "list_hardware_test_records", {"hardware_id": None}
-                    )
-                    self.assertTrue(result.isError)
-                    for query in ("Sunplus", "spca2281", "xwf-1080p"):
-                        result = await client.call_tool(
-                            "list_supported_hardware", {"query": query}
-                        )
-                        self.assertFalse(result.isError, result)
-                        self.assertEqual(
-                            len(result.structuredContent["data"]["hardware"]), 1
-                        )
-                    result = await client.call_tool(
-                        "list_supported_hardware", {"usb_id": "0000:0000"}
-                    )
-                    self.assertFalse(result.isError, result)
-                    self.assertEqual(result.structuredContent["data"]["hardware"], [])
-                    for filters in (
-                        {"config_path": "../outside"},
-                        {"query": None},
-                        {"usb_id": []},
-                        {"usb_id": "invalid"},
-                    ):
-                        result = await client.call_tool(
-                            "list_supported_hardware", filters
-                        )
-                        self.assertTrue(result.isError, result)
-                        self.assertEqual(
-                            result.structuredContent["status_code"], "INVALID_ARGUMENT"
-                        )
-                    result = await client.call_tool("list_supported_components", {})
-                    self.assertFalse(result.isError, result)
-                    catalog = result.structuredContent["data"]
-                    scopes = {x["name"]: x["support_scope"] for x in catalog["boards"]}
-                    self.assertEqual(scopes["MOCK"], "test_only")
-                    self.assertEqual(scopes["HOST_GPIO"], "unimplemented")
-                    serial = next(
-                        x
-                        for x in catalog["communication"]
-                        if x["name"] == "SERIAL" and x["transport"] == "MESSAGE"
-                    )
-                    self.assertIn("CALLER_SIZED", serial["configuration_constraints"])
-                    self.assertIn("JOSHUA_WIRE", serial["configuration_constraints"])
-                    self.assertIn(
-                        "MESSAGE_AND_CYCLIC",
-                        {x["transport"] for x in catalog["communication"]},
-                    )
-                    self.assertNotIn(
-                        "MOTOR_TI_DEMO", {x["name"] for x in catalog["motors"]}
-                    )
-                    self.assertNotIn(
-                        "CYCLIC", {x["transport"] for x in catalog["communication"]}
-                    )
-                    ethercat = next(
-                        x for x in catalog["communication"] if x["name"] == "ETHERCAT"
-                    )
-                    self.assertEqual(ethercat["support_scope"], "installed")
-                    self.assertIn("timing", ethercat["configuration_constraints"])
-                    audio = next(x for x in catalog["sensors"] if x["name"] == "AUDIO")
-                    self.assertEqual(audio["sensor_config"], "alsa_audio_config")
-                    self.assertEqual(audio["support_scope"], "installed")
-                    for name in ("camera_a", "camera_b"):
-                        Path(directory, name + ".pbtxt").write_text(candidate(name))
-                        result = await client.call_tool(
-                            "list_devices", {"config_path": name + ".pbtxt"}
-                        )
-                        self.assertFalse(result.isError, result)
-                        device = result.structuredContent["data"]["devices"][0]
-                        self.assertEqual(device["device_id"], "sensor:" + name)
-                        self.assertEqual(device["hardware_readiness"], "unknown")
-                        result = await client.call_tool(
-                            "describe_device",
-                            {
-                                "config_path": name + ".pbtxt",
-                                "device_id": "sensor:" + name,
-                            },
-                        )
-                        self.assertFalse(result.isError, result)
-                    Path(directory, "link.pbtxt").symlink_to("camera_a.pbtxt")
-                    for name, code in (
-                        ("link.pbtxt", "INVALID_ARGUMENT"),
-                        ("missing.pbtxt", "NOT_FOUND"),
-                        ("../outside.pbtxt", "INVALID_ARGUMENT"),
-                    ):
-                        result = await client.call_tool(
-                            "list_devices", {"config_path": name}
-                        )
-                        self.assertTrue(result.isError)
-                        self.assertEqual(
-                            result.structuredContent["status_code"], code, result
-                        )
-                    Path(directory, "bad.pbtxt").write_text("general { name: ")
-                    result = await client.call_tool(
-                        "list_devices", {"config_path": "bad.pbtxt"}
-                    )
-                    self.assertEqual(result.structuredContent["stage"], "load")
-                    self.assertRegex(result.structuredContent["message"], r"[Ll]ine")
-                    for name, args in (
-                        ("get_recent_logs", {"min_level": []}),
-                        ("get_feedback", {"sensor_id": []}),
-                    ):
-                        result = await client.call_tool(name, args)
-                        self.assertTrue(result.isError)
-
-    async def test_describe_complete_config_detects_duplicates_beyond_inventory_cap(
-        self,
-    ):
-        with tempfile.TemporaryDirectory() as directory:
-            entries = []
-            for i in range(131):
-                name = "duplicate" if i in (0, 130) else f"camera_{i}"
-                entries.append(
-                    f'single_perceptions {{sensor_name: "{name}" sensor_type: IMAGE '
-                    'opencv_config {fourcc: "MJPG"} '
-                    "node {id: 2 node_type: CAMERA_PUBLISHER}}"
-                )
-            Path(directory, "large.pbtxt").write_text(
-                "robot {perceptions {" + " ".join(entries) + "}}"
-            )
-            service = ValidationService(directory, str(VALIDATOR))
-            backend = CppSetupInspector(service, str(INSPECTOR))
-            self.addAsyncCleanup(backend.aclose)
-            result = await backend.list_devices("large.pbtxt")
-            self.assertEqual(len(result["data"]["devices"]), 128, result)
-            result = await backend.describe_device("large.pbtxt", "sensor:duplicate")
-            self.assertEqual(result["status_code"], "FAILED_PRECONDITION", result)
-            result = await backend.describe_device("large.pbtxt", "sensor:camera_129")
-            self.assertEqual(result["status_code"], "OK", result)
-            Path(directory, "long.pbtxt").write_text(candidate("c" * 512))
-            result = await backend.list_devices("long.pbtxt")
-            self.assertEqual(result["data"]["devices"], [])
-            self.assertEqual(result["data"]["omitted_devices"], 1)
 
 
 class SnapshotBehaviorTest(unittest.IsolatedAsyncioTestCase):
@@ -492,12 +136,6 @@ class SnapshotBehaviorTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_ros_observer_snapshot_sdk_and_source_rejection(self):
         args = [
-            "--validator",
-            str(VALIDATOR),
-            "--inspector",
-            str(INSPECTOR),
-            "--config-root",
-            self.directory.name,
             "--observation-dir",
             self.directory.name,
         ]
@@ -708,6 +346,28 @@ class SnapshotBehaviorTest(unittest.IsolatedAsyncioTestCase):
             {"instance_id": "previous-run", "sequence": 999999}
         )
         self.assertTrue(reset["data"]["cursor_reset"])
+        # Default 3.0s freshness threshold keeps a 2.5s snapshot fresh.
+        async with stdio_client(
+            StdioServerParameters(
+                command=str(SERVER),
+                args=["--observation-dir", self.directory.name],
+                env={"LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", "")},
+            )
+        ) as (reader, writer):
+            async with ClientSession(reader, writer) as client:
+                await client.initialize()
+                mid_age = copy.deepcopy(original)
+                mid_age["captured_boottime_ns"] = str(
+                    time.clock_gettime_ns(time.CLOCK_BOOTTIME) - 2_500_000_000
+                )
+                for entry in mid_age["logs"]["entries"]:
+                    entry["receipt_boottime_ns"] = mid_age["captured_boottime_ns"]
+                mid_age["feedback"]["sample"]["receipt_boottime_ns"] = mid_age[
+                    "captured_boottime_ns"
+                ]
+                path.write_text(json.dumps(mid_age))
+                mid = await client.call_tool("get_runtime_status", {})
+                self.assertEqual(mid.structuredContent["availability"], "fresh")
         stale = copy.deepcopy(original)
         stale["captured_boottime_ns"] = str(
             time.clock_gettime_ns(time.CLOCK_BOOTTIME) - 4_000_000_000
