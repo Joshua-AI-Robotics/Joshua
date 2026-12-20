@@ -8,6 +8,7 @@ def _transport_boundary_test_impl(ctx):
             path = header.short_path
             if ("robot/comm/serial/" in path or
                 "robot/comm/ethercat/" in path or
+                "robot/comm/usb_hid/" in path or
                 "/include/soem/" in path):
                 fail("%s exposes private implementation header %s" % (library.label, path))
     executable = ctx.actions.declare_file(ctx.label.name + ".sh")

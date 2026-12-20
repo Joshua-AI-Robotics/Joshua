@@ -8,6 +8,7 @@ enum CommType {
   SERIAL = 1;
   ETHERCAT = 2;
   ETHERNET_UDP = 3;
+  USB_HID = 4;
 }
 
 // The communication behavior required by the consumer. CommType selects the
@@ -30,6 +31,7 @@ message Comm {
     SerialConfig serial_config = 2;
     EthercatConfig ethercat_config = 3;
     UdpConfig udp_config = 4;
+    UsbHidConfig usb_hid_config = 6;
   }
   TransportType transport_type = 5;
 }
@@ -82,6 +84,16 @@ message SerialIoPolicy {
 message UdpConfig {
   string host = 1;
   uint32 port = 2;
+}
+
+message UsbHidConfig {
+  // 16-bit USB vendor and product IDs (1..65535).
+  uint32 vendor_id = 1;
+  uint32 product_id = 2;
+  // Optional explicit /dev/hidraw* device node; resolved from sysfs when empty.
+  string device_path = 3;
+  // Write/exchange deadline in milliseconds; omitted defaults to 100 ms (1..INT_MAX).
+  optional uint32 timeout_ms = 4;
 }
 
 enum EthercatProcessDataMode {

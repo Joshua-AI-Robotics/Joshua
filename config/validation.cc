@@ -397,19 +397,30 @@ absl::Status ValidateSerialConnections(const std::vector<Connection>& connection
 absl::Status ValidateBusOwnership(const std::vector<Connection>& connections) {
   std::map<std::string, uint32_t> port_to_node_id;
   for (const auto& connection : connections) {
-    // Both serial buses and EtherCAT NICs must have one node-process owner.
+    // Serial buses, EtherCAT NICs, and USB HID devices must have one node-process owner.
     const bool serial = connection.comm.comm_type() == robot::comm::SERIAL;
     const bool ethercat = connection.comm.comm_type() == robot::comm::ETHERCAT;
-    if (!serial && !ethercat) continue;
-    const std::string port =
-        serial ? "Serial port '" + connection.comm.serial_config().port()
-               : "EtherCAT NIC '" + connection.comm.ethercat_config().interface_name();
-    std::string identity = port;
+    const bool usb_hid = connection.comm.comm_type() == robot::comm::USB_HID;
+    if (!serial && !ethercat && !usb_hid) continue;
+    std::string port;
+    std::string identity;
     if (serial) {
+      port = "Serial port '" + connection.comm.serial_config().port();
       ABSL_ASSIGN_OR_RETURN(
           const auto device,
           robot::comm::ResolveSerialDeviceIdentity(connection.comm.serial_config().port()));
       identity = device.key;
+    } else if (ethercat) {
+      port = "EtherCAT NIC '" + connection.comm.ethercat_config().interface_name();
+      identity = port;
+    } else {
+      const auto& hid = connection.comm.usb_hid_config();
+      port = hid.device_path().empty()
+                 ? absl::StrCat("USB HID device '", hid.vendor_id(), ":", hid.product_id())
+                 : "USB HID device '" + hid.device_path();
+      identity = hid.device_path().empty()
+                     ? absl::StrCat("usb_hid:", hid.vendor_id(), ":", hid.product_id())
+                     : "usb_hid_path:" + hid.device_path();
     }
     const auto [it, inserted] = port_to_node_id.emplace(identity, connection.node_id);
     if (!inserted && it->second != connection.node_id) {
@@ -420,6 +431,21 @@ absl::Status ValidateBusOwnership(const std::vector<Connection>& connections) {
                        " and ",
                        connection.node_id,
                        "); board consumers must run in the same process."));
+    }
+  }
+  return absl::OkStatus();
+}
+
+absl::Status ValidateUsbHidBoards(
+    const google::protobuf::RepeatedPtrField<robot::board::Board>& boards) {
+  for (const auto& board : boards) {
+    if (board.comm().comm_type() == robot::comm::USB_HID) {
+      if (board.comm().transport_type() != robot::comm::MESSAGE ||
+          !board.comm().has_usb_hid_config()) {
+        return absl::InvalidArgumentError(
+            "USB_HID board requires MESSAGE transport_type and usb_hid_config");
+      }
+      ABSL_RETURN_IF_ERROR(robot::comm::ValidateUsbHidConfig(board.comm().usb_hid_config()));
     }
   }
   return absl::OkStatus();
@@ -466,6 +492,7 @@ absl::Status ValidateConfig(const config::Config& config) {
   ABSL_RETURN_IF_ERROR(joshua::ValidateRobotClockConfig(config.general().robot_clock()));
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
+  ABSL_RETURN_IF_ERROR(ValidateUsbHidBoards(robot.boards()));
   for (const auto& board : robot.boards()) {
     ABSL_RETURN_IF_ERROR(robot::board::ValidateWatchdogPolicy(board));
     if (board.has_joshua_wire_host_policy()) {

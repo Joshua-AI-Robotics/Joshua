@@ -70,6 +70,7 @@ class CommFactory {
   // Pure validation, safe before opening hardware and usable by config checks.
   static absl::Status ValidatePairedEthercatConfig(const robot::comm::EthercatConfig& config);
   static absl::Status ValidateSerialConfig(const robot::comm::SerialConfig& config);
+  static absl::Status ValidateUsbHidConfig(const robot::comm::UsbHidConfig& config);
 
   // Called after board/driver teardown, before ROS context shutdown.
   static void ShutdownAll() noexcept;

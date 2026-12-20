@@ -593,3 +593,34 @@ TEST(SerialPolicyValidationTest, RejectsInvalidLimitsWithoutOpeningHardware) {
   policy->set_max_transfer_bytes(10);
   EXPECT_TRUE(robot::comm::CommFactory::ValidateSerialConfig(config).ok());
 }
+
+TEST(UsbHidValidationTest, RejectsInvalidFieldsWithoutOpeningHardware) {
+  robot::comm::Comm comm;
+  comm.set_comm_type(robot::comm::CommType::USB_HID);
+  comm.set_transport_type(robot::comm::TransportType::BYTE_STREAM);
+  EXPECT_EQ(robot::comm::CommFactory::CreateComm(comm).status().code(),
+            absl::StatusCode::kInvalidArgument);
+
+  comm.set_transport_type(robot::comm::TransportType::MESSAGE);
+  EXPECT_EQ(robot::comm::CommFactory::CreateComm(comm).status().code(),
+            absl::StatusCode::kInvalidArgument);
+
+  auto* hid = comm.mutable_usb_hid_config();
+  hid->set_vendor_id(0x2123);
+  hid->set_product_id(0x1010);
+  EXPECT_TRUE(robot::comm::CommFactory::ValidateUsbHidConfig(*hid).ok());
+
+  hid->set_vendor_id(0);
+  EXPECT_EQ(robot::comm::CommFactory::ValidateUsbHidConfig(*hid).code(),
+            absl::StatusCode::kInvalidArgument);
+  hid->set_vendor_id(0x10000);
+  EXPECT_EQ(robot::comm::CommFactory::ValidateUsbHidConfig(*hid).code(),
+            absl::StatusCode::kInvalidArgument);
+  hid->set_vendor_id(0x2123);
+
+  hid->set_timeout_ms(0);
+  EXPECT_EQ(robot::comm::CommFactory::ValidateUsbHidConfig(*hid).code(),
+            absl::StatusCode::kInvalidArgument);
+  hid->set_timeout_ms(100);
+  EXPECT_TRUE(robot::comm::CommFactory::ValidateUsbHidConfig(*hid).ok());
+}

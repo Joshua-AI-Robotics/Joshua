@@ -13,12 +13,20 @@
 #include "robot/comm/serial/joshua_wire_serial_transport.h"
 #include "robot/comm/serial/serial.h"
 #include "robot/comm/serial/serial_config_validation.h"
+#include "robot/comm/usb_hid/hidraw_transport.h"
 #include "utils/joshua_runtime.h"
 #include "utils/status_macros.h"
 
 namespace robot::comm {
 
 namespace {
+static std::mutex& g_usb_hid_mutex = *new std::mutex;
+struct UsbHidEntry {
+  std::weak_ptr<usb_hid::HidrawMessageTransport> transport;
+  uint32_t timeout_ms = usb_hid::kDefaultUsbHidTimeoutMs;
+};
+static auto& g_usb_hid_transports = *new std::map<std::string, UsbHidEntry>;
+
 // Weak leases release the physical owner when its last consumer goes away.
 // The owner's process claim remains reserved throughout close/destruction.
 struct PortResources {
@@ -243,6 +251,43 @@ absl::StatusOr<CommTransport> CreateFrameStream(const Comm& comm) {
   return CommTransport{std::static_pointer_cast<FrameStreamTransport>(frames)};
 }
 
+absl::StatusOr<CommTransport> CreateUsbHidMessage(const Comm& comm) {
+  if (!comm.has_usb_hid_config()) {
+    return absl::InvalidArgumentError("USB_HID comm has no usb_hid_config.");
+  }
+  const auto& config = comm.usb_hid_config();
+  ABSL_RETURN_IF_ERROR(CommFactory::ValidateUsbHidConfig(config));
+  const uint32_t timeout_ms =
+      config.has_timeout_ms() ? config.timeout_ms() : usb_hid::kDefaultUsbHidTimeoutMs;
+  std::string path = config.device_path();
+  if (path.empty()) {
+    ABSL_ASSIGN_OR_RETURN(path,
+                          usb_hid::HidrawMessageTransport::ResolveHidrawDevicePath(
+                              config.vendor_id(), config.product_id()));
+  }
+
+  std::lock_guard<std::mutex> lock(g_usb_hid_mutex);
+  for (auto it = g_usb_hid_transports.begin(); it != g_usb_hid_transports.end();) {
+    if (it->second.transport.expired())
+      it = g_usb_hid_transports.erase(it);
+    else
+      ++it;
+  }
+  if (const auto found = g_usb_hid_transports.find(path); found != g_usb_hid_transports.end()) {
+    if (auto existing = found->second.transport.lock()) {
+      if (found->second.timeout_ms != timeout_ms) {
+        return absl::InvalidArgumentError("USB HID device already has different timeout policy");
+      }
+      return CommTransport{std::static_pointer_cast<MessageTransport>(existing)};
+    }
+  }
+  UsbHidConfig resolved_config = config;
+  resolved_config.set_device_path(path);
+  ABSL_ASSIGN_OR_RETURN(auto transport, usb_hid::HidrawMessageTransport::Open(resolved_config));
+  g_usb_hid_transports[path] = UsbHidEntry{transport, timeout_ms};
+  return CommTransport{std::static_pointer_cast<MessageTransport>(transport)};
+}
+
 }  // namespace
 
 const std::vector<CommImplementation>& CommFactory::Implementations() {
@@ -304,6 +349,12 @@ const std::vector<CommImplementation>& CommFactory::Implementations() {
        "Explicit JOSHUA_WIRE board protocol and matching firmware are required; "
        "ethercat_config requires interface_name, slave_index, SPLIT_LRD_LWR process_data_mode "
        "and explicit timing fields. Legacy TI-demo CYCLIC transport is retired."},
+      {USB_HID,
+       MESSAGE,
+       "installed",
+       &CreateUsbHidMessage,
+       "usb_hid_config requires vendor_id and product_id in 1..65535; optional device_path and "
+       "timeout_ms (1..INT_MAX)."},
       {ETHERNET_UDP, MESSAGE, "unimplemented", nullptr, "No implementation is available."}};
   return entries;
 }
@@ -329,6 +380,9 @@ absl::StatusOr<CommTransport> CommFactory::CreateComm(const robot::comm::Comm& c
     return absl::InvalidArgumentError(
         "Legacy TI-demo EtherCAT is retired; select MESSAGE_AND_CYCLIC with explicit JW "
         "board protocol, matching firmware and comm.ethercat_config endpoint/timing fields.");
+  }
+  if (comm.comm_type() == USB_HID) {
+    return absl::InvalidArgumentError("USB_HID requires MESSAGE transport_type.");
   }
   if (comm.comm_type() == ETHERNET_UDP) {
     return absl::InvalidArgumentError("ETHERNET_UDP requires MESSAGE transport_type.");
@@ -384,6 +438,10 @@ absl::Status CommFactory::ValidatePairedEthercatConfig(const EthercatConfig& con
   return robot::comm::ValidatePairedEthercatConfig(config);
 }
 
+absl::Status CommFactory::ValidateUsbHidConfig(const UsbHidConfig& config) {
+  return robot::comm::ValidateUsbHidConfig(config);
+}
+
 void CommFactory::ShutdownAll() noexcept {
   joshua::RunCleanup("serial transport shutdown", [] {
     std::vector<std::shared_ptr<Serial>> serials;
@@ -400,6 +458,17 @@ void CommFactory::ShutdownAll() noexcept {
     for (const auto& stream : streams)
       joshua::RunCleanup("serial frame stream close",
                          [&] { joshua::ThrowIfError(stream->Close()); });
+  });
+  joshua::RunCleanup("USB HID transport shutdown", [] {
+    std::vector<std::shared_ptr<usb_hid::HidrawMessageTransport>> transports;
+    {
+      std::lock_guard lock(g_usb_hid_mutex);
+      for (auto& [path, entry] : g_usb_hid_transports) {
+        if (auto transport = entry.transport.lock()) transports.push_back(std::move(transport));
+      }
+    }
+    for (const auto& transport : transports)
+      joshua::RunCleanup("USB HID close", [&] { transport->Close(); });
   });
   joshua::RunCleanup("EtherCAT transport shutdown", [] {
     std::lock_guard<std::mutex> lock(g_ethercat_mutex);

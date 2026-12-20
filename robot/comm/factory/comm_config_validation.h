@@ -53,4 +53,15 @@ inline absl::Status ValidatePairedEthercatConfig(const EthercatConfig& config) {
     return absl::InvalidArgumentError("JW layout-v2 requires 112-byte PDO region assertions");
   return absl::OkStatus();
 }
+
+inline absl::Status ValidateUsbHidConfig(const UsbHidConfig& config) {
+  if (config.vendor_id() == 0 || config.vendor_id() > 0xFFFF || config.product_id() == 0 ||
+      config.product_id() > 0xFFFF) {
+    return absl::InvalidArgumentError("USB HID requires vendor_id and product_id in 1..65535");
+  }
+  if (config.has_timeout_ms() && (config.timeout_ms() == 0 || config.timeout_ms() > INT_MAX)) {
+    return absl::InvalidArgumentError("USB HID timeout_ms must be 1..INT_MAX");
+  }
+  return absl::OkStatus();
+}
 }  // namespace robot::comm
