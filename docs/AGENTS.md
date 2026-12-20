@@ -53,6 +53,8 @@ evidence workflow and the outstanding physical qualification gates.
 
 | Topic | Guide |
 |-------|--------|
+| Hardware-first overview and agent-first prompt | [../README.md](../README.md) |
+| Hands-on add-an-actuator walkthrough (no hardware) | [skills/joshua-guided-integration/references/add-actuator.md](skills/joshua-guided-integration/references/add-actuator.md) |
 | Install, Docker, first run, presets | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Local MCP setup, AI IDE connection and recovery | [MCP_SETUP.md](MCP_SETUP.md) |
 | System architecture, protobuf config, and data flow | [ARCHITECTURE.md](ARCHITECTURE.md) |
