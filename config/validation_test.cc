@@ -784,5 +784,110 @@ TEST(AudioValidationTest, RejectsDuplicateCaptureButAllowsTopicFanout) {
   *sensors->add_single_perceptions() = sensor;
   EXPECT_FALSE(ValidateConfig(config).ok());
 }
+
+config::Config CheekyConfig() {
+  config::Config config;
+  EXPECT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        boards {
+          name: "cheeky"
+          board_type: CHEEKY_LAUNCHER
+          comm {
+            comm_type: USB_HID
+            transport_type: MESSAGE
+            usb_hid_config { vendor_id: 0x2123 product_id: 0x1010 timeout_ms: 100 }
+          }
+          channels {
+            index: 0
+            drive: USB_HID_AXIS
+            cheeky_channel { role: CHEEKY_ROLE_PAN }
+          }
+          channels {
+            index: 1
+            drive: USB_HID_TRIGGER
+            cheeky_channel { role: CHEEKY_ROLE_FIRE }
+          }
+        }
+        actions {
+          single_actions {
+            node {
+              id: 1
+              node_type: ACTUATOR_SUBSCRIBER
+              subscriptions { ros2_data_type: BOOL topic: "/pan/torque" }
+              subscriptions { ros2_data_type: FLOAT32 topic: "/pan/velocity" }
+            }
+            action_type: ACTUATOR
+            actuator {
+              actuator_name: "pan"
+              id: 1
+              motor_type: MOTOR_CHEEKY_AXIS
+              board_name: "cheeky"
+              channel: 0
+            }
+          }
+          single_actions {
+            node {
+              id: 1
+              node_type: ACTUATOR_SUBSCRIBER
+              subscriptions { ros2_data_type: FLOAT32 topic: "/fire/velocity" }
+            }
+            action_type: ACTUATOR
+            actuator {
+              actuator_name: "fire"
+              id: 2
+              motor_type: MOTOR_CHEEKY_TRIGGER
+              board_name: "cheeky"
+              channel: 1
+            }
+          }
+        }
+      )pb",
+      config.mutable_robot()));
+  return config;
+}
+
+TEST(CheekyValidationTest, AcceptsValidUsbHidLauncherConfig) {
+  EXPECT_TRUE(ValidateConfig(CheekyConfig()).ok());
+}
+
+TEST(CheekyValidationTest, RejectsInvalidUsbHidBoardAndActuatorCombinations) {
+  {
+    auto cfg = CheekyConfig();
+    cfg.mutable_robot()->mutable_boards(0)->mutable_comm()->mutable_usb_hid_config()->set_vendor_id(
+        0);
+    EXPECT_FALSE(ValidateConfig(cfg).ok());
+  }
+  {
+    auto cfg = CheekyConfig();
+    cfg.mutable_robot()->mutable_boards(0)->mutable_channels(1)->mutable_cheeky_channel()->set_role(
+        robot::board::CHEEKY_ROLE_PAN);
+    EXPECT_FALSE(ValidateConfig(cfg).ok());
+  }
+  {
+    auto cfg = CheekyConfig();
+    cfg.mutable_robot()
+        ->mutable_actions()
+        ->mutable_single_actions(1)
+        ->mutable_actuator()
+        ->set_motor_type(robot::action::MOTOR_CHEEKY_AXIS);
+    EXPECT_FALSE(ValidateConfig(cfg).ok());
+  }
+  {
+    auto cfg = CheekyConfig();
+    cfg.mutable_robot()
+        ->mutable_actions()
+        ->mutable_single_actions(0)
+        ->mutable_actuator()
+        ->mutable_cheeky_config()
+        ->set_deadband(-0.1f);
+    EXPECT_FALSE(ValidateConfig(cfg).ok());
+  }
+  {
+    auto cfg = CheekyConfig();
+    cfg.mutable_robot()->mutable_actions()->mutable_single_actions(1)->mutable_node()->set_id(2);
+    EXPECT_FALSE(ValidateConfig(cfg).ok());
+  }
+}
+
 }  // namespace
 }  // namespace config

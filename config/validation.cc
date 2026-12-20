@@ -436,7 +436,7 @@ absl::Status ValidateBusOwnership(const std::vector<Connection>& connections) {
   return absl::OkStatus();
 }
 
-absl::Status ValidateUsbHidBoards(
+absl::Status ValidateUsbHidAndCheekyBoards(
     const google::protobuf::RepeatedPtrField<robot::board::Board>& boards) {
   for (const auto& board : boards) {
     if (board.comm().comm_type() == robot::comm::USB_HID) {
@@ -446,6 +446,36 @@ absl::Status ValidateUsbHidBoards(
             "USB_HID board requires MESSAGE transport_type and usb_hid_config");
       }
       ABSL_RETURN_IF_ERROR(robot::comm::ValidateUsbHidConfig(board.comm().usb_hid_config()));
+    }
+    if (board.board_type() != robot::board::CHEEKY_LAUNCHER) continue;
+    if (board.comm().comm_type() != robot::comm::USB_HID ||
+        board.comm().transport_type() != robot::comm::MESSAGE) {
+      return absl::InvalidArgumentError("CHEEKY_LAUNCHER board requires USB_HID MESSAGE comm");
+    }
+    if (board.channels().empty()) {
+      return absl::InvalidArgumentError("CHEEKY_LAUNCHER board requires at least one channel");
+    }
+    std::set<robot::board::CheekyLauncherRole> seen_roles;
+    for (const auto& channel : board.channels()) {
+      if (!channel.has_cheeky_channel()) {
+        return absl::InvalidArgumentError("CHEEKY_LAUNCHER channel requires cheeky_channel");
+      }
+      const auto role = channel.cheeky_channel().role();
+      if (role == robot::board::CHEEKY_ROLE_PAN || role == robot::board::CHEEKY_ROLE_TILT) {
+        if (channel.drive() != robot::board::USB_HID_AXIS) {
+          return absl::InvalidArgumentError(
+              "CHEEKY_ROLE_PAN and CHEEKY_ROLE_TILT require USB_HID_AXIS drive");
+        }
+      } else if (role == robot::board::CHEEKY_ROLE_FIRE) {
+        if (channel.drive() != robot::board::USB_HID_TRIGGER) {
+          return absl::InvalidArgumentError("CHEEKY_ROLE_FIRE requires USB_HID_TRIGGER drive");
+        }
+      } else {
+        return absl::InvalidArgumentError("CHEEKY_LAUNCHER channel has invalid role");
+      }
+      if (!seen_roles.insert(role).second) {
+        return absl::InvalidArgumentError("CHEEKY_LAUNCHER board has duplicate channel role");
+      }
     }
   }
   return absl::OkStatus();
@@ -492,7 +522,7 @@ absl::Status ValidateConfig(const config::Config& config) {
   ABSL_RETURN_IF_ERROR(joshua::ValidateRobotClockConfig(config.general().robot_clock()));
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
-  ABSL_RETURN_IF_ERROR(ValidateUsbHidBoards(robot.boards()));
+  ABSL_RETURN_IF_ERROR(ValidateUsbHidAndCheekyBoards(robot.boards()));
   for (const auto& board : robot.boards()) {
     ABSL_RETURN_IF_ERROR(robot::board::ValidateWatchdogPolicy(board));
     if (board.has_joshua_wire_host_policy()) {
@@ -522,6 +552,26 @@ absl::Status ValidateConfig(const config::Config& config) {
                                   action.actuator().has_am243_ethercat_config()))
       return absl::InvalidArgumentError(
           "Legacy TI-demo motor/actuator config is retired; configure a supported motor");
+    if (action.has_actuator() &&
+        (action.actuator().motor_type() == robot::action::MOTOR_CHEEKY_AXIS ||
+         action.actuator().motor_type() == robot::action::MOTOR_CHEEKY_TRIGGER)) {
+      const float deadband = action.actuator().cheeky_config().deadband();
+      if (!std::isfinite(deadband) || deadband < 0.0f) {
+        return absl::InvalidArgumentError("Cheeky deadband must be finite and non-negative");
+      }
+      ABSL_ASSIGN_OR_RETURN(auto resolved,
+                            robot::board::ResolveChannelConfig(robot.boards(),
+                                                               action.actuator().actuator_name(),
+                                                               action.actuator().board_name(),
+                                                               action.actuator().channel()));
+      const auto required_drive = action.actuator().motor_type() == robot::action::MOTOR_CHEEKY_AXIS
+                                      ? robot::board::USB_HID_AXIS
+                                      : robot::board::USB_HID_TRIGGER;
+      if (resolved.channel->drive() != required_drive) {
+        return absl::InvalidArgumentError(
+            "Cheeky actuator motor_type does not match board channel drive");
+      }
+    }
   }
   ABSL_RETURN_IF_ERROR(ValidateNumericEndpoints(robot));
   ABSL_RETURN_IF_ERROR(ValidateSensorConfigs(robot.perceptions(), robot.boards()));

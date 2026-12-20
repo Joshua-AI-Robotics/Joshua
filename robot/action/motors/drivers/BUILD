@@ -54,3 +54,30 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+cc_library(
+    name = "cheeky_driver",
+    srcs = ["cheeky_driver.cc"],
+    hdrs = ["cheeky_driver.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config/proto:robot_cc_proto",
+        "//robot/action/interfaces:actuator_interface",
+        "//robot/board/interfaces:board_interfaces",
+        "@abseil-cpp//absl/status:status",
+        "@glog",
+    ],
+)
+
+cc_test(
+    name = "cheeky_driver_test",
+    srcs = ["cheeky_driver_test.cc"],
+    deps = [
+        ":cheeky_driver",
+        "//config/proto:robot_cc_proto",
+        "//robot/action/proto:action_packet_cc_proto",
+        "//robot/board/interfaces:board_interfaces",
+        "@abseil-cpp//absl/status:status",
+        "@googletest//:gtest_main",
+    ],
+)

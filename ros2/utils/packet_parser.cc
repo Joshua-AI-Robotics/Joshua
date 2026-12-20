@@ -248,6 +248,13 @@ absl::StatusOr<std::string> ActionFieldFromSuffix(const std::string& suffix) {
 
 }  // namespace
 
+bool SupportsTorqueGate(robot::action::MotorType motor_type) {
+  return motor_type == robot::action::MOTOR_STS3215 ||
+         motor_type == robot::action::MOTOR_STEPPER_NEMA17 ||
+         motor_type == robot::action::MOTOR_CHEEKY_AXIS ||
+         motor_type == robot::action::MOTOR_CHEEKY_TRIGGER;
+}
+
 absl::Status ValidatePositionMessageType(ros2::data_type::Ros2DataType type,
                                          const robot::perception::SinglePerception& sensor) {
   ABSL_RETURN_IF_ERROR(VisitPositionMessage(type, [](auto) { return absl::OkStatus(); }));
@@ -274,8 +281,7 @@ absl::Status ValidateActionMessageType(const ros2::node::Subscription& subscript
   if (command == "dc")
     return absl::InvalidArgumentError("Current motor drivers do not support duty cycle");
   if (type == ros2::data_type::BOOL &&
-      (command != "torque" || (actuator.motor_type() != robot::action::MOTOR_STS3215 &&
-                               actuator.motor_type() != robot::action::MOTOR_STEPPER_NEMA17)))
+      (command != "torque" || !SupportsTorqueGate(actuator.motor_type())))
     return absl::InvalidArgumentError("Bool is only supported for a driver's torque-enable gate");
   return absl::OkStatus();
 }
@@ -333,8 +339,7 @@ absl::StatusOr<std::shared_ptr<rclcpp::SubscriptionBase>> CreateActionMessageSub
   ABSL_RETURN_IF_ERROR(ValidateActionMessageType(config, action.actuator()));
   const auto motor_type = action.actuator().motor_type();
   const bool torque_gate = config.ros2_data_type() != ros2::data_type::JOINT_STATE &&
-                           (motor_type == robot::action::MOTOR_STS3215 ||
-                            motor_type == robot::action::MOTOR_STEPPER_NEMA17) &&
+                           SupportsTorqueGate(motor_type) &&
                            ParseActionTypeFromTopic(config.topic()).value() == "torque";
   std::shared_ptr<rclcpp::SubscriptionBase> result;
   ABSL_RETURN_IF_ERROR(VisitPositionMessage(config.ros2_data_type(), [&](auto tag) {

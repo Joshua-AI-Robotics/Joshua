@@ -7,6 +7,7 @@
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "firmware/common/joshua_wire_commands.h"
+#include "robot/board/cheeky_launcher/cheeky_launcher_board.h"
 #include "robot/board/esp32/esp32_board.h"
 #include "robot/board/feetech_bus/feetech_bus_board.h"
 #include "robot/board/joshua_wire/joshua_wire_board.h"
@@ -84,6 +85,9 @@ const std::vector<BoardImplementation>& BoardFactory::Implementations() {
       {ESP32,
        "installed",
        []() -> std::shared_ptr<BoardInterface> { return std::make_shared<Esp32Board>(); }},
+      {CHEEKY_LAUNCHER,
+       "installed",
+       []() -> std::shared_ptr<BoardInterface> { return std::make_shared<CheekyLauncherBoard>(); }},
       {ARDUINO_UNO, "unimplemented", nullptr},
       {HOST_GPIO, "unimplemented", nullptr}};
   return entries;

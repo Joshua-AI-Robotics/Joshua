@@ -16,12 +16,13 @@ enum BoardType {
   AM243 = 1;
   TEENSY41 = 2;
   ARDUINO_UNO = 3;
-  FEETECH_BUS = 4;  // STS/SCS smart-servo register bus; the "board" is the
-                    // servo's own MCU.
-  HOST_GPIO = 5;    // No external controller; host pins drive the motor.
-  MOCK = 6;         // Tests; channels are in-memory fakes.
-  ESP32 = 7;        // MCU running Joshua firmware, same joshua_wire
-                    // family as TEENSY41 (robot/board/AGENTS.md).
+  FEETECH_BUS = 4;      // STS/SCS smart-servo register bus; the "board" is the
+                        // servo's own MCU.
+  HOST_GPIO = 5;        // No external controller; host pins drive the motor.
+  MOCK = 6;             // Tests; channels are in-memory fakes.
+  ESP32 = 7;            // MCU running Joshua firmware, same joshua_wire
+                        // family as TEENSY41 (robot/board/AGENTS.md).
+  CHEEKY_LAUNCHER = 8;  // Dream Cheeky USB HID missile launcher turret.
 }
 
 // The drive leg: how the board moves the motor (robot/board/AGENTS.md).
@@ -31,7 +32,20 @@ enum DriveInterface {
   PWM_DC = 2;
   SERVO_BUS_UART = 3;  // Feetech/Dynamixel-style register bus.
   CAN = 4;
-  PDO_JOINT = 5;  // Slot in a cyclic EtherCAT process-data image.
+  PDO_JOINT = 5;        // Slot in a cyclic EtherCAT process-data image.
+  USB_HID_AXIS = 6;     // Open-loop bidirectional USB HID axis (e.g., pan/tilt).
+  USB_HID_TRIGGER = 7;  // Open-loop unidirectional USB HID trigger (e.g., fire).
+}
+
+enum CheekyLauncherRole {
+  CHEEKY_ROLE_INVALID = 0;
+  CHEEKY_ROLE_PAN = 1;
+  CHEEKY_ROLE_TILT = 2;
+  CHEEKY_ROLE_FIRE = 3;
+}
+
+message CheekyChannelConfig {
+  CheekyLauncherRole role = 1;
 }
 
 message StepDirConfig {
@@ -93,6 +107,7 @@ message Channel {
     ServoBusConfig servo_bus = 11;
     PwmConfig pwm = 12;
     HostGpioConfig host_gpio = 13;  // HOST_GPIO boards only.
+    CheekyChannelConfig cheeky_channel = 14;
   }
 }
 

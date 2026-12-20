@@ -198,5 +198,46 @@ TEST(ActionFactoryTest, RejectsDeprecatedActuatorType) {
   EXPECT_NE(action_or.status().message().find("deprecated actuator_type"), std::string::npos);
 }
 
+TEST_F(ActionFactoryBoardPathTest, CreatesCheekyDriversOverMockBoardChannels) {
+  config::Robot robot_config;
+  auto* board = robot_config.add_boards();
+  board->set_name("mock_cheeky");
+  board->set_board_type(robot::board::BoardType::MOCK);
+  auto* pan_ch = board->add_channels();
+  pan_ch->set_index(0);
+  pan_ch->set_drive(robot::board::DriveInterface::USB_HID_AXIS);
+  auto* fire_ch = board->add_channels();
+  fire_ch->set_index(1);
+  fire_ch->set_drive(robot::board::DriveInterface::USB_HID_TRIGGER);
+
+  SingleAction pan_action;
+  pan_action.set_action_type(ActionType::ACTUATOR);
+  pan_action.mutable_actuator()->set_actuator_name("cheeky_pan");
+  pan_action.mutable_actuator()->set_id(1);
+  pan_action.mutable_actuator()->set_motor_type(MotorType::MOTOR_CHEEKY_AXIS);
+  pan_action.mutable_actuator()->set_board_name("mock_cheeky");
+  pan_action.mutable_actuator()->set_channel(0);
+
+  auto pan_or = ActionFactory::CreateAction(pan_action, robot_config.boards());
+  ASSERT_TRUE(pan_or.ok()) << pan_or.status();
+  EXPECT_EQ((*pan_or)->GetId(), "cheeky_driver_cheeky_pan");
+
+  SingleAction fire_action;
+  fire_action.set_action_type(ActionType::ACTUATOR);
+  fire_action.mutable_actuator()->set_actuator_name("cheeky_fire");
+  fire_action.mutable_actuator()->set_id(2);
+  fire_action.mutable_actuator()->set_motor_type(MotorType::MOTOR_CHEEKY_TRIGGER);
+  fire_action.mutable_actuator()->set_board_name("mock_cheeky");
+  fire_action.mutable_actuator()->set_channel(1);
+
+  auto fire_or = ActionFactory::CreateAction(fire_action, robot_config.boards());
+  ASSERT_TRUE(fire_or.ok()) << fire_or.status();
+  EXPECT_EQ((*fire_or)->GetId(), "cheeky_driver_cheeky_fire");
+
+  fire_action.mutable_actuator()->set_channel(0);
+  EXPECT_EQ(ActionFactory::CreateAction(fire_action, robot_config.boards()).status().code(),
+            absl::StatusCode::kInvalidArgument);
+}
+
 }  // namespace
 }  // namespace robot::action

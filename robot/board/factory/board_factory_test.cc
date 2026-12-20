@@ -144,5 +144,12 @@ TEST_F(BoardFactoryTest, ResetForTestingDropsCache) {
   EXPECT_NE(board_a->get(), board_b->get());
 }
 
+TEST_F(BoardFactoryTest, CheekyLauncherIsInstalledAndRejectsMockConfig) {
+  robot::board::Board board = MakeMockBoard("cheeky_1", 1);
+  board.set_board_type(robot::board::BoardType::CHEEKY_LAUNCHER);
+  auto result = BoardFactory::GetOrCreate(board);
+  EXPECT_EQ(result.status().code(), absl::StatusCode::kInvalidArgument);
+}
+
 }  // namespace
 }  // namespace robot::board

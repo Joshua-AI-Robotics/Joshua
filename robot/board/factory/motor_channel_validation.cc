@@ -30,6 +30,10 @@ absl::Status ValidateMotorChannel(robot::action::MotorType motor_type,
       return RequireDrive(motor_type, drive, robot::board::DriveInterface::SERVO_BUS_UART);
     case robot::action::MotorType::MOTOR_STEPPER_NEMA17:
       return RequireDrive(motor_type, drive, robot::board::DriveInterface::STEP_DIR);
+    case robot::action::MotorType::MOTOR_CHEEKY_AXIS:
+      return RequireDrive(motor_type, drive, robot::board::DriveInterface::USB_HID_AXIS);
+    case robot::action::MotorType::MOTOR_CHEEKY_TRIGGER:
+      return RequireDrive(motor_type, drive, robot::board::DriveInterface::USB_HID_TRIGGER);
     case robot::action::MotorType::MOTOR_TI_DEMO:
       return absl::InvalidArgumentError("MOTOR_TI_DEMO is retired; configure a supported motor.");
     case robot::action::MotorType::MOTOR_INVALID:

@@ -8,6 +8,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         "//firmware/common:joshua_wire_commands",
+        "//robot/board/cheeky_launcher:cheeky_launcher_board",
         "//robot/board/esp32:esp32_board",
         "//robot/board/feetech_bus:feetech_bus_board",
         "//robot/board/interfaces:board_interfaces",

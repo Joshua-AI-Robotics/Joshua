@@ -34,6 +34,9 @@ ActuatorCommands::ActuatorCommands(rclcpp::Node& node,
     auto prepared = action;
     if (prepared.actuator().motor_type() == robot::action::MOTOR_STEPPER_NEMA17)
       prepared.mutable_actuator()->mutable_stepper_config()->set_require_explicit_enable(true);
+    if (prepared.actuator().motor_type() == robot::action::MOTOR_CHEEKY_AXIS ||
+        prepared.actuator().motor_type() == robot::action::MOTOR_CHEEKY_TRIGGER)
+      prepared.mutable_actuator()->mutable_cheeky_config()->set_require_explicit_enable(true);
     auto made = robot::action::ActionFactory::CreateAction(prepared, config.robot().boards());
     if (!made.ok()) throw std::runtime_error(made.status().ToString());
     auto interface = std::shared_ptr<robot::action::ActionInterface>(std::move(*made));

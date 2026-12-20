@@ -35,5 +35,18 @@ TEST(ValidateMotorChannelTest, InvalidMotorTypeIsRejected) {
             absl::StatusCode::kInvalidArgument);
 }
 
+TEST(ValidateMotorChannelTest, CheekyMotorsRequireUsbHidChannels) {
+  EXPECT_TRUE(
+      ValidateMotorChannel(MotorType::MOTOR_CHEEKY_AXIS, DriveInterface::USB_HID_AXIS).ok());
+  EXPECT_EQ(
+      ValidateMotorChannel(MotorType::MOTOR_CHEEKY_AXIS, DriveInterface::USB_HID_TRIGGER).code(),
+      absl::StatusCode::kInvalidArgument);
+  EXPECT_TRUE(
+      ValidateMotorChannel(MotorType::MOTOR_CHEEKY_TRIGGER, DriveInterface::USB_HID_TRIGGER).ok());
+  EXPECT_EQ(
+      ValidateMotorChannel(MotorType::MOTOR_CHEEKY_TRIGGER, DriveInterface::USB_HID_AXIS).code(),
+      absl::StatusCode::kInvalidArgument);
+}
+
 }  // namespace
 }  // namespace robot::board

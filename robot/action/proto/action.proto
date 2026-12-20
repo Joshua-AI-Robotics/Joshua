@@ -29,6 +29,8 @@ enum MotorType {
   MOTOR_STEPPER_NEMA17 = 2;
   // Retired TI-demo value. Kept for explicit migration errors, never executed.
   MOTOR_TI_DEMO = 3;
+  MOTOR_CHEEKY_AXIS = 4;
+  MOTOR_CHEEKY_TRIGGER = 5;
 }
 
 message Actuator {
@@ -51,6 +53,7 @@ message Actuator {
     Sts3215Config sts3215_config = 12;
     Am243EthercatConfig am243_ethercat_config = 13;
     StepperConfig stepper_config = 14;
+    CheekyActuatorConfig cheeky_config = 16;
     // Add other motor type here.
   }
 }
@@ -63,6 +66,13 @@ message ControlPolicy {
   // Optional acquisition-age check for JointState using the receiver's ROS clock.
   // Requires synchronized ROS stamps; unstamped numeric motion cannot satisfy it.
   optional uint32 max_input_age_ms = 3;  // Unset: no source-age claim; 1..INT_MAX.
+}
+
+message CheekyActuatorConfig {
+  // Minimum velocity magnitude treated as non-zero motion/fire (default 0.0).
+  float deadband = 1;
+  // Require explicit ControlGate enable before Init() enables channel.
+  bool require_explicit_enable = 2;
 }
 
 message StepperConfig {

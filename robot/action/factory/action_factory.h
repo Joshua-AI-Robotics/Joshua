@@ -8,6 +8,7 @@
 #include "absl/status/statusor.h"
 #include "config/proto/robot.pb.h"
 #include "robot/action/interfaces/action_interface.h"
+#include "robot/action/motors/drivers/cheeky_driver.h"
 #include "robot/action/motors/drivers/stepper_driver.h"
 #include "robot/action/motors/drivers/sts3215_driver.h"
 #include "robot/board/factory/board_factory.h"
@@ -35,6 +36,16 @@ class ActionFactory {
          "installed",
          [](auto channel, const Actuator& config) -> std::unique_ptr<ActionInterface> {
            return std::make_unique<StepperDriver>(channel, config);
+         }},
+        {MOTOR_CHEEKY_AXIS,
+         "installed",
+         [](auto channel, const Actuator& config) -> std::unique_ptr<ActionInterface> {
+           return std::make_unique<CheekyDriver>(channel, config);
+         }},
+        {MOTOR_CHEEKY_TRIGGER,
+         "installed",
+         [](auto channel, const Actuator& config) -> std::unique_ptr<ActionInterface> {
+           return std::make_unique<CheekyDriver>(channel, config);
          }}};
     return entries;
   }
