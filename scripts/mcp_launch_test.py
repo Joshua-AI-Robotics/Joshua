@@ -234,9 +234,7 @@ class RuntimeTest(unittest.TestCase):
                 "/opt/joshua-mcp/tools/mcp/image_observer",
             ],
         )
-        self.assertEqual(
-            env["JOSHUA_MCP_CONFIG_ROOT"], str(self.runtime.config_root)
-        )
+        self.assertEqual(env["JOSHUA_MCP_CONFIG_ROOT"], str(self.runtime.config_root))
         immutable = "container:" + self.camera_runtime["Id"]
         self.assertEqual(env["JOSHUA_MCP_NETWORK_MODE"], immutable)
         self.assertEqual(env["JOSHUA_MCP_IPC_MODE"], immutable)
@@ -654,10 +652,25 @@ class RuntimeTest(unittest.TestCase):
         self.prepare()
         self.calls.clear()
         for kwargs in (
-            {"ros_config": "../outside.pbtxt", "camera_id": "sensor:webcam", "runtime_container": "camera-runtime"},
-            {"ros_config": "/etc/passwd", "camera_id": "sensor:webcam", "runtime_container": "camera-runtime"},
-            {"ros_config": "", "camera_id": "sensor:webcam", "runtime_container": "camera-runtime"},
-            {"ros_config": "example/publish_camera.pbtxt", "camera_id": "sensor:webcam"},
+            {
+                "ros_config": "../outside.pbtxt",
+                "camera_id": "sensor:webcam",
+                "runtime_container": "camera-runtime",
+            },
+            {
+                "ros_config": "/etc/passwd",
+                "camera_id": "sensor:webcam",
+                "runtime_container": "camera-runtime",
+            },
+            {
+                "ros_config": "",
+                "camera_id": "sensor:webcam",
+                "runtime_container": "camera-runtime",
+            },
+            {
+                "ros_config": "example/publish_camera.pbtxt",
+                "camera_id": "sensor:webcam",
+            },
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(runtime.McpError):
                 self.runtime.serve(**kwargs)

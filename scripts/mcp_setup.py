@@ -335,7 +335,7 @@ def record_registration(root, stack, client, entry):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Prepare opt-in local runtime observation MCP and connect an AI IDE."
+        description="Connect an AI IDE to the optional runtime observation MCP server."
     )
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[1]

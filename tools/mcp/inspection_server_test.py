@@ -9,10 +9,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from tools.mcp import inspection_server
 from tools.mcp.snapshot_observer import SnapshotObserver
 
 RUNFILES = Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"]
@@ -32,6 +34,27 @@ class ObservationContractTest(unittest.TestCase):
         self.assertEqual(set(RuntimeObserver.__abstractmethods__), set(names))
         for name in names:
             self.assertTrue(inspect.iscoroutinefunction(getattr(RuntimeObserver, name)))
+
+
+class ObservationServerOptionsTest(unittest.TestCase):
+    def test_empty_camera_options_are_rejected_before_stdio(self):
+        for args in (
+            ["--ros-config", ""],
+            ["--image-observer", "", "--camera-id", "", "--ros-config", ""],
+        ):
+            with self.subTest(args=args), patch.object(
+                inspection_server, "run_stdio"
+            ) as run:
+                with self.assertRaises(SystemExit) as error:
+                    inspection_server.main(["--config-root", ".", *args])
+                self.assertEqual(error.exception.code, 2)
+                run.assert_not_called()
+
+    def test_config_root_alone_starts_without_camera(self):
+        with patch.object(inspection_server, "run_stdio") as run:
+            self.assertEqual(inspection_server.main(["--config-root", "."]), 0)
+            run.assert_awaited_once()
+            self.assertIsNone(run.await_args.args[1])
 
 
 class ObservationServerCatalogTest(unittest.IsolatedAsyncioTestCase):

@@ -760,9 +760,12 @@ class Runtime:
                 raise ValueError("hash mismatch")
             for name in BINARIES:
                 if not (generation / name).is_file():
-                    if name == "tools/mcp/observation_server" and (
-                        generation / "tools/mcp/config_validation_server"
-                    ).is_file():
+                    if (
+                        name == "tools/mcp/observation_server"
+                        and (
+                            generation / "tools/mcp/config_validation_server"
+                        ).is_file()
+                    ):
                         raise McpError(
                             "Prepared MCP artifacts are from an older revision "
                             "(missing tools/mcp/observation_server); run "

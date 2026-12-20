@@ -19,9 +19,15 @@ Setup checks your computer, prepares the read-only runtime observation server
 inside Docker, verifies the MCP stdio protocol, and registers a detected AI IDE
 at user scope. If several clients are installed, choose one. If yours has no
 adapter, setup prints standard stdio settings to enter in its MCP settings.
-Reconnect the IDE and complete any approval it requires, then verify with
-`get_runtime_status`. Saved registration alone does not establish an active IDE
-connection.
+Reconnect the IDE and complete any approval it requires, then call
+`get_runtime_status`. A structured reply confirms the IDE reached the server.
+Expect `status_code` of `UNAVAILABLE` with the packaged `serve` command because
+it does not configure a snapshot directory. The IDE may show this as a tool error.
+
+For live status, follow the [runtime snapshot instructions](../tools/mcp/AGENTS.md#optional-runtime-observations)
+to start the standalone observation server with `--observation-dir` pointing to
+the runtime's private snapshot directory. Look for `status_code` of `OK` and
+`availability` of `fresh`. A `stale` snapshot describes an earlier state.
 
 ## Requirements
 

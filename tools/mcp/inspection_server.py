@@ -331,7 +331,7 @@ def main(argv=None):
     parser.add_argument("--ros-config")
     args = parser.parse_args(argv)
     image_options = (args.image_observer, args.camera_id, args.ros_config)
-    if any(image_options):
+    if any(option is not None for option in image_options):
         if not all(image_options) or not args.config_root:
             parser.error(
                 "--image-observer, --camera-id, --ros-config, and "
