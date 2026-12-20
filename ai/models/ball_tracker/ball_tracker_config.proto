@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package ai.models;
+
+message BallTrackerConfig {
+  // Odd Gaussian blur kernel size >= 1; omitted uses 9.
+  optional uint32 blur_kernel_size = 1;
+  // Inverse accumulator-to-image resolution ratio >= 1.0 for HoughCircles; omitted uses 1.2.
+  optional double hough_dp = 2;
+  // Minimum center distance between circles as fraction of min(width, height) in (0, 1];
+  // omitted uses 0.15.
+  optional double min_dist_fraction = 3;
+  // Upper Canny edge threshold > 0 for HoughCircles; omitted uses 100.0.
+  optional double canny_threshold = 4;
+  // Accumulator vote threshold > 0 for HoughCircles; omitted uses 30.0.
+  optional double accumulator_threshold = 5;
+  // Minimum circle radius as fraction of min(width, height) in (0, 0.5); omitted uses 0.03.
+  optional double min_radius_fraction = 6;
+  // Maximum circle radius as fraction of min(width, height) in (0, 0.5]; omitted uses 0.45.
+  optional double max_radius_fraction = 7;
+  // Consecutive consistent detections >= 1 required before moving; omitted uses 2.
+  optional uint32 confirm_frames = 8;
+  // Normalized pan deadzone half-width in [0, 1); omitted uses 0.08.
+  optional double deadzone_x = 9;
+  // Normalized tilt deadzone half-height in [0, 1); omitted uses 0.08.
+  optional double deadzone_y = 10;
+  // Pan velocity magnitude in (0, 1]; omitted uses 1.0.
+  optional double pan_speed = 11;
+  // Tilt velocity magnitude in (0, 1]; omitted uses 1.0.
+  optional double tilt_speed = 12;
+  // Minimum pulse duration in camera frames >= 1; omitted uses 1.
+  optional uint32 min_move_frames = 13;
+  // Maximum pulse duration in camera frames >= min_move_frames; omitted uses 5.
+  optional uint32 max_move_frames = 14;
+  // Stationary frames after a move pulse before re-detecting; omitted uses 2.
+  optional uint32 settle_frames = 15;
+  // Idle zero-command publish interval in frames >= 1 to keep ControlGate alive; omitted uses 4.
+  optional uint32 heartbeat_frames = 16;
+  bool invert_pan = 17;
+  bool invert_tilt = 18;
+}

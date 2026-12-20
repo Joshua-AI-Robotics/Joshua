@@ -1,0 +1,41 @@
+# Camera-only preset for Logitech Webcam C270 (USB 046d:0825, UVC/V4L2).
+# Opens real camera hardware. For multi-camera setups, set opencv_config.device_path
+# to your camera's stable /dev/v4l/by-id/<camera-usb-id>-video-index0 link.
+#
+# Launch:
+#   bazel run //launcher:joshua_main -- \
+#     --config=config/config_preset/example/logitech_c270.pbtxt
+
+general {
+  operation_mode: MODE_TEST
+  robot_type: ROBOT_TYPE_MANIPULATOR_ARM
+  name: "logitech_c270_test"
+  id: 91
+}
+
+robot {
+  perceptions {
+    single_perceptions {
+      node {
+        id: 1
+        node_type: CAMERA_PUBLISHER
+        qos_setting { depth: 10 }
+        publishers {
+          ros2_data_type: IMAGE
+          topic: "logitech_c270/image_raw"
+          publish_rate_hz: 30
+        }
+      }
+      sensor_name: "logitech_c270"
+      id: 1
+      sensor_type: IMAGE
+      opencv_config {
+        id: 0
+        width: 640
+        height: 480
+        fps: 30
+        fourcc: "MJPG"
+      }
+    }
+  }
+}

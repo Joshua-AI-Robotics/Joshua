@@ -889,5 +889,23 @@ TEST(CheekyValidationTest, RejectsInvalidUsbHidBoardAndActuatorCombinations) {
   }
 }
 
+TEST(CameraValidationTest, RejectsDuplicateCameraDevicePath) {
+  config::Config config;
+  auto* perceptions = config.mutable_robot()->mutable_perceptions();
+  for (int i = 0; i < 2; ++i) {
+    auto* sensor = perceptions->add_single_perceptions();
+    sensor->mutable_node()->set_id(i + 1);
+    sensor->mutable_node()->set_node_type(ros2::node::CAMERA_PUBLISHER);
+    sensor->set_sensor_name("cam_" + std::to_string(i));
+    sensor->set_sensor_type(robot::perception::IMAGE);
+    sensor->mutable_opencv_config()->set_device_path(
+        "/dev/v4l/by-id/usb-046d_0825_D1A92C60-video-index0");
+    sensor->mutable_opencv_config()->set_fourcc("MJPG");
+  }
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  perceptions->mutable_single_perceptions(1)->mutable_opencv_config()->set_device_path(
+      "/dev/v4l/by-id/usb-other-video-index0");
+  EXPECT_TRUE(ValidateConfig(config).ok());
+}
 }  // namespace
 }  // namespace config

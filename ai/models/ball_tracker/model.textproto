@@ -1,0 +1,3 @@
+name: "ball_tracker"
+model_type: BALL_TRACKER
+entrypoint: "ai.models.ball_tracker.adapter:BallTrackerAdapter"

@@ -6,6 +6,7 @@ package(default_visibility = ["//visibility:public"])
 filegroup(
     name = "sources",
     srcs = glob(["*.py"]) + [
+        "//ai/models/ball_tracker:adapter",
         "//ai/models/random_noise:adapter",
         "//ai/models/smolvla:adapter",
     ],
@@ -14,6 +15,7 @@ filegroup(
 filegroup(
     name = "manifests",
     srcs = [
+        "//ai/models/ball_tracker:model.textproto",
         "//ai/models/random_noise:model.textproto",
         "//ai/models/smolvla:model.textproto",
     ],

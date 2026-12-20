@@ -157,6 +157,7 @@ absl::Status ValidateSensorConfigs(
     const robot::perception::Perception& perceptions,
     const google::protobuf::RepeatedPtrField<robot::board::Board>& boards) {
   std::set<std::string> audio_devices;
+  std::set<std::string> camera_paths;
   for (const auto& sensor : perceptions.single_perceptions()) {
     if ((sensor.sensor_type() == robot::perception::AUDIO ||
          sensor.node().node_type() == ros2::node::AUDIO_PUBLISHER) &&
@@ -165,6 +166,9 @@ absl::Status ValidateSensorConfigs(
     if (sensor.has_alsa_audio_config() &&
         !audio_devices.insert(sensor.alsa_audio_config().device()).second)
       return absl::InvalidArgumentError("Audio device must have a single capture owner");
+    if (sensor.has_opencv_config() && !sensor.opencv_config().device_path().empty() &&
+        !camera_paths.insert(sensor.opencv_config().device_path()).second)
+      return absl::InvalidArgumentError("Camera device_path must have a single capture owner");
     if (sensor.node().node_type() == ros2::node::BOARD_PUBSUB &&
         !sensor.has_joshua_wire_scalar_config() && !sensor.has_sts3215_encoder_config())
       return absl::InvalidArgumentError(

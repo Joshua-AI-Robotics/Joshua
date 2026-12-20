@@ -1,0 +1,107 @@
+# Dream Cheeky / Chesen Dream Link USB missile launcher (VID 0x0a81, PID 0x0701) via /dev/hidraw*.
+# Hardware-connected preset: verify USB permissions and aim direction before enabling.
+#
+# Launch:
+#   bazel run //launcher:joshua_main -- \
+#     --config=config/config_preset/example/cheeky_missile_launcher.pbtxt
+#
+# Enable axes/trigger with Bool on /<actuator>/torque (or ~/cheeky_*/enable services),
+# then publish Float32 on /cheeky_pan/velocity (-1 left, 0 stop, +1 right),
+# /cheeky_tilt/velocity (-1 down, 0 stop, +1 up), and /cheeky_fire/velocity (>0 fire, 0 stop).
+
+general {
+  operation_mode: MODE_TEST
+  robot_type: ROBOT_TYPE_MANIPULATOR_ARM
+  name: "cheeky_missile_launcher"
+  id: 90
+}
+
+robot {
+  boards {
+    name: "cheeky_usb"
+    board_type: CHEEKY_LAUNCHER
+    comm {
+      comm_type: USB_HID
+      transport_type: MESSAGE
+      usb_hid_config {
+        vendor_id: 0x0a81
+        product_id: 0x0701
+        timeout_ms: 100
+      }
+    }
+    channels {
+      index: 0
+      drive: USB_HID_AXIS
+      cheeky_channel { role: CHEEKY_ROLE_PAN }
+    }
+    channels {
+      index: 1
+      drive: USB_HID_AXIS
+      cheeky_channel { role: CHEEKY_ROLE_TILT }
+    }
+    channels {
+      index: 2
+      drive: USB_HID_TRIGGER
+      cheeky_channel { role: CHEEKY_ROLE_FIRE }
+    }
+  }
+  actions {
+    single_actions {
+      node {
+        id: 1
+        node_type: ACTUATOR_SUBSCRIBER
+        qos_setting { depth: 10 }
+        subscriptions { ros2_data_type: BOOL topic: "/cheeky_pan/torque" }
+        subscriptions { ros2_data_type: FLOAT32 topic: "/cheeky_pan/velocity" }
+      }
+      action_type: ACTUATOR
+      actuator {
+        actuator_name: "cheeky_pan"
+        id: 1
+        motor_type: MOTOR_CHEEKY_AXIS
+        board_name: "cheeky_usb"
+        channel: 0
+        control_policy { command_timeout_ms: 500 }
+        cheeky_config { deadband: 0.05 require_explicit_enable: true }
+      }
+    }
+    single_actions {
+      node {
+        id: 1
+        node_type: ACTUATOR_SUBSCRIBER
+        qos_setting { depth: 10 }
+        subscriptions { ros2_data_type: BOOL topic: "/cheeky_tilt/torque" }
+        subscriptions { ros2_data_type: FLOAT32 topic: "/cheeky_tilt/velocity" }
+      }
+      action_type: ACTUATOR
+      actuator {
+        actuator_name: "cheeky_tilt"
+        id: 2
+        motor_type: MOTOR_CHEEKY_AXIS
+        board_name: "cheeky_usb"
+        channel: 1
+        control_policy { command_timeout_ms: 500 }
+        cheeky_config { deadband: 0.05 require_explicit_enable: true }
+      }
+    }
+    single_actions {
+      node {
+        id: 1
+        node_type: ACTUATOR_SUBSCRIBER
+        qos_setting { depth: 10 }
+        subscriptions { ros2_data_type: BOOL topic: "/cheeky_fire/torque" }
+        subscriptions { ros2_data_type: FLOAT32 topic: "/cheeky_fire/velocity" }
+      }
+      action_type: ACTUATOR
+      actuator {
+        actuator_name: "cheeky_fire"
+        id: 3
+        motor_type: MOTOR_CHEEKY_TRIGGER
+        board_name: "cheeky_usb"
+        channel: 2
+        control_policy { command_timeout_ms: 5000 }
+        cheeky_config { deadband: 0.5 require_explicit_enable: true }
+      }
+    }
+  }
+}
