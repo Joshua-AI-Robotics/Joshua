@@ -53,6 +53,7 @@ evidence workflow and the outstanding physical qualification gates.
 
 | Topic | Guide |
 |-------|--------|
+| First walkthrough | [Trace a simulated SO-100 arm from preset to playback](skills/joshua-onboarding/references/first-simulation.md) |
 | Install, Docker, first run, presets | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Local MCP setup, AI IDE connection and recovery | [MCP_SETUP.md](MCP_SETUP.md) |
 | System architecture, protobuf config, and data flow | [ARCHITECTURE.md](ARCHITECTURE.md) |
