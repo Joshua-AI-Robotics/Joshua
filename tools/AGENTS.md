@@ -166,6 +166,22 @@ and converts it to an encoder tick. At 260 ticks/s, a full 65-tick step takes
 about 250 ms nominally. Measure actual travel and settling on the bench.
 Run `bazel test //tools/decisions:live_pan_tracking_test` for simulated checks.
 
+Each live demo run creates one [InferenceHost](../ai/inference/AGENTS.md#policy-execution)
+with a private copy of the preset so threshold changes expire with the run.
+The host subscribes to the camera and encoder and owns the policy runtime.
+After discovery, `LivePanBridge` checks that the runtime's model and full
+preset match the tracking configuration. It pairs frames with feedback
+and checks each target. Tuning applies to the session's private settings
+and final target checks. Closing the session restores the initial thresholds.
+`RosPanMotor` uses the same ROS node for the configured actuator topic and
+board services. Only the explicitly motion-enabled demo supplies these bindings.
+
+Pass `None` as the node to `run_hardware` to create the host. Passing an
+already bound `InferenceHost` fails before creating subscriptions or motor
+clients. A caller can also supply a plain ROS node. The demo releases its
+subscriptions, command publisher, service clients, parameters and callback
+when the run ends and leaves the caller's node available for reuse.
+
 The [hardware demo](decisions/hardware_demo.py) connects to already running
 ROS 2 nodes. It can move the physical head. Follow the
 [hardware rules](../AGENTS.md#hardware-safety--read-this-first) before starting

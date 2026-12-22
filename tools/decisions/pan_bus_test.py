@@ -43,7 +43,7 @@ from tools.decisions.live_pan_tracking import LivePanBridge
 from tools.decisions.pan_command import verified_pan_tick
 from tools.decisions.pan_panel import panel
 from tools.decisions.pan_recording import PanRecording, decision_text
-from tools.decisions.ros_pan import RosPanMotor, subscribe_pan_inputs
+from tools.decisions.ros_pan import RosPanMotor, pan_inputs, subscribe_pan_inputs
 from tools.decisions.sts_bus_fixture import SimulatedSts
 
 
@@ -435,6 +435,66 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
 class HardwareDemoTest(PanBusFixture):
     board_node = True
 
+    def node_bindings(self):
+        return (
+            tuple(self.node.publishers),
+            tuple(self.node.clients),
+            tuple(self.node.subscriptions),
+            self.node.has_parameter("min_confidence"),
+            self.node.has_parameter("max_displacement_rad"),
+        )
+
+    async def test_cancelled_discovery_preserves_caller_node(self):
+        before = self.node_bindings()
+        stop = asyncio.Event()
+        stop.set()
+        for _ in range(2):
+            result = await run_hardware(
+                self.node, self.config, "/test_board", None, "Track the mug.", 1, stop
+            )
+            self.assertEqual(result, ({"outcome": "stopped"}, []))
+            self.assertEqual(self.node_bindings(), before)
+
+    def test_partial_motor_setup_preserves_caller_node(self):
+        before = self.node_bindings()
+        create = self.node.create_client
+
+        def fail_on_disable(service, name):
+            if name.endswith("/disable"):
+                raise RuntimeError("client setup failed")
+            return create(service, name)
+
+        with patch.object(self.node, "create_client", side_effect=fail_on_disable):
+            with self.assertRaisesRegex(RuntimeError, "client setup failed"):
+                RosPanMotor(self.node, self.topic, self.prefix)
+        self.assertEqual(self.node_bindings(), before)
+
+    async def test_existing_inference_host_cannot_be_bound_twice(self):
+        from ai.inference.host import InferenceHost
+
+        (model,) = self.config.ai.models.single_models
+        host = InferenceHost(
+            "existing_pan_host",
+            model.node.id,
+            self.config,
+            choice_inputs=pan_inputs(self.config, self.fail, self.fail),
+        )
+        self.addCleanup(host.destroy_node)
+        self.addCleanup(host.shutdown)
+        before = tuple(host.subscriptions)
+        stop = asyncio.Event()
+        stop.set()
+        with patch("tools.decisions.hardware_demo.RosPanMotor") as motor, patch.object(
+            host, "create_subscription", wraps=host.create_subscription
+        ) as subscribe:
+            with self.assertRaisesRegex(ValueError, "already owns"):
+                await run_hardware(
+                    host, self.config, "/test_board", None, "Track the mug.", 1, stop
+                )
+        motor.assert_not_called()
+        subscribe.assert_not_called()
+        self.assertEqual(tuple(host.subscriptions), before)
+
     async def test_panel_stops_motion_and_starts_a_new_session(self):
         self.node.destroy_publisher(self.pub)
         camera, _, sample = self.sensor_publishers()
@@ -442,14 +502,10 @@ class HardwareDemoTest(PanBusFixture):
         runs = []
 
         async def run(seconds, stop, recording):
-            demo = self.ros.create_node(
-                "decisions_pan_demo",
-                cli_args=["--ros-args", "-r", f"/pan/position:={self.topic}"],
-            )
-            try:
+            with patch("tools.decisions.pan_tracking.create_adapter") as local_adapter:
                 runs.append(
                     await run_hardware(
-                        demo,
+                        None,
                         self.config,
                         self.prefix.rsplit("/", 1)[0],
                         api,
@@ -457,10 +513,10 @@ class HardwareDemoTest(PanBusFixture):
                         seconds,
                         stop,
                         recording=recording,
+                        cli_args=["--ros-args", "-r", f"/pan/position:={self.topic}"],
                     )
                 )
-            finally:
-                demo.destroy_node()
+                local_adapter.assert_not_called()
 
         headers = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}
         app = panel(
@@ -824,10 +880,21 @@ class HardwareDemoTest(PanBusFixture):
         with self.assertRaisesRegex(ValueError, "hold on enable"):
             pan_endpoint(self.config, "/board")
 
+    def demo_samples(self):
+        self.node.destroy_publisher(self.pub)
+        _, _, sample = self.sensor_publishers()
+        return sample
+
     async def test_hardware_demo_completes_goal(self):
+        sample = self.demo_samples()
+        before = self.node_bindings()
         with TemporaryFile() as output:
             with progress_output(output.fileno()) as progress:
-                report, rows = await self.run_demo("stop", progress=progress)
+                for _ in range(2):
+                    report, rows = await self.run_demo(
+                        "stop", sample, progress=progress
+                    )
+                    self.assertEqual(self.node_bindings(), before)
             output.seek(0)
             log = output.read().decode()
         self.assertIn("min_confidence=0.5 max_displacement_rad=0.03", log)
@@ -841,14 +908,13 @@ class HardwareDemoTest(PanBusFixture):
         self.assertEqual(self.bus.goals, [])
 
     async def test_hardware_demo_stops_on_competing_command_publisher(self):
+        sample = self.demo_samples()
         with self.assertRaisesRegex(RuntimeError, "ambiguous ROS endpoint"):
-            await self.run_demo("pan_left", interrupt=True)
+            await self.run_demo("pan_left", sample, interrupt=True)
         self.assertFalse(self.bus.torque)
         self.assertEqual(self.bus.goals, [2048, 1982])
 
-    async def run_demo(self, choice, interrupt=False, progress=None):
-        self.node.destroy_publisher(self.pub)
-        _, _, sample = self.sensor_publishers()
+    async def run_demo(self, choice, sample, interrupt=False, progress=None):
         self.choice = choice
         async with AsyncOpenAI(
             api_key="fixture",
@@ -897,12 +963,15 @@ class HardwareDemoTest(PanBusFixture):
         self.assertFalse(self.bus.torque)
 
     async def test_foreign_clock_rejected_before_motion(self):
+        sample = self.demo_samples()
+        before = self.node_bindings()
         with patch(
             "tools.decisions.hardware_demo.local_receipt_clock",
             return_value="other-boot",
         ):
             with self.assertRaisesRegex(ValueError, "clock"):
-                await self.run_demo("pan_left")
+                await self.run_demo("pan_left", sample)
+        self.assertEqual(self.node_bindings(), before)
         self.assertFalse(self.bus.torque)
         self.assertEqual(self.bus.goals, [])
 

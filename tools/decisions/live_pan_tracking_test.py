@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import copy
 import io
 import json
 import unittest
@@ -72,6 +73,31 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         (sim_joint,) = sim_settings.policy.requirements.joints
         joint.minimum, joint.maximum = sim_joint.minimum, sim_joint.maximum
         self.assertEqual(self.config.ai, simulation.ai)
+
+    def test_injected_runtime_must_match_policy_and_actuator_configuration(self):
+        other = copy.deepcopy(self.config)
+        settings = other.ai.models.single_models[0].decisions_config
+        calibration = settings.policy.questions[0].tracking.calibration
+        calibration.radians_per_unit *= -1
+        motor = Mock()
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            LivePanBridge(
+                self.config,
+                self.trace,
+                motor,
+                runtime=LivePanTracking(other, self.trace).runtime,
+            )
+        calibration.radians_per_unit *= -1
+        other.robot.actions.single_actions[0].actuator.operational_upper_limit -= 1
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            LivePanBridge(
+                self.config,
+                self.trace,
+                motor,
+                runtime=LivePanTracking(other, self.trace).runtime,
+            )
+        motor.enable.assert_not_called()
+        motor.publish.assert_not_called()
 
     def test_camera_calibration_applies_only_to_ongoing_tracking(self):
         tracker = LivePanTracking(self.config, self.trace)
@@ -221,8 +247,9 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.submit.call_args.args[0].measured.id.sequence, 2)
 
     @asynccontextmanager
-    async def tracking_frame(self, motor, choice, tick, *, error=None):
-        tracker = LivePanBridge(self.config, self.trace, motor)
+    async def tracking_frame(self, motor, choice, tick, *, error=None, tracker=None):
+        if tracker is None:
+            tracker = LivePanBridge(self.config, self.trace, motor)
         clock = ReplayClock()
         tracker.now = lambda: clock.now
         clock.advance(self.trace["start_ns"])
@@ -282,6 +309,34 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
                 else:
                     with self.assertRaisesRegex(RuntimeError, error):
                         await asyncio.wait_for(task, 2)
+
+    async def test_injected_runtime_thresholds_are_private_to_each_session(self):
+        preset = self.config.SerializeToString(deterministic=True)
+        runtime = LivePanTracking(self.config, self.trace).runtime
+        motor = Mock()
+        tracker = LivePanBridge(self.config, self.trace, motor, runtime=runtime)
+        initial = tracker.thresholds
+        tuned = replace(initial, min_confidence=0.87, max_displacement_rad=0.02)
+        tracker.set_thresholds(tuned)
+        self.trace["events"][3]["answer"]["confidence"] = 0.6
+        async with self.tracking_frame(motor, "hold", 2048, tracker=tracker):
+            await asyncio.wait_for(tracker.changed.wait(), 2)
+            self.assertEqual(tracker.rows[1]["outcome"], "low_confidence")
+            self.assertEqual(tracker.thresholds, tuned)
+            tracker.set_thresholds(replace(tuned, min_confidence=0.9))
+            self.assertEqual(self.config.SerializeToString(deterministic=True), preset)
+            self.assertEqual(
+                runtime.adapter.settings.min_confidence, initial.min_confidence
+            )
+        self.assertEqual(tracker.thresholds, initial)
+        next_tracker = LivePanBridge(self.config, self.trace, motor, runtime=runtime)
+        self.assertEqual(next_tracker.thresholds, initial)
+        async with self.tracking_frame(motor, "hold", 2048, tracker=next_tracker):
+            await asyncio.wait_for(next_tracker.changed.wait(), 2)
+            self.assertEqual(next_tracker.rows[1]["outcome"], "no_command")
+        self.assertEqual(self.config.SerializeToString(deterministic=True), preset)
+        motor.enable.assert_not_called()
+        motor.publish.assert_not_called()
 
     async def test_live_thresholds_apply_to_new_frames_only(self):
         motor = Mock()

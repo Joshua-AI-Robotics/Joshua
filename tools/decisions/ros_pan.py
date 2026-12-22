@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import ExitStack
 
 from tools.decisions.sample_validation import tracking_topics
 
@@ -13,10 +14,22 @@ class RosPanMotor:
         self._board, _ = service_prefix.rsplit("/", 1)
         self._message = Float32
         self._request = Trigger.Request
-        self._publisher = node.create_publisher(Float32, topic, 1)
-        self._enable = node.create_client(Trigger, f"{service_prefix}/enable")
-        self._disable = node.create_client(Trigger, f"{service_prefix}/disable")
-        self._stop = node.create_client(Trigger, f"{service_prefix}/stop")
+        with ExitStack() as handles:
+            self._publisher = node.create_publisher(Float32, topic, 1)
+            handles.callback(node.destroy_publisher, self._publisher)
+
+            def client(name):
+                service = node.create_client(Trigger, f"{service_prefix}/{name}")
+                handles.callback(node.destroy_client, service)
+                return service
+
+            self._enable = client("enable")
+            self._disable = client("disable")
+            self._stop = client("stop")
+            self._handles = handles.pop_all()
+
+    def close(self):
+        self._handles.close()
 
     def _on_board(self, endpoints):
         if len(endpoints) != 1:
@@ -86,20 +99,20 @@ def camera_qos():
     return QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)
 
 
-def subscribe_pan_inputs(node, config, receive_frame, position):
+def pan_inputs(config, receive_frame, position):
     from rclpy.qos import qos_profile_sensor_data
-    from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
-    from std_msgs.msg import UInt8MultiArray
+
+    from ai.inference.host import PacketInput
 
     (model,) = config.ai.models.single_models
-    camera, encoder = tracking_topics(model)
-
-    def subscribe(topic, receive, qos):
-        def callback(message):
-            receive(PerceptionPacket.FromString(bytes(message.data)))
-
-        return node.create_subscription(UInt8MultiArray, topic, callback, qos)
-
-    return subscribe(camera, receive_frame, camera_qos()), subscribe(
-        encoder, position, qos_profile_sensor_data
+    tracking_topics(model)
+    return PacketInput(receive_frame, camera_qos()), PacketInput(
+        position, qos_profile_sensor_data
     )
+
+
+def subscribe_pan_inputs(node, config, receive_frame, position):
+    from ai.inference.host import subscribe_packets
+
+    (model,) = config.ai.models.single_models
+    return subscribe_packets(node, model, pan_inputs(config, receive_frame, position))

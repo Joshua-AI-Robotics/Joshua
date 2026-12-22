@@ -1,6 +1,7 @@
 import asyncio
 import copy
 from collections import deque
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 
 from ai.inference.named_action_policy import NoCommand, TrackingThresholds
@@ -14,8 +15,8 @@ from tools.decisions.sample_validation import require_same_clock, validate_sampl
 
 
 class LivePanTracking(PanTracking):
-    def __init__(self, config, trace):
-        super().__init__(config, trace)
+    def __init__(self, config, trace, *, runtime=None):
+        super().__init__(config, trace, runtime=runtime)
         if not self.operator_goal:
             raise ValueError("Live pan tracking requires an operator goal")
         self.actuator = tracking_action(config, self.question.joint_name).actuator
@@ -137,9 +138,12 @@ class LivePanTracking(PanTracking):
 class LivePanBridge(LivePanTracking):
     _arrival_tolerance_ticks = 6
 
-    def __init__(self, config, trace, motor, *, stopping=None):
-        super().__init__(copy.deepcopy(config), trace)
+    def __init__(self, config, trace, motor, *, stopping=None, runtime=None):
+        if runtime is None:
+            config = copy.deepcopy(config)
+        super().__init__(config, trace, runtime=runtime)
         self.motor = motor
+        self._initial_thresholds = self.thresholds
         self._stopping = stopping
         self._feedback = asyncio.Event()
         self._receipt = None
@@ -150,6 +154,15 @@ class LivePanBridge(LivePanTracking):
     @property
     def thresholds(self):
         return TrackingThresholds.from_settings(self.settings)
+
+    @asynccontextmanager
+    async def open_policy(self, client, *, schedule_at=None):
+        async with super().open_policy(client, schedule_at=schedule_at) as session:
+            try:
+                self.runtime.set_tracking_thresholds(self.thresholds)
+                yield session
+            finally:
+                self._initial_thresholds.apply_to(self.settings)
 
     def set_thresholds(self, thresholds: TrackingThresholds):
         if not isinstance(thresholds, TrackingThresholds):

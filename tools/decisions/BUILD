@@ -135,6 +135,7 @@ py_test(
         ":pan_command",
         ":pan_panel",
         ":pan_recording",
+        "//ai/inference:host",
         "//ai/inference:named_action_policy",
         "//ai/inference/proto:named_action_policy_py_proto",
         "//ai/models:registry",
@@ -155,8 +156,8 @@ py_library(
         ":pan_command",
         ":pan_tracking",
         ":samples",
+        "//ai/inference:host",
         "//ai/inference:named_action_policy",
-        "//robot/perception/proto:perception_packet_py_proto",
     ],
 )
 
@@ -186,6 +187,7 @@ py_binary(
         ":pan_panel",
         ":pan_tracking",
         ":samples",
+        "//ai/inference:host",
         "//config/proto:config_py_proto",
         "//ros2/proto:ros2_data_type_py_proto",
         "//ros2/utils:ros_python_paths_py",

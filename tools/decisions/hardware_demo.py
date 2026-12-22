@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import copy
 import json
 import math
 import os
@@ -10,7 +11,7 @@ import threading
 import time
 import uuid
 from collections import Counter, defaultdict
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from tools.decisions.live_pan_tracking import LivePanBridge
 from tools.decisions.pan_command import tracking_action
 from tools.decisions.pan_panel import panel
 from tools.decisions.pan_tracking import load_tracking_config
-from tools.decisions.ros_pan import RosPanMotor, subscribe_pan_inputs
+from tools.decisions.ros_pan import RosPanMotor, pan_inputs
 from tools.decisions.sample_validation import (
     local_receipt_clock,
     require_same_clock,
@@ -54,8 +55,15 @@ def pan_endpoint(config, board_node):
     return command.topic, f"{board_node}/{question.joint_name}"
 
 
-async def connect_pan(node, config, board_node, stop):
+async def connect_pan(node, config, board_node, stop, resources, cli_args=None):
     import rclpy
+
+    from ai.inference.host import InferenceHost, subscribe_packets
+
+    if isinstance(node, InferenceHost):
+        raise ValueError(
+            "InferenceHost already owns its bindings. Pass None for a new pan host."
+        )
 
     clock = local_receipt_clock()
     endpoint = pan_endpoint(config, board_node)
@@ -72,20 +80,37 @@ async def connect_pan(node, config, board_node, stop):
         else:
             bridge.position(packet)
 
-    inputs = subscribe_pan_inputs(
-        node, config, lambda p: receive("image", p), lambda p: receive("position", p)
+    bindings = pan_inputs(
+        config, lambda p: receive("image", p), lambda p: receive("position", p)
     )
+    (model,) = config.ai.models.single_models
+    if node is None:
+        node = InferenceHost(
+            "decisions_pan_demo",
+            model.node.id,
+            config,
+            choice_inputs=bindings,
+            cli_args=cli_args,
+        )
+        resources.callback(node.destroy_node)
+        resources.callback(node.shutdown)
+        inputs = node.packet_subscriptions
+        runtime = node.runtime
+    else:
+        inputs = subscribe_packets(node, model, bindings)
+        runtime = None
+    subscriptions = resources.enter_context(ExitStack())
+    for sub in inputs:
+        subscriptions.callback(node.destroy_subscription, sub)
 
     camera, encoder = inputs
     motor = RosPanMotor(node, *endpoint, feedback_topic=encoder.topic_name)
+    resources.callback(motor.close)
 
     def ready():
         return motor.ready() and node.count_publishers(camera.topic_name) == 1
 
-    age = (
-        config.ai.models.single_models[0].decisions_config.max_receipt_age_ms
-        * 1_000_000
-    )
+    age = model.decisions_config.max_receipt_age_ms * 1_000_000
     deadline = time.monotonic() + 6
     while time.monotonic() < deadline:
         if stop.is_set():
@@ -110,15 +135,17 @@ async def connect_pan(node, config, board_node, stop):
                 joint_source=joint.source_instance_id,
                 host_clock_id=clock,
             )
-            bridge = LivePanBridge(config, trace, motor, stopping=stop.is_set)
+            bridge = LivePanBridge(
+                config, trace, motor, stopping=stop.is_set, runtime=runtime
+            )
             bridge.position(samples["position"])
             samples.clear()
-            return bridge, inputs, ready
+            return node, bridge, subscriptions, ready
         await asyncio.sleep(0.001)
     raise TimeoutError("Missing, stale or ambiguous camera, encoder or pan endpoint")
 
 
-def bind_thresholds(node, bridge):
+def bind_thresholds(node, bridge, *, resources=None):
     from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 
     initial = bridge.thresholds
@@ -134,6 +161,8 @@ def bind_thresholds(node, bridge):
             ParameterDescriptor(description=descriptions[name]),
             ignore_override=True,
         )
+        if resources is not None:
+            resources.callback(node.undeclare_parameter, name)
 
     def validate(parameters):
         nonlocal check_settings
@@ -154,6 +183,8 @@ def bind_thresholds(node, bridge):
         return SetParametersResult(successful=True)
 
     node.add_on_set_parameters_callback(validate)
+    if resources is not None:
+        resources.callback(node.remove_on_set_parameters_callback, validate)
 
     def refresh():
         nonlocal check_settings
@@ -232,63 +263,71 @@ async def run_hardware(
     *,
     recording=None,
     progress=None,
+    cli_args=None,
 ):
     import rclpy
 
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Duration must be finite and positive")
-    try:
-        bridge, inputs, ready = await connect_pan(node, config, board_node, stop)
-    except InterruptedError:
-        if stop.is_set():
-            return {"outcome": "stopped"}, []
-        raise
-    refresh = bind_thresholds(node, bridge)
-    statistics = defaultdict(Counter)
-    sequence = 1
-    goals = GoalChat(
-        lambda: nullcontext(bridge), config, action_range_rad=bridge.action_range_rad
-    )
-    router = DecisionsRequests(api, None, goals=goals)
-    turn = asyncio.create_task(router.request(goal, 1))
-    deadline = time.monotonic() + duration
-    try:
-        while not stop.is_set() and time.monotonic() < deadline:
-            rclpy.spin_once(node, timeout_sec=0)
-            refresh()
-            if not ready():
-                raise RuntimeError("Lost or ambiguous ROS endpoint")
-            sequence = report_decisions(
-                bridge.rows, statistics, sequence, recording, progress
-            )
-            if turn.done():
-                report = turn.result()
-                if report["outcome"] != "completed":
-                    raise RuntimeError(report["reply"])
-                if goals.task is None or goals.task.done() or not bridge.goal:
-                    break
-            await asyncio.sleep(0.001)
-    finally:
+    if node is None:
+        config = copy.deepcopy(config)
+    with ExitStack() as resources:
         try:
-            goals.stop()
-        finally:
-            turn.cancel()
-            for sub in inputs:
-                node.destroy_subscription(sub)
-            shutdown = asyncio.create_task(goals.close())
-            while not shutdown.done():
+            node, bridge, subscriptions, ready = await connect_pan(
+                node, config, board_node, stop, resources=resources, cli_args=cli_args
+            )
+        except InterruptedError:
+            if stop.is_set():
+                return {"outcome": "stopped"}, []
+            raise
+
+        refresh = bind_thresholds(node, bridge, resources=resources)
+        statistics = defaultdict(Counter)
+        sequence = 1
+        goals = GoalChat(
+            lambda: nullcontext(bridge),
+            config,
+            action_range_rad=bridge.action_range_rad,
+        )
+        router = DecisionsRequests(api, None, goals=goals)
+        turn = asyncio.create_task(router.request(goal, 1))
+        deadline = time.monotonic() + duration
+        try:
+            while not stop.is_set() and time.monotonic() < deadline:
                 rclpy.spin_once(node, timeout_sec=0)
+                refresh()
+                if not ready():
+                    raise RuntimeError("Lost or ambiguous ROS endpoint")
+                sequence = report_decisions(
+                    bridge.rows, statistics, sequence, recording, progress
+                )
+                if turn.done():
+                    report = turn.result()
+                    if report["outcome"] != "completed":
+                        raise RuntimeError(report["reply"])
+                    if goals.task is None or goals.task.done() or not bridge.goal:
+                        break
                 await asyncio.sleep(0.001)
-            await shutdown
-            await asyncio.gather(turn, return_exceptions=True)
-            report_decisions(bridge.rows, statistics, sequence, recording, progress)
-        if goals.task is not None and not goals.task.cancelled():
-            goals.task.result()
-    if turn.cancelled():
-        if stop.is_set():
-            return {"outcome": "stopped"}, list(bridge.rows.values())
-        raise TimeoutError("Demo ended before routing completed")
-    return turn.result(), list(bridge.rows.values())
+        finally:
+            try:
+                goals.stop()
+            finally:
+                turn.cancel()
+                subscriptions.close()
+                shutdown = asyncio.create_task(goals.close())
+                while not shutdown.done():
+                    rclpy.spin_once(node, timeout_sec=0)
+                    await asyncio.sleep(0.001)
+                await shutdown
+                await asyncio.gather(turn, return_exceptions=True)
+                report_decisions(bridge.rows, statistics, sequence, recording, progress)
+            if goals.task is not None and not goals.task.cancelled():
+                goals.task.result()
+        if turn.cancelled():
+            if stop.is_set():
+                return {"outcome": "stopped"}, list(bridge.rows.values())
+            raise TimeoutError("Demo ended before routing completed")
+        return turn.result(), list(bridge.rows.values())
 
 
 async def main(args, progress):
@@ -308,21 +347,17 @@ async def main(args, progress):
         ) as api:
 
             async def run_once(duration, end, recording=None):
-                node = rclpy.create_node("decisions_pan_demo")
-                try:
-                    report, rows = await run_hardware(
-                        node,
-                        config,
-                        args.board_node,
-                        api,
-                        args.goal,
-                        duration,
-                        end,
-                        recording=recording,
-                        progress=progress,
-                    )
-                finally:
-                    node.destroy_node()
+                report, rows = await run_hardware(
+                    None,
+                    config,
+                    args.board_node,
+                    api,
+                    args.goal,
+                    duration,
+                    end,
+                    recording=recording,
+                    progress=progress,
+                )
                 for item in (report, *rows):
                     print(json.dumps(item, allow_nan=False))
                 sys.stdout.flush()
