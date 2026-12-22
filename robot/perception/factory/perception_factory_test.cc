@@ -249,7 +249,30 @@ TEST_F(PerceptionFactoryTest, RejectsWrongDirectSensorTypesBeforeOpeningComm) {
             "Sensor 'front_scan': camera driver requires IMAGE.");
   EXPECT_EQ(PerceptionFactory::CreatePerception(sensor, robot.boards()).status().code(),
             absl::StatusCode::kInvalidArgument);
+  sensor.mutable_libcamera_config();
+  EXPECT_EQ(PerceptionFactory::CreatePerception(sensor, robot.boards()).status().message(),
+            "Sensor 'front_scan': libcamera driver requires IMAGE.");
+  EXPECT_EQ(PerceptionFactory::CreatePerception(sensor, robot.boards()).status().code(),
+            absl::StatusCode::kInvalidArgument);
   EXPECT_FALSE(called);
+}
+
+TEST_F(PerceptionFactoryTest, HandlesLibcameraConfigAccordingToBuildOption) {
+  SinglePerception sensor;
+  sensor.set_sensor_name("pi_cam");
+  sensor.set_sensor_type(IMAGE);
+  auto* cfg = sensor.mutable_libcamera_config();
+  cfg->set_width(640);
+  cfg->set_height(480);
+  cfg->set_fps(30);
+  config::Robot robot;
+  auto result = PerceptionFactory::CreatePerception(sensor, robot.boards());
+#ifdef JOSHUA_ENABLE_LIBCAMERA
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_EQ((*result)->GetId(), "pi_cam");
+#else
+  EXPECT_EQ(result.status().code(), absl::StatusCode::kUnimplemented);
+#endif
 }
 
 TEST_F(PerceptionFactoryTest, RejectsLidarWithoutByteStreamConfig) {

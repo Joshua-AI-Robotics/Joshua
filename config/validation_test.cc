@@ -412,6 +412,41 @@ TEST(ValidationTest, RejectsInvalidCameraPixelFormatBeforeOpeningHardware) {
     EXPECT_TRUE(ValidateConfig(config).ok());
   }
 }
+TEST(ValidationTest, ValidatesLibcameraConfigRangesAndOutputType) {
+  config::Config config;
+  auto* sensor = config.mutable_robot()->mutable_perceptions()->add_single_perceptions();
+  sensor->set_sensor_name("pi_cam");
+  sensor->set_sensor_type(robot::perception::IMAGE);
+  auto* node = sensor->mutable_node();
+  node->set_id(1);
+  node->set_node_type(ros2::node::CAMERA_PUBLISHER);
+  auto* pub = node->add_publishers();
+  pub->set_topic("rpi_camera/image_raw");
+  pub->set_ros2_data_type(ros2::data_type::IMAGE);
+  pub->set_publish_rate_hz(30);
+  auto* camera = sensor->mutable_libcamera_config();
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  camera->set_width(640);
+  camera->set_height(480);
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  camera->set_fps(1001);
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  camera->set_fps(30);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  camera->set_buffer_count(1);
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  camera->set_buffer_count(17);
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  camera->set_buffer_count(2);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  camera->set_buffer_count(16);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  pub->set_ros2_data_type(ros2::data_type::FLOAT32);
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  pub->set_ros2_data_type(ros2::data_type::IMAGE);
+  sensor->set_sensor_type(robot::perception::POSITION);
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+}
 TEST(ValidationTest, ValidatesSerialSettingsOnResolvedBoards) {
   auto config = MakeConfig();
   auto& robot = *config.mutable_robot();

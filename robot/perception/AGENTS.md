@@ -19,6 +19,7 @@ when the driver/coordinator does not already acquire/cache samples.
 | Backend | Initial setup owner | Failure and recovery |
 | --- | --- | --- |
 | OpenCV camera | CameraPublisher acquisition worker per physical source | Invalid configuration fails validation. Recoverable device errors close the source and trigger a retry after one RobotTime second. Each open reapplies the capture settings. |
+| libcamera camera | CameraPublisher acquisition worker per physical source (when built with `--define=enable_libcamera=true`) | Invalid configuration fails validation. Disabled builds return `Unimplemented`. Recoverable device errors close the source and trigger a retry after one RobotTime second. |
 | ALSA audio | AudioPublisher calls `Init()` | Initial failure aborts construction. Capture code reopens after device failure. The node refreshes its polling schedule. |
 | LDS01 lidar | LidarPublisher acquisition worker calls `Init()` once | A failed factory or initialization result remains visible on the source status topic until restart. |
 | Board position | BoardFactory initializes the shared board. The acquisition worker initializes the sensor. | Failed source resolution remains visible on the status topic. The board owner controls board lifetime and recovery. |
@@ -40,6 +41,17 @@ keep the uninterruptible backend inside the existing supervised node process.
 The launcher can escalate termination under its configured policy; termination
 cannot promise destructor execution, reaping an uninterruptible OS task, or a
 physical stop.
+
+`LibcameraCamera` keeps a single latest completed request slot populated by
+libcamera's `requestCompleted` callback and immediately requeues superseded
+requests. `RequestStop()` only sets an atomic flag without taking any mutex.
+`GetData()` waits on a `std::chrono::steady_clock` deadline (2 seconds, polling
+the stop flag every 50 ms) independently of RobotTime jumps, pauses, or read
+failures, and stamps accepted frames once with `RobotTime()` as a host receipt
+estimate. `Teardown()` stops the camera, disconnects the callback, clears
+requests, unmaps planes, and releases the device and `CameraManager`.
+`libcamera::formats::RGB888` (DRM `RG24`) carries `[B, G, R]` bytes, matching
+Joshua's `bgr8` packet convention.
 
 For serial-backed reads, use the existing transport's total/idle deadlines and
 process cancellation; state the effective configured bound, including queue wait.

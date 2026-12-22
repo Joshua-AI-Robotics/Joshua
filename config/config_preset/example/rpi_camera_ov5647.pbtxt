@@ -1,0 +1,40 @@
+# Camera-only preset for Raspberry Pi Camera Module v1 (OmniVision OV5647)
+# via native libcamera (requires building with --define=enable_libcamera=true
+# and a libcamera build supporting the host CSI/ISP pipeline, e.g. libcamera-rpi
+# on Raspberry Pi 5).
+# Opens real camera hardware; confirm camera_id matches rpicam-hello --list-cameras.
+general {
+  operation_mode: MODE_TEST
+  robot_type: ROBOT_TYPE_MANIPULATOR_ARM
+  name: "rpi_camera_ov5647_test"
+  id: 1
+}
+
+robot {
+  perceptions {
+    single_perceptions {
+      node {
+        id: 1
+        node_type: CAMERA_PUBLISHER
+        qos_setting { depth: 10 }
+        publishers {
+          ros2_data_type: IMAGE
+          topic: "rpi_camera/image_raw"
+          publish_rate_hz: 30
+        }
+      }
+      sensor_name: "rpi_camera_ov5647"
+      id: 1
+      sensor_type: IMAGE
+      libcamera_config {
+        index: 0
+        # For a fixed CSI port, set camera_id to the exact libcamera ID (e.g.
+        # "platform/axi/1000120000.pcie/1f00088000.i2c/i2c-10/10-0036 ov5647").
+        width: 640
+        height: 480
+        fps: 30
+        buffer_count: 4
+      }
+    }
+  }
+}

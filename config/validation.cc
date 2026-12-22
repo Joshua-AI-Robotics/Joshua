@@ -74,7 +74,8 @@ absl::Status ValidateSensorConfig(const robot::perception::SinglePerception& sen
       return absl::InvalidArgumentError(
           "Observation packets require UINT8_MULTI_ARRAY and a supported source");
     if (!p.observation_packet() &&
-        ((sensor.has_opencv_config() && p.ros2_data_type() != ros2::data_type::IMAGE) ||
+        (((sensor.has_opencv_config() || sensor.has_libcamera_config()) &&
+          p.ros2_data_type() != ros2::data_type::IMAGE) ||
          (sensor.has_lds01_config() && p.ros2_data_type() != ros2::data_type::POINTCLOUD2)))
       return absl::InvalidArgumentError("Observation output type does not match the source");
     if ((sensor.node().node_type() == ros2::node::CAMERA_PUBLISHER ||
@@ -137,6 +138,26 @@ absl::Status ValidateSensorConfig(const robot::perception::SinglePerception& sen
         return absl::InvalidArgumentError(
             absl::StrCat(owner, ": opencv_config.fourcc must contain exactly four characters"));
       return absl::OkStatus();
+    case SinglePerception::kLibcameraConfig: {
+      if (sensor.sensor_type() != SensorType::IMAGE) {
+        return absl::InvalidArgumentError(
+            absl::StrCat(owner, ": libcamera_config requires IMAGE sensor_type."));
+      }
+      const auto& c = sensor.libcamera_config();
+      if (!c.width() || !c.height()) {
+        return absl::InvalidArgumentError(
+            absl::StrCat(owner, ": libcamera_config width and height must be positive."));
+      }
+      if (!c.fps() || c.fps() > 1000) {
+        return absl::InvalidArgumentError(
+            absl::StrCat(owner, ": libcamera_config.fps must be 1..1000."));
+      }
+      if (c.buffer_count() != 0 && (c.buffer_count() < 2 || c.buffer_count() > 16)) {
+        return absl::InvalidArgumentError(
+            absl::StrCat(owner, ": libcamera_config.buffer_count must be 0 or 2..16."));
+      }
+      return absl::OkStatus();
+    }
     case SinglePerception::kLds01Config:
       if (sensor.sensor_type() != SensorType::RANGE_SCAN) {
         return absl::InvalidArgumentError(
@@ -198,6 +219,7 @@ absl::StatusOr<DeviceResources> CollectSensorDependencies(
     case SinglePerception::kLds01Config:
       return DeviceResources{{}, {sensor.lds01_config().comm()}};
     case SinglePerception::kOpencvConfig:
+    case SinglePerception::kLibcameraConfig:
     case SinglePerception::kAlsaAudioConfig:
       return DeviceResources{};
     default:
