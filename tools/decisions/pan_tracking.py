@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import hashlib
 import json
 import math
@@ -66,13 +67,21 @@ def _reference(packet):
 class PanTracking:
     sample_period_ns = 500_000_000
 
-    def __init__(self, config, trace):
+    def __init__(self, config, trace, *, runtime=None):
         (model,) = config.ai.models.single_models
-        self.adapter = create_adapter(model, config)
+        self.runtime = (
+            PolicyRuntime(create_adapter(model, config)) if runtime is None else runtime
+        )
+        self.adapter = self.runtime.adapter
         if not isinstance(self.adapter, ChoicePolicyAdapter):
             raise ValueError("Tracking requires a named action policy")
-        self.runtime = PolicyRuntime(self.adapter)
+        if not self.adapter.matches_config(model, config):
+            raise ValueError(
+                "Tracking runtime does not match the configured model and preset"
+            )
         self.settings = self.adapter.settings
+        if runtime is not None:
+            self.settings = copy.deepcopy(self.settings)
         (self.question,) = self.settings.policy.questions
         self.operator_goal = self.question.HasField("operator_goal")
         if self.operator_goal:

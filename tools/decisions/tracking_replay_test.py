@@ -18,6 +18,7 @@ from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 from config.proto.config_pb2 import Config
 from ros2.utils.ros_python_paths import setup_import_paths
 from tools.decisions.bag import bag_trace
+from tools.decisions.pan_tracking import PanTracking
 from tools.decisions.tracking_replay import TrackingReplay, run_demo
 
 ZONES = (
@@ -56,6 +57,21 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             (self.root / "tools/decisions/tracking_trace.json").read_text()
         )
         return config, trace
+
+    def test_tracking_reuses_only_a_matching_runtime_and_keeps_settings_private(self):
+        config, trace = self.inputs()
+        runtime = TrackingReplay(config, trace).runtime
+        preset = copy.deepcopy(config)
+        tracker = PanTracking(preset, trace, runtime=runtime)
+        self.assertIs(tracker.runtime, runtime)
+        self.assertIs(tracker.adapter, runtime.adapter)
+        tracker.settings.min_confidence = 0.9
+        self.assertEqual(
+            runtime.adapter.settings, preset.ai.models.single_models[0].decisions_config
+        )
+        preset.ai.models.single_models[0].decisions_config.deadline_ms += 1
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            PanTracking(preset, trace, runtime=runtime)
 
     async def test_single_step_and_terminal_choices_invalidate_later_frames(self):
         for choice, once, reason in (

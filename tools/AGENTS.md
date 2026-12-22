@@ -99,6 +99,10 @@ checks the latest measured angle when the reply arrives.
 feedback, goal revisions and result records between replay and simulation. Its
 `open_policy` context binds the camera, joint feedback and command sink to
 one [policy runtime](../ai/inference/AGENTS.md#policy-execution) for the run.
+By default, `PanTracking` creates the runtime. A caller can supply an existing
+runtime for the same model and preset. The tracker then uses private settings
+and opens its session on that runtime.
+
 Decisions receives the camera image, operator goal and pan context without
 local color hints or simulator poses. For centering it selects the horizontal
 zone containing the subject's body center, excluding handles. A missing, clipped or ambiguous

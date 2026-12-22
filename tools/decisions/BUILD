@@ -91,6 +91,7 @@ py_test(
     main = "tracking_replay_test.py",
     deps = [
         ":bag",
+        ":pan_tracking",
         ":tracking_replay",
         "//config/proto:config_py_proto",
         "//robot/perception/proto:perception_packet_py_proto",
