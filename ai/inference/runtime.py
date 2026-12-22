@@ -81,8 +81,9 @@ async def _evaluate(settings, predict, latest_feedback, clock, request):
 
 
 class PolicyRuntime:
-    def __init__(self, adapter, *, clock=time.monotonic_ns):
+    def __init__(self, adapter, *, clock=time.monotonic_ns, validate_spec=None):
         self._clock = clock
+        self._validate_spec = validate_spec
         self._expires_ns = 0
         self._session = None
         self.adapter = adapter
@@ -98,6 +99,13 @@ class PolicyRuntime:
             self.adapter.validate()
             self.adapter.initialize()
             self.spec = self.adapter.spec()
+            if self._validate_spec is not None:
+                self._validate_spec(self.spec)
+            if (
+                self.spec.HasField("motor_policy")
+                and self.spec.trigger_mode != TriggerMode.EVENT
+            ):
+                raise ValueError("Named choice policies require EVENT trigger mode")
             if self.spec.trigger_mode == TriggerMode.TICK and not (
                 math.isfinite(self.spec.tick_hz) and self.spec.tick_hz > 0
             ):

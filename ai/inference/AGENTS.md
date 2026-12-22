@@ -3,7 +3,8 @@
 Follow the repository [instructions](../../AGENTS.md) and applicable ancestor
 `AGENTS.md` files before changing or running this subsystem.
 
-This package defines the shared AI contracts and hosts scalar policies on ROS 2.
+This package defines the shared AI contracts and hosts scalar and named choice
+policies on ROS 2.
 Concrete providers live under [models](../models/). See the
 [registration workflow](../AGENTS.md#adding-a-model) and
 [provider contracts](../models/AGENTS.md#adapter-contract).
@@ -12,17 +13,28 @@ Concrete providers live under [models](../models/). See the
 
 ### Policy execution
 
-Construct one `PolicyRuntime` per adapter. It validates and initializes the
+Each ROS 2 `InferenceHost` selects one model by node ID and creates one
+`PolicyRuntime` for its adapter. The runtime validates and initializes the
 adapter, reads its spec, and closes it even after partial initialization.
 
 - Scalar policies use `start()`, `submit(observation)`, optional `tick()`
   and `close()`. The host owns ROS subscriptions, decoding, timers, unit
   conversion and publication. An invalid index, nonfinite value or normalized
   value outside [-1, 1] rejects the batch before publication.
-- Named policies use `async with runtime.session(...)` with explicit source
-  and command bindings. The runtime binds each question and maps predictions
-  against its own snapshot of the policy and the latest feedback. The scalar
-  host rejects named commands before creating publishers.
+- For a `ChoicePolicyAdapter`, pass `choice_inputs` to the host. Supply one
+  `PacketInput(receive, qos)` per configured subscription in preset order.
+  The host decodes `UInt8MultiArray` messages as `PerceptionPacket` and preserves
+  sample identity and timestamps. An explicitly bound choice model may omit
+  the node ID if the match is unique. The host checks the adapter's spec
+  before opening its predictor. Choice sessions require `EVENT` mode.
+  Each bound packet counts as one subscription. The skill supplies the
+  command sink, so the host provides zero scalar publishers in this mode.
+- Once sources are known, the skill opens `async with host.runtime.session(...)`
+  on the same event loop as its packet callbacks. Session entry starts the
+  adapter. The runtime maps each predicted label against its own snapshot of
+  the policy and checks feedback before calling the skill's command sink.
+  Shutdown cancels pending predictions. Exit the session to finish cleanup
+  before destroying the host. The scalar launcher rejects unbound choices.
 
 ## Key files
 
@@ -45,7 +57,8 @@ the original interpreter, replacing the former post-re-exec stage.
 
 ## Trigger modes
 
-- `EVENT` — `on_observation` per decoded message; adapter buffers internally.
+- `EVENT` — scalar adapters receive `on_observation` for each decoded message.
+  For choices, the skill submits a request when its trigger sample is ready.
 - `TICK` — the host advances the runtime at `AdapterSpec.tick_hz`.
 
 A tick-driven adapter can return an `ActionSequence` of nonempty command

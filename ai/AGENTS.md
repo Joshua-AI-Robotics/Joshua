@@ -13,8 +13,10 @@ Use [the adapter guide](models/AGENTS.md) for registration.
 - A policy adapter owns its weights or client, model-specific preprocessing,
   prediction and output conversion. The [policy runtime](inference/runtime.py)
   owns startup, validation, action scheduling and shutdown.
-- The ROS host or the skill connects the runtime to existing ROS interfaces.
-  Keep device ownership in the robot stack and recording in the data pipeline.
+- `InferenceHost` connects one policy runtime to ROS 2. It publishes scalar
+  commands and hands decoded packets to the skill for named choices. The
+  skill supplies the choice session's command sink. Keep device ownership
+  in the robot stack and recording in the data pipeline.
 
 Use the existing registry, manifest and spec to select policies. The protobuf
 preset remains authoritative for robot setup.
@@ -119,16 +121,19 @@ the engine never imports model-specific libraries directly.
 ## Inference architecture
 
 ```text
-Policy execution
-  Protobuf preset → registry → policy adapter
-                                    ↕
-  ROS host or skill → samples → PolicyRuntime → checked actions → sink
+ROS 2 policy execution
+  InferenceHost → registry → adapter selected by the preset
+  InferenceHost owns one PolicyRuntime for that adapter
+    Scalar    ROS observations → runtime → command batches → ROS publishers
+    Sequence  ROS timer → runtime → one queued scalar batch per tick
+    Choice    ROS packets → skill → runtime session → checked command → skill sink
 ```
 
 The [registry](models/registry.py) imports the entrypoint from the selected
 model's manifest. The ROS launcher prepares the model environment and starts
-`InferenceHost`. SmolVLA and RandomNoise use scalar publishers. A skill
-binds named samples and commands explicitly. Both paths use the [runtime contract](inference/AGENTS.md).
+`InferenceHost` for scalar policies such as SmolVLA and RandomNoise. A skill
+can start the same host with explicit packet bindings. Applications without
+a ROS node can use the [runtime contract](inference/AGENTS.md) directly.
 
 ## Per-model dependencies
 

@@ -22,6 +22,11 @@ class InferenceAdapter(ABC):
     def publisher_count(self):
         return self._num_publishers
 
+    def matches_config(
+        self, single_model: SingleModel, config: config_pb2.Config
+    ) -> bool:
+        return self._single_model == single_model and self._config == config
+
     @classmethod
     def from_config(
         cls, single_model: SingleModel, config: config_pb2.Config

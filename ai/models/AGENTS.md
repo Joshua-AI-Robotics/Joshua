@@ -126,6 +126,12 @@ Use `make_adapter_spec()` in `types.py` to default min subs/pubs to `1`.
 
 ## Host lifecycle
 
+For named choices the host creates packet subscriptions before the skill
+opens a session. Session entry initializes the adapter, checks the
+[wiring and timing requirements](../inference/AGENTS.md#policy-execution)
+and opens the predictor. Session exit closes the adapter.
+Scalar policies follow the sequence below.
+
 ```
 1. host selects SingleModel for this node id
 2. generic node validation
@@ -144,7 +150,7 @@ Use `make_adapter_spec()` in `types.py` to default min subs/pubs to `1`.
   runtime.close() -> adapter.close()
 ```
 
-Once the registry returns an adapter, a startup failure calls `adapter.close()`
+Once runtime startup begins, an initialization failure calls `adapter.close()`
 before destroying the ROS node. Adapters must support cleanup after partial
 initialization.
 
