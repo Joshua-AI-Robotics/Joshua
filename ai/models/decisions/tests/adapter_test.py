@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import json
 import os
 import subprocess
@@ -42,6 +43,7 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
         cfg = text_format.Parse(path.read_text(), Config())
         model = cfg.ai.models.single_models[0]
         settings = model.decisions_config
+        self.config = cfg
         self.adapter = create_adapter(model, cfg)
         self.settings = settings
         self.calls = []
@@ -127,6 +129,16 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(session.submit(req))
             await asyncio.wait_for(self.result.wait(), 3)
         return next(e.evaluation for e in reversed(self.events) if e.phase == "result")
+
+    def test_adapter_matches_both_decisions_policy_and_preset(self):
+        preset = copy.deepcopy(self.config)
+        model = preset.ai.models.single_models[0]
+        self.assertTrue(self.adapter.matches_config(model, preset))
+        model.decisions_config.min_confidence = 0.95
+        self.assertFalse(self.adapter.matches_config(model, self.config))
+        model.CopyFrom(self.config.ai.models.single_models[0])
+        preset.general.id = 42
+        self.assertFalse(self.adapter.matches_config(model, preset))
 
     async def test_registered_adapter_and_sdk(self):
         self.assertTrue(self.adapter.spec().HasField("named_action_policy"))

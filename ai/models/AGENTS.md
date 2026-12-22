@@ -36,8 +36,9 @@ The [rotary indexer test fixture](decisions/tests/testdata/decisions_indexer_rep
 Validate the complete preset with `joshua_validate_config` before construction.
 The registry loads the [manifest](decisions/model.textproto). Use `PolicyRuntime(adapter).session(...)`
 with named samples and a test sink. The adapter's `session` convenience method
-uses the same runtime. The ROS scalar host
-rejects this adapter's named command spec before setting up publishers.
+uses the same runtime. For ROS 2, supply [choice inputs](../inference/AGENTS.md#policy-execution)
+to `InferenceHost` and open the session on its runtime. A skill binds the
+sources and command sink. The host never sends a label to a scalar publisher.
 
 The model environment pins `openai==3.57.0` for the [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
 A live caller supplies `OPENAI_API_KEY` through its environment. An injected
