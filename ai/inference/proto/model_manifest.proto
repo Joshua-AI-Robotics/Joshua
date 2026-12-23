@@ -8,7 +8,8 @@ message ModelManifest {
   string name = 1;
   ai.models.ModelType model_type = 2;
   string entrypoint = 3;
-  // Accept older manifests without installing packages or switching interpreters.
-  string requirements_lock = 4 [deprecated = true];
-  string python_version = 5 [deprecated = true];
+  // The Decisions manifest supplies this path. Bazel handles dependencies.
+  string requirements_lock = 4;
+  reserved 5;
+  reserved "python_version";
 }
