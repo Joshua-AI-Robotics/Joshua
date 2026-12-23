@@ -130,10 +130,13 @@ The preset selects a model and its ROS 2 topics. `InferenceHost` decodes
 incoming messages and publishes scalar commands. The [model adapter](../ai/models/AGENTS.md#adapter-contract)
 owns model loading, preprocessing and prediction.
 
-Each `InferenceHost` owns one `PolicyRuntime`. The runtime validates scalar
-command batches and advances timed sequences one batch per tick. For named
-choices, a skill supplies the evidence. The runtime maps the predicted label
-to a configured command and checks it before passing it to the skill.
+Each `InferenceHost` owns one `PolicyRuntime`. A single-step action can
+command several joints in one batch. An action sequence groups batches
+across time, and the runtime releases one per tick.
+
+For a named action, the adapter selects a label. The runtime uses
+`NamedActionPolicy` to map the label to a joint target or no command.
+The skill supplies the evidence and receives any validated command.
 See the [inference architecture](../ai/inference/AGENTS.md#architecture).
 
 ## Hardware topology and latency budgets
