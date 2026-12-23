@@ -3,8 +3,7 @@
 Follow the repository [instructions](../../AGENTS.md) and applicable ancestor
 `AGENTS.md` files before changing or running this subsystem.
 
-`NodeManager` is the launcher's single owner for configured ROS node processes
-and simulation. It lives under `launcher/node_manager/`, alongside the launcher
+`NodeManager` is the launcher's single owner for configured ROS node processes. It lives under `launcher/node_manager/`, alongside the launcher
 entrypoints that use it, in `node_manager.h` and `node_manager.cc`.
 Its optional passive observation helper lives in
 [`runtime_observation.h`](runtime_observation.h) and
@@ -22,10 +21,7 @@ its preset, and initializes RobotTime from `manager.config()`. `LaunchAllNodes()
 resolves every executable before starting the configured graph. `MonitorNodes()`
 observes child exits and requests shutdown on an unexpected required-node exit.
 
-For simulation, the existing simulation entrypoint receives that same manager.
-It launches accompanying ROS nodes when configured, calls `LaunchSimulation()`,
-and uses `MonitorNodes("simulation")` so normal simulation completion also stops
-its accompanying graph. There is no second process owner in simulation mode.
+Simulation and data recording jobs are rejected before child processes start.
 
 ```cpp
 launcher::NodeManager manager(config_path);
@@ -44,7 +40,7 @@ records do not have independent ownership behavior or wrapper classes.
 including node IDs/types and topic metadata. The API is used on the launcher
 thread; one manager may own a launcher process at a time.
 
-Configured nodes and simulation use the launcher's runfiles tree, which Bazel
+Configured nodes use the launcher's runfiles tree, which Bazel
 refreshes when building the launcher. A child's standalone `.runfiles` tree may
 be stale and is only used when launcher runfiles are unavailable.
 
@@ -83,8 +79,8 @@ node runner sends the same notification after construction; it does not implemen
 RobotTime. The startup channel is closed after notification. Readiness means the
 node was constructed, not that a lazy sensor produced its first valid sample.
 
-Inference and simulation have not adopted this protocol; their records report
-executable startup separately and never claim application readiness. The graph
+Inference does not use this protocol. Its record reports
+executable startup separately and never claims application readiness. The graph
 has a 30-second readiness budget for nodes using the protocol. Exec and
 readiness failures roll back partial graph startup.
 

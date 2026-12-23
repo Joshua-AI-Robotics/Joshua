@@ -70,10 +70,6 @@ The protobuf config is the **single source of truth** for a robot setup. One
 policies, simulation backend — and the launcher instantiates ROS 2 nodes from
 it. If a value describes a particular robot, it belongs here, not in code.
 
-```bash
-bazel run //launcher:joshua_main -- --config config/config_preset/so100/sim_passive.pbtxt
-```
-
 > A preset may drive **real hardware** whatever it is named and whatever
 > `operation_mode` it declares. Read the preset before running it — see the
 > hardware-safety section of [AGENTS.md](../AGENTS.md).

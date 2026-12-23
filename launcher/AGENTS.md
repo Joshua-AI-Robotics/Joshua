@@ -6,7 +6,7 @@ contract for `launcher/`; child directories inherit it unless they add local rul
 
 ## Architecture contract
 
-One NodeManager owns configured application processes and simulation: launch
+One NodeManager owns configured application processes: launch
 records, guardians, process groups, readiness channels, monitoring, shutdown,
 and reaping. Applications own their ROS objects and drivers. Passive observation
 reads process facts and ROS data; MCP is an optional reader, not a second owner.
@@ -30,7 +30,7 @@ without opening devices. Test both supported ROS stacks when changing execution.
 ## Launcher
 
 The launcher loads an explicitly selected protobuf preset and delegates configured
-ROS nodes and simulation processes to [NodeManager](node_manager/AGENTS.md).
+ROS nodes to [NodeManager](node_manager/AGENTS.md).
 That guide documents readiness, process groups, shutdown, and passive observations.
 The directory [contract](AGENTS.md) defines implementation boundaries.
 

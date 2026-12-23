@@ -26,10 +26,11 @@ ROS2 topics ─▶ InferenceHost (rclpy Node)
 
 ## Key files
 
+The ROS binary imports `host_main.py` directly. It now sets up ROS imports in
+the original interpreter, replacing the former post-re-exec stage.
+
 | File | Role |
 | --- | --- |
-| `inference_launcher.py` | Read config → manifest → build venv → re-exec |
-| `environment_manager.py` | Sync global base + optional model lock into venv |
 | `host_main.py` | Post-re-exec entry: ROS paths + `InferenceHost` |
 | `host.py` | `InferenceHost` node |
 | `manifest.py` | Load `model.textproto`, resolve workspace paths |
@@ -37,7 +38,7 @@ ROS2 topics ─▶ InferenceHost (rclpy Node)
 | `types.py` | `Observation`, `ActionCommand`; re-exports proto enums |
 | `observation_codec.py` | ROS message → canonical payloads |
 | `proto/inference.proto` | `ChannelRole`, `TriggerMode`, `AdapterSpec` |
-| `proto/model_manifest.proto` | `ModelManifest` (entrypoint, optional lock path) |
+| `proto/model_manifest.proto` | `ModelManifest` (model identity and entrypoint) |
 
 ## Trigger modes
 

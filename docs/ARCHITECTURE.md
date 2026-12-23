@@ -92,7 +92,7 @@ failures through the ROS-independent runtime utility.
 The launcher owns one `NodeManager` in `launcher/node_manager/node_manager.h/.cc`.
 It loads the config, resolves executables, and owns each job's guardian,
 application PID, process group, readiness channels, exit history, and shutdown
-sequence. ROS nodes and simulation share that manager and one registry of plain
+sequence. ROS nodes share that manager and one registry of plain
 node records. Robot drivers and ROS objects remain inside their application
 process. See the [node manager guide](../launcher/node_manager/AGENTS.md) for the
 Linux ownership contract and [ROS runtime guide](../ros2/AGENTS.md#process-runtime-and-failure-handling)
@@ -115,6 +115,11 @@ The normative topology and qualification rules live in
 [robot/AGENTS.md](../robot/AGENTS.md#hardware-topology-and-latency-budgets).
 
 ## Related documentation
+
+The data collection and simulation links below describe the migration from older
+presets. The robot launcher no longer runs recording or simulation jobs. Inference
+uses the Bazel interpreter directly.
+
 
 - [Xbox controller tool](../tools/teleop/xbox_controller/AGENTS.md) — standalone
   operator input, device ownership, ROS payload, and build/run commands

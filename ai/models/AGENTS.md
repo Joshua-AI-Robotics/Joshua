@@ -6,9 +6,7 @@ Follow the repository [instructions](../../AGENTS.md) and applicable ancestor
 One directory per model: config schema, adapter, and manifest. The engine in
 [`ai/inference`](../inference) stays model-free.
 
-For the full **add-a-model workflow** (base + model locks, Bazel hubs),
-see [`../AGENTS.md`](../AGENTS.md). Model venvs always include the global
-base; optional `requirements_lock` adds model-specific packages.
+See [Adding a model](../AGENTS.md#adding-a-model) for registration and testing.
 
 ## Layout
 
@@ -19,10 +17,8 @@ ai/models/
   <model>/
     <model>_config.proto   # per-model config message
     adapter.py             # InferenceAdapter subclass
-    model.textproto        # entrypoint; optional model-specific lock
+    model.textproto        # entrypoint
     BUILD                  # proto targets + adapter py_library
-    requirements.in        # model-only pins (omit if base is enough)
-    requirements.lock      # generated model-specific lock
 ```
 
 | Concern | Location |
@@ -147,7 +143,7 @@ crash the node.
 ### `EVENT` (reactive)
 
 `on_observation` runs per message; you decide when to emit. Used by
-`random_noise` and `smolvla`.
+`random_noise`.
 
 ```python
 def spec(self):
@@ -273,14 +269,14 @@ import "ai/models/smoother/smoother_config.proto";
 enum ModelType {
   MODEL_TYPE_INVALID = 0;
   RANDOM_NOISE = 1;
-  SMOLVLA = 2;
+  reserved 2;
   SMOOTHER = 3;
 }
 
 message SingleModel {
+  reserved 6;
   oneof model_config {
     RandomNoiseConfig random_noise_config = 5;
-    SmolVLAConfig smolvla_config = 6;
     SmootherConfig smoother_config = 7;
   }
 }
@@ -325,7 +321,7 @@ py_library(
 )
 ```
 
-Keep heavy deps (torch, lerobot, …) on the model `adapter` target only.
+Keep heavy dependencies such as torch and lerobot on the model targets that use them.
 
 ### Step 5 — manifest and filegroups
 
@@ -335,12 +331,8 @@ Keep heavy deps (torch, lerobot, …) on the model `adapter` target only.
 name: "smoother"
 model_type: SMOOTHER
 entrypoint: "ai.models.smoother.adapter:SmootherAdapter"
-requirements_lock: "ai/models/smoother/requirements.lock"
-python_version: "3.10"
 ```
 
-Add `requirements.in` with model-only deps, run `tools/lock_model.sh smoother`,
-and register the lock in `ai/models/BUILD` `locks` filegroup.
 
 In `ai/models/BUILD`, add to `sources` and `manifests`:
 
@@ -460,10 +452,10 @@ assert commands[0].publisher_index == 0
 
 - [ ] `ai/models/<model>/<model>_config.proto`
 - [ ] `ai/models/<model>/adapter.py` (`spec()`, `on_observation()` minimum)
-- [ ] `ai/models/<model>/model.textproto` (`entrypoint`; optional `requirements_lock`)
+- [ ] `ai/models/<model>/model.textproto`
 - [ ] `ai/models/<model>/requirements.in` + lock (only when deps exceed the global base)
 - [ ] `ai/proto/ai_model.proto` + `ai/proto/BUILD`
-- [ ] `ai/models/BUILD` — `sources`, `manifests`, `locks`
+- [ ] `ai/models/BUILD` — `sources`, `manifests`
 - [ ] Config preset `single_models` entry
 - [ ] `MODULE.bazel` — `joshua_pip_<model>` hubs (only when the model has a lock)
 - [ ] `bazel build //ros2:inference` and lint clean

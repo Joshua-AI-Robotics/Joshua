@@ -69,7 +69,6 @@ ros2_py_binary(
         "inference.py",
     ],
     data = [
-        "//ai/inference:inference_launcher",
         "//ai/models:manifests",
         "//ai/models:sources",
         "//config/config_preset:config_presets",
@@ -78,11 +77,8 @@ ros2_py_binary(
     set_up_ament = True,
     visibility = ["//visibility:public"],
     deps = [
-        "//ai/inference:inference_launcher",
-        "//config/proto:config_py_proto",
-        "//ros2:node_runner_py",
-        "//ros2/proto:trajectory_py_proto",
-    ] + requirement("numpy") + requirement("protobuf") + requirement("PyYAML"),
+        "//ai/inference:host_main",
+    ],
     # rclpy is provided by the selected Docker image's ROS2 installation.
 )
 
@@ -287,48 +283,47 @@ ros2_cpp_test(
     ],
 )
 
-ros2_py_binary(
+ros2_cpp_binary(
     name = "trajectory_publisher",
-    srcs = [
-        "trajectory_publisher.py",
-    ],
-    data = [
-        "//config/config_preset:config_presets",
-    ],
-    main = "trajectory_publisher.py",
+    srcs = ["trajectory_publisher.cc"],
+    data = ["//config/config_preset:config_presets"],
     set_up_ament = True,
     deps = [
-        "//config/proto:config_py_proto",
-        "//robot/action/proto:action_packet_py_proto",
-        "//ros2:node_runner_py",
-        "//ros2/proto:node_py_proto",
-        "//ros2/proto:ros2_data_type_py_proto",
-        "//ros2/proto:trajectory_py_proto",
-        "//ros2/utils:packet_parser_py",
-        "//ros2/utils:qos_setting_py",
-    ] + requirement("protobuf"),
+        ":node_runner",
+        "//config/proto:config_cc_proto",
+        "//robot/action/proto:action_packet_cc_proto",
+        "//ros2/proto:node_cc_proto",
+        "//ros2/proto:ros2_data_type_cc_proto",
+        "//ros2/utils:packet_parser",
+        "//ros2/utils:qos_setting",
+        "//ros2/utils:robot_time_conversion",
+        "@ros2_deps//:cpp_sensor_msgs",
+        "@ros2_deps//:cpp_std_msgs",
+        "@ros2_deps//:rclcpp",
+    ],
 )
 
-ros2_py_binary(
-    name = "data_subscriber",
+ros2_cpp_test(
+    name = "trajectory_publisher_test",
     srcs = [
-        "data_subscriber.py",
+        "trajectory_publisher.cc",
+        "trajectory_publisher_test.cc",
     ],
-    data = [
-        "//config/config_preset:config_presets",
-    ],
-    main = "data_subscriber.py",
-    set_up_ament = True,
+    defines = ["JOSHUA_NODE_TEST"],
     deps = [
-        "//ai/train:data_store",
-        "//config/proto:config_py_proto",
-        "//ros2:node_runner_py",
-        "//ros2:ros2_type_resolver",
-        "//ros2/proto:node_py_proto",
-        "//ros2/proto:trajectory_py_proto",
-        "//ros2/utils:qos_setting_py",
-        # Note: rclpy and std_msgs are available via system Python when ROS2 is sourced
-    ] + requirement("protobuf"),
+        ":node_runner",
+        "//config/proto:config_cc_proto",
+        "//robot/action/proto:action_packet_cc_proto",
+        "//ros2/proto:node_cc_proto",
+        "//ros2/proto:ros2_data_type_cc_proto",
+        "//ros2/utils:packet_parser",
+        "//ros2/utils:qos_setting",
+        "//ros2/utils:robot_time_conversion",
+        "@googletest//:gtest_main",
+        "@ros2_deps//:cpp_sensor_msgs",
+        "@ros2_deps//:cpp_std_msgs",
+        "@ros2_deps//:rclcpp",
+    ],
 )
 
 genrule(

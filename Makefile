@@ -14,9 +14,8 @@ else
 COMPOSE := docker compose
 endif
 COMPOSE_DEV := docker compose -f docker-compose.yml -f docker-compose.dev.yml
-COMPOSE_ISAAC := docker compose -f docker-compose.yml -f docker-compose.isaac.yml
 
-.PHONY: help shell-u22 shell-u24 test-u22 test-u24 run-u22 run-u24 run-isaac-u22 run-isaac-u24 build down compose-config
+.PHONY: help shell-u22 shell-u24 test-u22 test-u24 run-u22 run-u24 build down compose-config
 
 help:
 	@printf '%s\n' 'Joshua Docker-first entrypoints (optional Make shorthand)'
@@ -30,8 +29,7 @@ help:
 	@printf '%s\n' '  make test-u24                        Run discovered Bazel tests in u24 container'
 	@printf '%s\n' '  make run-u22 CONFIG=path/to.pbtxt     Run joshua_main in u22 container'
 	@printf '%s\n' '  make run-u24 CONFIG=path/to.pbtxt     Run joshua_main in u24 container'
-	@printf '%s\n' '  make run-u22 CPU_ONLY=1 CONFIG=...    Shell/test/run targets without GPU (not Isaac; Isaac Sim requires NVIDIA)'
-	@printf '%s\n' '  make run-isaac-u24 CONFIG=path.pbtxt  Run Isaac preset with mounted Isaac Lab paths'
+	@printf '%s\n' '  make run-u22 CPU_ONLY=1 CONFIG=...    Shell/test/run targets without GPU'
 	@printf '%s\n' ''
 	@printf '%s\n' 'Build artifacts:'
 	@printf '%s\n' '  make build OS=u22 CPU=x86 TARGET=//launcher:joshua_main_pkg'
@@ -61,12 +59,6 @@ run-u22:
 run-u24:
 	CONFIG="$(CONFIG)" $(COMPOSE) run --rm run-u24
 
-run-isaac-u22:
-	CONFIG="$(CONFIG)" $(COMPOSE_ISAAC) run --rm run-u22
-
-run-isaac-u24:
-	CONFIG="$(CONFIG)" $(COMPOSE_ISAAC) run --rm run-u24
-
 build:
 	TARGET="$(TARGET)" $(COMPOSE) run --rm build-$(OS)-$(CPU)
 
@@ -76,4 +68,3 @@ down:
 compose-config:
 	$(COMPOSE) --profile u24 --profile arm64 --profile tasks config >/dev/null
 	$(COMPOSE_DEV) --profile u24 --profile arm64 --profile tasks config >/dev/null
-	$(COMPOSE_ISAAC) --profile u24 --profile arm64 --profile tasks config >/dev/null

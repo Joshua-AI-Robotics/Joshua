@@ -71,8 +71,7 @@ evidence workflow and the outstanding physical qualification gates.
 | JoshuaWire core/profile contract | [JOSHUA_WIRE.md](JOSHUA_WIRE.md) |
 | AM243 EtherCAT bring-up | [am243_ethercat.md](am243_ethercat.md) |
 | Setup scripts and builds | [scripts/AGENTS.md](../scripts/AGENTS.md) |
-| Simulation (MuJoCo, Isaac Sim) | [simulation/AGENTS.md](../simulation/AGENTS.md) |
-| Data collection (DataStore) | [ai/train/AGENTS.md](../ai/train/AGENTS.md) |
+| MuJoCo engine | [simulation/AGENTS.md](../simulation/AGENTS.md) |
 | Standalone Xbox controller input and ROS interface | [Xbox controller README](../tools/teleop/xbox_controller/README.md) |
 
 ## Temporary demo plans — planned for removal
