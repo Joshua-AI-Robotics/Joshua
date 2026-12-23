@@ -112,7 +112,9 @@ TEST_F(NodeManagerTest, RejectsRetiredJobsBeforeLaunchingAnyNode) {
   for (const auto* job : {"general { operation_mode: MODE_SIMULATION }",
                           "simulation { mode: MODE_OFFSCREEN }",
                           "general { operation_mode: MODE_DATA_STORE }",
-                          "ai { data_stores {} }"}) {
+                          "ai { data_stores {} }",
+                          "ai { models { single_models { model_type: SMOLVLA } } }",
+                          "ai { models { single_models { smolvla_config {} } } }"}) {
     SCOPED_TRACE(job);
     std::ofstream(path) << job;
     NodeManager manager(path.string());

@@ -42,9 +42,6 @@ numpy==2.2.6
     # via
     #   -r /home/hmoon/Joshua/requirements.txt
     #   mujoco
-    #   opencv-python
-opencv-python==4.11.0.86
-    # via -r /home/hmoon/Joshua/requirements.txt
 pillow==11.3.0
     # via -r /home/hmoon/Joshua/requirements.txt
 propcache==0.4.1

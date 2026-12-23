@@ -141,6 +141,13 @@ TEST_F(TrajectoryPublisherTest, RejectsInvalidConfigsBeforePlayback) {
   publisher->set_topic("/trajectory_test/position");
   publisher->set_ros2_data_type(ros2::data_type::FLOAT64);
   EXPECT_THROW(MakeTrajectoryPublisher("wrong_type", 7, config), std::invalid_argument);
+  publisher->set_ros2_data_type(ros2::data_type::JOINT_STATE);
+  auto* duplicate = entry->mutable_node()->add_publishers();
+  duplicate->set_topic("/trajectory_test/position");
+  duplicate->set_ros2_data_type(ros2::data_type::FLOAT32);
+  EXPECT_THROW(MakeTrajectoryPublisher("conflict", 7, config), std::invalid_argument);
+  publisher->set_ros2_data_type(ros2::data_type::FLOAT32);
+  EXPECT_NO_THROW(MakeTrajectoryPublisher("same_type", 7, config));
   entry->mutable_node()->clear_publishers();
   auto* waypoint = entry->mutable_trajectory()->mutable_waypoints(0);
   waypoint->mutable_action()->mutable_joint()->set_joint_name("trajectory_test");

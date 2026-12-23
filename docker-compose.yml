@@ -62,8 +62,6 @@ services:
     environment:
       - ROS_DISTRO=humble
       - DISPLAY=${DISPLAY:-}
-      # Persist per-model inference venvs on the bind-mounted repo (survives --rm)
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     working_dir: /workspace
 
   # Ubuntu 24.04 + ROS2 Jazzy + Python 3.12
@@ -88,7 +86,6 @@ services:
     environment:
       - ROS_DISTRO=jazzy
       - DISPLAY=${DISPLAY:-}
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     working_dir: /workspace
     profiles:
       - u24  # Only build when explicitly requested
@@ -253,7 +250,6 @@ services:
     environment:
       - ROS_DISTRO=humble
       - DISPLAY=${DISPLAY:-}
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     working_dir: /workspace
     profiles:
       - arm64  # Only build when explicitly requested
@@ -288,7 +284,6 @@ services:
       # Set to "true" to automatically create mock serial ports for development
       # Mock ports allow the application to run without physical serial devices
       - ENABLE_MOCK_SERIAL_PORTS=${ENABLE_MOCK_SERIAL_PORTS:-true}
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     # No entrypoint override: the image entrypoint sources ROS2 and honors
     # ENABLE_MOCK_SERIAL_PORTS.
     working_dir: /workspace
@@ -320,7 +315,6 @@ services:
     environment:
       - ROS_DISTRO=jazzy
       - DISPLAY=${DISPLAY:-}
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     working_dir: /workspace
     profiles:
       - arm64  # Only build when explicitly requested

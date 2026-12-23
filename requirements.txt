@@ -6,7 +6,6 @@ protobuf==5.29.5
 numpy>=2.0.0
 glog
 mujoco>=3.1.0
-opencv-python==4.11.0.86
 Pillow==11.3.0
 PyYAML
 python-gflags

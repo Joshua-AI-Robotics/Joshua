@@ -433,6 +433,10 @@ absl::Status NodeManager::Initialize() {
   if (config_.general().operation_mode() == config::General::MODE_DATA_STORE ||
       config_.ai().has_data_stores())
     return absl::InvalidArgumentError("The data recording pipeline has been removed");
+  for (const auto& model : config_.ai().models().single_models()) {
+    if (model.model_type() == ai::models::SMOLVLA || model.has_smolvla_config())
+      return absl::InvalidArgumentError("SmolVLA inference has been removed");
+  }
   ABSL_RETURN_IF_ERROR(IdentifyNodeTypes());
   ABSL_RETURN_IF_ERROR(::config::ValidateConfig(config_));
   initialized_ = true;

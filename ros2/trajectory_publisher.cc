@@ -39,7 +39,10 @@ class TrajectoryPublisher : public rclcpp::Node {
             publisher.ros2_data_type() != ros2::data_type::JOINT_STATE) {
           throw std::invalid_argument("Unsupported trajectory message type: " + publisher.topic());
         }
-        types[publisher.topic()] = publisher.ros2_data_type();
+        const auto [it, inserted] = types.emplace(publisher.topic(), publisher.ros2_data_type());
+        if (!inserted && it->second != publisher.ros2_data_type()) {
+          throw std::invalid_argument("Conflicting trajectory types for " + publisher.topic());
+        }
       }
       for (const auto& waypoint : single.trajectory().waypoints()) {
         const double seconds = waypoint.timestamp_sec();
