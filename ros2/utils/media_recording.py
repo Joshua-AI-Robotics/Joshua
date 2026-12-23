@@ -444,6 +444,47 @@ def finalize_clip(clip, root, camera_name, timezone_name):
     ):
         raise ValueError("Expected a managed staged recording")
     start = datetime.strptime(clip.name, "recording-%Y%m%dT%H%M%S-%f.mp4")
+    temporary = clip.with_suffix(".faststart.tmp")
+    try:
+        timestamp = clip.stat()
+        subprocess.run(
+            [
+                "ionice",
+                "-c",
+                "3",
+                "nice",
+                "-n",
+                "15",
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-readrate",
+                "10",
+                "-i",
+                str(clip),
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a?",
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                "-f",
+                "mp4",
+                str(temporary),
+            ],
+            check=True,
+            timeout=90,
+        )
+        os.utime(temporary, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
+        temporary.replace(clip)
+    except (OSError, subprocess.SubprocessError) as error:
+        LOG.warning("Publishing original clip after fast-start failure: %s", error)
+    finally:
+        temporary.unlink(missing_ok=True)
     local = start.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(timezone_name))
     stem = f"{local:%Y%m%d%H%M}_{camera_name}"
     target = root / f"{stem}.mp4"

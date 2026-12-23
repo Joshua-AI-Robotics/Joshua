@@ -56,6 +56,17 @@ class MediaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_options(c)
 
+    def test_clock_steps_preserve_playback_position(self):
+        stream = MediaStream(options(), True, lambda *_: None)
+        self.addCleanup(stream.close)
+        start = 1_790_000_000_000_000_000
+        stream.anchor_ns = start
+        for elapsed, step in ((1, 0), (2, 109), (3, 109), (4, -75)):
+            elapsed_ns = elapsed * 1_000_000_000
+            now_ns = start + elapsed_ns + step * 1_000_000_000
+            stream.align_presentation_clock(now_ns, elapsed_ns)
+            self.assertEqual(now_ns - stream.anchor_ns, elapsed_ns)
+
     def test_backpressure_keeps_recent_samples(self):
         queue = PendingSamples()
         for i in range(100):

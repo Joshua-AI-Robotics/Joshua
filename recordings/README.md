@@ -1,0 +1,7 @@
+Build with Go 1.25 on Linux using `GO111MODULE=off go test` and `CGO_ENABLED=0 GOARCH=arm64 GO111MODULE=off go build -o joshua-recordings .` in this folder. Install the binary under /usr/local/bin and the template unit under /etc/systemd/system. Set VIEWERS in /etc/joshua-recordings.env to the comma-separated Tailscale login names allowed to browse and download. Enable joshua-recordings@<capture-user>.service and use Tailscale Serve to reverse proxy a private HTTPS port to 127.0.0.1:9074. The proxy must supply authenticated Tailscale identity headers. The loopback listener trusts local processes on the Pi.
+
+The service reads finalized timestamped MP4s from the recorder's top-level directory. Dates and clip names use Los Angeles time. Both playback and downloads support HTTP byte ranges. The phone uses its native video player.
+
+For a webcam recorder, set `RECORDING_CAMERA=webcam` and `RECORDING_CAMERA_LABEL=Webcam` in the viewer environment file. The first value matches the recorder's filename suffix. The defaults select the IR camera.
+
+The Go 1.25 viewer stores saved moments in its private systemd state directory. An authorized viewer can POST to save a completed clip. Saved moments remain available after rolling retention. Downloads use the original recording quality. Saves check the 20% filesystem reserve plus working headroom before copying. The recorder's completion hook uses the system ffmpeg executable to remux new clips for fast-start playback and publishes the original on conversion failure.
