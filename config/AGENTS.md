@@ -421,6 +421,17 @@ to `CAMERA_PUBLISHER`, `LIDAR_PUBLISHER`, `POSITION_PUBLISHER`, and
 `AUDIO_PUBLISHER`, respectively. `BOARD_PUBSUB` accepts board-backed `POSITION`
 and `SCALAR` and is the only node for scalar output. Each node ID has one type.
 
+Assign one independent sensor source per node ID. For example, give two cameras
+different node IDs even when they use different backends. Keep multiple output
+topics on the same `single_perceptions` entry. To migrate a shared sensor node,
+give each independent source an unused node ID and keep its topics and rates.
+Node names and private endpoints follow the new IDs.
+
+STS3215 encoders on one daisy chain are channels of one bus. Keep them on one
+`POSITION_PUBLISHER` for feedback alone. Give independent chains separate
+position nodes. Use [the shared board runtime](#shared-board-runtime) when
+commands and feedback share a bus. Actuator grouping is unchanged.
+
 Position publishers and actuator subscribers select compiled ROS message types
 using the existing `ros2_data_type` field. No field mappings are required.
 See [typed ROS messages](../ros2/AGENTS.md#typed-position-and-actuator-messages)

@@ -195,6 +195,33 @@ TEST(ValidationTest, BoardSensorsSharePortOnlyWithinOneNode) {
   robot.mutable_perceptions()->mutable_single_perceptions(1)->mutable_node()->set_id(2);
   EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
 }
+TEST(ValidationTest, PositionPublisherOwnsOneDaisyChain) {
+  auto config = MakeConfig();
+  auto* robot = config.mutable_robot();
+  auto* board = robot->mutable_boards(0);
+  auto* channel = board->add_channels();
+  channel->set_index(2);
+  channel->set_drive(robot::board::SERVO_BUS_UART);
+  channel->mutable_servo_bus()->set_servo_id(2);
+  auto* sensors = robot->mutable_perceptions();
+  auto second = sensors->single_perceptions(0);
+  second.set_sensor_name("wrist");
+  second.mutable_sts3215_encoder_config()->set_channel(2);
+  auto* wrist = sensors->add_single_perceptions();
+  *wrist = second;
+  ASSERT_TRUE(ValidateConfig(config).ok());
+
+  auto other = robot->boards(0);
+  other.set_name("other");
+  other.mutable_comm()->mutable_serial_config()->set_port("/test/other");
+  *robot->add_boards() = other;
+  wrist = robot->mutable_perceptions()->mutable_single_perceptions(1);
+  wrist->mutable_sts3215_encoder_config()->set_board_name("other");
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  wrist->mutable_node()->set_id(2);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+}
+
 TEST(ValidationTest, SerialAliasesShareOwnershipAndTimingPolicy) {
   const int master = posix_openpt(O_RDWR | O_NOCTTY);
   ASSERT_GE(master, 0);
@@ -378,6 +405,67 @@ TEST(ValidationTest, DirectSensorsDoNotRequireBoards) {
   comm->mutable_serial_config()->clear_baudrate();
   EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
 }
+TEST(ValidationTest, SeparateLidarsRequireSeparateNodes) {
+  Config config;
+  auto* sensors = config.mutable_robot()->mutable_perceptions();
+  for (const auto* port : {"/test/front", "/test/rear"}) {
+    auto* sensor = sensors->add_single_perceptions();
+    sensor->set_sensor_name(port);
+    sensor->set_sensor_type(robot::perception::RANGE_SCAN);
+    sensor->mutable_node()->set_node_type(ros2::node::LIDAR_PUBLISHER);
+    auto* comm = sensor->mutable_lds01_config()->mutable_comm();
+    comm->set_comm_type(robot::comm::SERIAL);
+    comm->set_transport_type(robot::comm::BYTE_STREAM);
+    comm->mutable_serial_config()->set_port(port);
+    comm->mutable_serial_config()->set_baudrate(230400);
+  }
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  sensors->mutable_single_perceptions(1)->mutable_node()->set_id(2);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+}
+
+TEST(ValidationTest, CameraNodeAllowsMultipleTopicsButOnlyOneSource) {
+  Config config;
+  auto* sensors = config.mutable_robot()->mutable_perceptions();
+  auto* front = sensors->add_single_perceptions();
+  front->set_sensor_name("front");
+  front->set_sensor_type(robot::perception::IMAGE);
+  front->mutable_node()->set_node_type(ros2::node::CAMERA_PUBLISHER);
+  auto* camera = front->mutable_libcamera_config();
+  camera->set_width(640);
+  camera->set_height(480);
+  camera->set_fps(30);
+  for (const auto* topic : {"/front/image", "/front/preview"}) {
+    auto* output = front->mutable_node()->add_publishers();
+    output->set_topic(topic);
+    output->set_ros2_data_type(ros2::data_type::IMAGE);
+    output->set_publish_rate_hz(30);
+  }
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  auto copy = *front;
+  auto* rear = sensors->add_single_perceptions();
+  *rear = copy;
+  front = sensors->mutable_single_perceptions(0);
+  rear->set_sensor_name("rear");
+  rear->mutable_libcamera_config()->set_index(1);
+  rear->mutable_node()->clear_publishers();
+  auto* output = rear->mutable_node()->add_publishers();
+  output->set_topic("/rear/image");
+  output->set_ros2_data_type(ros2::data_type::IMAGE);
+  output->set_publish_rate_hz(30);
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  rear->mutable_node()->set_id(2);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+
+  rear->mutable_opencv_config()->set_fourcc("MJPG");
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  rear->mutable_node()->set_id(front->node().id());
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  front->mutable_opencv_config()->set_fourcc("MJPG");
+  front->mutable_opencv_config()->set_id(1);
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+}
+
 TEST(ValidationTest, SensorsWithoutCommDoNotRequireSerialSettings) {
   config::Config config;
   auto& robot = *config.mutable_robot();
@@ -850,6 +938,19 @@ TEST(AudioValidationTest, RejectsInvalidFormatAndWireContract) {
     EXPECT_FALSE(ValidateConfig(config).ok()) << failure;
   }
 }
+TEST(AudioValidationTest, SeparateCaptureDevicesRequireSeparateNodes) {
+  auto config = AudioConfig();
+  auto* sensors = config.mutable_robot()->mutable_perceptions();
+  auto second = sensors->single_perceptions(0);
+  second.set_sensor_name("second_mic");
+  second.mutable_alsa_audio_config()->set_device("second-device");
+  second.mutable_node()->mutable_publishers(0)->set_topic("/audio/second");
+  *sensors->add_single_perceptions() = second;
+  EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument);
+  sensors->mutable_single_perceptions(1)->mutable_node()->set_id(11);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+}
+
 TEST(AudioValidationTest, RejectsDuplicateCaptureButAllowsTopicFanout) {
   auto config = AudioConfig();
   auto* sensors = config.mutable_robot()->mutable_perceptions();
@@ -858,6 +959,7 @@ TEST(AudioValidationTest, RejectsDuplicateCaptureButAllowsTopicFanout) {
   pub->set_topic("/audio/second");
   pub->set_ros2_data_type(ros2::data_type::UINT8_MULTI_ARRAY);
   EXPECT_TRUE(ValidateConfig(config).ok());
+  sensor.mutable_node()->set_id(11);
   *sensors->add_single_perceptions() = sensor;
   EXPECT_FALSE(ValidateConfig(config).ok());
 }
