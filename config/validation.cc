@@ -463,12 +463,13 @@ absl::Status ValidateEthercatBoards(
 }
 
 absl::Status ValidateNamedActionPolicy(const ai::inference::NamedActionPolicy& policy,
+                                       const std::string& path,
                                        bool simulation_only) {
   using Policy = ai::inference::NamedActionPolicy;
   if (policy.requirements().version() != 1)
-    return absl::InvalidArgumentError("ai.action_policy.named.requirements.version must be 1");
+    return absl::InvalidArgumentError(absl::StrCat(path, ".requirements.version must be 1"));
   if (policy.questions().empty())
-    return absl::InvalidArgumentError("ai.action_policy.named.questions must contain a question");
+    return absl::InvalidArgumentError(absl::StrCat(path, ".questions must contain a question"));
 
   std::map<std::string, Policy::Evidence::Kind> evidence;
   for (const auto& input : policy.requirements().evidence()) {
@@ -603,9 +604,11 @@ absl::Status ValidateConfig(const config::Config& config) {
   const bool simulation_only =
       config.general().operation_mode() == General::MODE_SIMULATION && !config.has_robot();
   if (config.ai().action_policy().has_named())
-    ABSL_RETURN_IF_ERROR(
-        ValidateNamedActionPolicy(config.ai().action_policy().named(), simulation_only));
-  for (const auto& model : config.ai().models().single_models()) {
+    ABSL_RETURN_IF_ERROR(ValidateNamedActionPolicy(
+        config.ai().action_policy().named(), "ai.action_policy.named", simulation_only));
+  const auto& models = config.ai().models();
+  for (int i = 0; i < models.single_models_size(); ++i) {
+    const auto& model = models.single_models(i);
     if ((model.model_type() == ai::models::DECISIONS) != model.has_decisions_config())
       return absl::InvalidArgumentError("DECISIONS requires a matching decisions_config");
     if (!model.has_decisions_config()) continue;
@@ -626,7 +629,10 @@ absl::Status ValidateConfig(const config::Config& config) {
         settings.max_attempts() > 3)
       return absl::InvalidArgumentError(
           "Decisions requires positive age and deadline, and 1..3 attempts");
-    ABSL_RETURN_IF_ERROR(ValidateNamedActionPolicy(settings.policy(), simulation_only));
+    ABSL_RETURN_IF_ERROR(ValidateNamedActionPolicy(
+        settings.policy(),
+        absl::StrCat("ai.models.single_models[", i, "].decisions_config.policy"),
+        simulation_only));
     for (const auto& question : settings.policy().questions()) {
       if (question.choices_size() < 2 || question.choices_size() > 255)
         return absl::InvalidArgumentError("A Decisions question requires 2..255 choices");
