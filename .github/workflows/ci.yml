@@ -130,3 +130,14 @@ jobs:
           --config=${{ matrix.os }} --config=x86-base
           --@rules_python//python/config_settings:python_version=${{ matrix.python }}
           //tools:hardware_catalog_cli -- --check-history "$CATALOG_BASE_SHA"
+
+      - name: Run libcamera Bazel tests in Docker (u24)
+        if: matrix.os == 'u24'
+        run: >-
+          docker compose -f docker-compose.yml -f docker-compose.cpu.yml
+          run --rm -T ${{ matrix.shell }} bazel test
+          --config=${{ matrix.os }} --config=x86-base
+          --@rules_python//python/config_settings:python_version=${{ matrix.python }}
+          --define=enable_libcamera=true
+          //robot/perception/camera:libcamera_camera_test
+          //robot/perception/factory:perception_factory_cc_test

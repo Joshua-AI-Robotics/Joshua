@@ -117,6 +117,7 @@ services:
         tests=$$(bazel query 'kind(".*_test rule", //...)');
         if [[ -z "$$tests" ]]; then echo 'No Bazel test targets found.'; exit 0; fi;
         bazel test --config=u22 --config=x86-base
+        --skip_incompatible_explicit_targets
         --@rules_python//python/config_settings:python_version=3.10 $$tests
     profiles: [tasks]
 
@@ -140,6 +141,7 @@ services:
         tests=$$(bazel query 'kind(".*_test rule", //...)');
         if [[ -z "$$tests" ]]; then echo 'No Bazel test targets found.'; exit 0; fi;
         bazel test --config=u24 --config=x86-base
+        --skip_incompatible_explicit_targets
         --@rules_python//python/config_settings:python_version=3.12 $$tests
     profiles: [tasks]
 
