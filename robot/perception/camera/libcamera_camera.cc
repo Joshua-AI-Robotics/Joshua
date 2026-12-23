@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 #include <utility>
 
 #include "absl/strings/str_cat.h"
@@ -18,6 +19,22 @@ constexpr uint32_t kDefaultBufferCount = 4;
 constexpr uint32_t kMaxConsecutiveFrameErrors = 8;
 constexpr auto kFrameTimeout = std::chrono::milliseconds(2000);
 constexpr auto kStopPollInterval = std::chrono::milliseconds(50);
+
+template <typename T, typename = void>
+struct HasFrameStartup : std::false_type {};
+
+template <typename T>
+struct HasFrameStartup<T, std::void_t<decltype(T::FrameStartup)>> : std::true_type {};
+
+template <typename Metadata>
+bool IsStartupFrame(typename Metadata::Status status) {
+  if constexpr (HasFrameStartup<Metadata>::value) {
+    return status == Metadata::FrameStartup;
+  } else {
+    static_cast<void>(status);
+    return false;
+  }
+}
 }  // namespace
 
 absl::Status ValidateLibcameraConfig(const LibcameraConfig& config) {
@@ -271,9 +288,9 @@ void LibcameraCamera::OnRequestComplete(libcamera::Request* request) {
   const auto it = request->buffers().find(stream_);
   if (it != request->buffers().end() && it->second) {
     const auto status = it->second->metadata().status;
-    if (status == libcamera::FrameMetadata::FrameStartup ||
-        status == libcamera::FrameMetadata::FrameError) {
-      bool allow_retry = (status == libcamera::FrameMetadata::FrameStartup);
+    const bool is_startup = IsStartupFrame<libcamera::FrameMetadata>(status);
+    if (is_startup || status == libcamera::FrameMetadata::FrameError) {
+      bool allow_retry = is_startup;
       if (status == libcamera::FrameMetadata::FrameError) {
         std::lock_guard<std::mutex> lock(frame_mutex_);
         if (consecutive_frame_errors_ < kMaxConsecutiveFrameErrors) {
