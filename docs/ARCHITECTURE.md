@@ -6,6 +6,21 @@ Joshua is a config-driven robotics stack: one protobuf text config defines hardw
 
 A representative preset: [`config/config_preset/so100/teleoperate.pbtxt`](../config/config_preset/so100/teleoperate.pbtxt).
 
+## System overview
+
+```text
+Joshua (configured by Protobuf)
+├── Capability access (applications and Joshua MCP)
+├── Policy execution (ROS 2 InferenceHost and model adapters)
+└── Robot execution and feedback
+    ├── Physical hardware
+    │   ├── Action (STS3215 servo, stepper motor)
+    │   ├── Perception (camera, encoder)
+    │   ├── Boards (Feetech, Teensy 4.1)
+    │   └── Communication (serial, EtherCAT)
+    └── Simulation (MuJoCo, Isaac Sim)
+```
+
 ## Directory contracts
 
 Each linked `AGENTS.md` is the authoritative local rule and architecture contract.
@@ -108,6 +123,18 @@ existing coordinator cache without another worker. Audio preserves chunk streami
 Shared helpers validate and convert caller-owned samples without a generic node
 or an additional acquisition owner. See [ROS observation lifecycle and tests](../ros2/AGENTS.md#observation-readiness)
 for cancellation, rollback, clocks and the uninterruptible-camera process fallback.
+
+## Policy execution
+
+The preset selects a model and its ROS 2 topics. `InferenceHost` decodes
+incoming messages and publishes scalar commands. The [model adapter](../ai/models/AGENTS.md#adapter-contract)
+owns model loading, preprocessing and prediction.
+
+The [shared runtime in PR #194](https://github.com/Joshua-AI-Robotics/Joshua/pull/194)
+adds one `PolicyRuntime` per host. It validates scalar batches, advances timed
+sequences one batch per tick and maps predicted labels to configured commands.
+For named choices, a skill supplies the evidence and receives the checked
+command. See the [inference architecture](../ai/inference/AGENTS.md#architecture).
 
 ## Hardware topology and latency budgets
 
