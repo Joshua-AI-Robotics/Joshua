@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -24,12 +25,17 @@ using namespace std::chrono_literals;
 class TrajectoryPublisherTest : public testing::Test {
  protected:
   void SetUp() override {
+    const char* tmpdir = std::getenv("TEST_TMPDIR");
+    ASSERT_NE(tmpdir, nullptr);
+    ASSERT_EQ(setenv("ROS_LOG_DIR", tmpdir, 1), 0);
+    ASSERT_EQ(setenv("ROS_DOMAIN_ID", "161", 1), 0);
+    ASSERT_EQ(setenv("ROS_LOCALHOST_ONLY", "1", 1), 0);
     rclcpp::init(0, nullptr);
     executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>();
   }
   void TearDown() override {
     executor_.reset();
-    rclcpp::shutdown();
+    if (rclcpp::ok()) rclcpp::shutdown();
   }
   config::Config Config() {
     config::Config config;
