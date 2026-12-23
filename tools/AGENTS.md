@@ -59,7 +59,7 @@ launcher and ROS 2 nodes never invoke these.
   the root.
 
   ```bash
-  tools/lock_model.sh smolvla
+  tools/lock_model.sh "$model_name"
   ```
 
   Background on the per-model dependency scheme is in

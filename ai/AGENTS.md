@@ -62,7 +62,7 @@ or device ownership into a model adapter.
        "//ai/inference:adapter",
        "//ai/inference:types",
        requirement("protobuf"),
-   ] + model_requirement("smolvla", "torch")  # model-specific only
+   ] + model_requirement("my_model", "torch")  # model-specific only
    ```
 
    Keep deps on the model's `adapter` target only — not on shared `host` or
@@ -71,7 +71,7 @@ or device ownership into a model adapter.
 6. **Aggregate** — in `ai/models/BUILD`:
    - add `//ai/models/<model>:adapter` to `sources`
    - add `//ai/models/<model>:model.textproto` to `manifests`
-   - add `//ai/models/<model>:requirements.lock` to `locks`
+   - add both model lock files to `locks` if the model needs extra dependencies
 
 7. **Preset** — `config/config_preset/.../*.pbtxt` with a `single_models`
    entry for the inference node.
@@ -83,8 +83,7 @@ or device ownership into a model adapter.
    ./hooks/lint_check.sh --fix
    ```
 
-References: [`random_noise/`](models/random_noise/) (base venv only),
-[`smolvla/`](models/smolvla/) (base + model lock).
+See [`random_noise/`](models/random_noise/) for a model using only the base environment.
 
 
 Run adapter/host tests and build the changed adapter plus `//ros2:inference` in
@@ -149,13 +148,12 @@ environment built from **two layers**:
 
 1. **Global base** — `requirements.lock` / `requirements_3.12.lock` at repo root.
 2. **Model-specific** — optional `ai/models/<model>/requirements.lock`, installed
-   **after** the base so model pins can override (e.g. SmolVLA's `Pillow==11.2.1`).
+   **after** the base so model-specific pins can override base versions.
 
 ```text
-name: "smolvla"
-model_type: SMOLVLA
-entrypoint: "ai.models.smolvla.adapter:SmolVlaAdapter"
-requirements_lock: "ai/models/smolvla/requirements.lock"
+name: "random_noise"
+model_type: RANDOM_NOISE
+entrypoint: "ai.models.random_noise.adapter:RandomNoiseAdapter"
 python_version: "3.10"
 ```
 

@@ -56,22 +56,6 @@ pip.parse(
 use_repo(pip, "project_joshua_pip_deps")
 use_repo(pip, "project_joshua_pip_deps_312")
 
-# Per-model pip hubs (isolated dependency closures).
-pip.parse(
-    timeout = 3600,
-    hub_name = "joshua_pip_smolvla",
-    python_version = "3.10",
-    requirements_lock = "//ai/models/smolvla:requirements.lock",
-)
-pip.parse(
-    timeout = 3600,
-    hub_name = "joshua_pip_smolvla_312",
-    python_version = "3.12",
-    requirements_lock = "//ai/models/smolvla:requirements_3.12.lock",
-)
-use_repo(pip, "joshua_pip_smolvla")
-use_repo(pip, "joshua_pip_smolvla_312")
-
 # Custom rule for system dependencies
 system_libs = use_repo_rule("//:system_deps.bzl", "system_libs_repo")
 

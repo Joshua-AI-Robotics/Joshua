@@ -5,7 +5,6 @@
 # Put only packages not already in the repo-root requirements.txt here.
 #
 # Usage: tools/lock_model.sh <model_name>
-# Example: tools/lock_model.sh smolvla
 set -euo pipefail
 
 MODEL="${1:?usage: lock_model.sh <model_name>}"

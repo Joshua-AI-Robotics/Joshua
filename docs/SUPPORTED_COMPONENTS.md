@@ -72,7 +72,7 @@ configuration; Sunplus uses that existing implementation.
 
 | Area | Implemented scope | Source and examples |
 | --- | --- | --- |
-| Model adapters | Random noise and SmolVLA have registered adapters and manifests. | [Model build registry](../ai/models/BUILD), [random-noise preset](../config/config_preset/so100/random_noise.pbtxt); SmolVLA has [a manifest](../ai/models/smolvla/model.textproto) but no checked-in preset. |
+| Model adapters | Random noise is the only registered adapter. | [Model registry](../ai/models/BUILD), [random-noise preset](../config/config_preset/so100/random_noise.pbtxt). |
 | Simulation | MuJoCo interactive, passive, and offscreen modes; Isaac Sim backend. | [Simulation guide](../simulation/AGENTS.md), [SO-100 interactive preset](../config/config_preset/so100/sim_interactive.pbtxt). No Isaac Sim preset ships in the repo. |
 | ROS 2 types | The enum and Python resolver map message classes for generic subscription/data collection. A mapping entry alone does not establish support in every node. | [Type enum](../ros2/proto/ros2_data_type.proto), [resolver](../ros2/ros2_type_resolver.py). |
 | Concrete publishers | Camera publishes `Image`; lidar publishes `PointCloud2`. Position publishers select compiled scalar, array, or JointState conversions from config. Message support depends on the node. | [Camera](../ros2/camera_publisher.cc), [lidar](../ros2/lidar_publisher.cc), [position](../ros2/position_publisher.cc), [typed position contracts](../ros2/AGENTS.md#typed-position-and-actuator-messages). |

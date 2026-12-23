@@ -147,7 +147,7 @@ crash the node.
 ### `EVENT` (reactive)
 
 `on_observation` runs per message; you decide when to emit. Used by
-`random_noise` and `smolvla`.
+`random_noise`.
 
 ```python
 def spec(self):
@@ -273,14 +273,14 @@ import "ai/models/smoother/smoother_config.proto";
 enum ModelType {
   MODEL_TYPE_INVALID = 0;
   RANDOM_NOISE = 1;
-  SMOLVLA = 2;
+  reserved 2;
   SMOOTHER = 3;
 }
 
 message SingleModel {
+  reserved 6;
   oneof model_config {
     RandomNoiseConfig random_noise_config = 5;
-    SmolVLAConfig smolvla_config = 6;
     SmootherConfig smoother_config = 7;
   }
 }
@@ -325,7 +325,7 @@ py_library(
 )
 ```
 
-Keep heavy deps (torch, lerobot, …) on the model `adapter` target only.
+Keep model-specific dependencies on the model `adapter` target only.
 
 ### Step 5 — manifest and filegroups
 
