@@ -27,8 +27,3 @@ proto_library(
         "//ros2/proto:ros2_data_type_proto",
     ],
 )
-
-py_proto_library(
-    name = "data_store_py_proto",
-    deps = [":data_store_proto"],
-)

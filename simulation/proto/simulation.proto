@@ -4,10 +4,8 @@ package simulation;
 
 enum SimulationMode {
   MODE_INVALID = 0;
-  MODE_INTERACTIVE = 1;
-  MODE_PASSIVE = 2;
-  reserved 3;
-  reserved "MODE_MIRROR";
+  reserved 1, 2, 3;
+  reserved "MODE_INTERACTIVE", "MODE_PASSIVE", "MODE_MIRROR";
   MODE_OFFSCREEN = 4;
 }
 
@@ -15,33 +13,8 @@ enum SimulatorBackend {
   // Unset is treated as MuJoCo for backward compatibility.
   SIM_BACKEND_INVALID = 0;
   SIM_BACKEND_MUJOCO = 1;
-  SIM_BACKEND_ISAAC_SIM = 2;
-}
-
-// Isaac Sim viewer configuration. Requires Isaac Lab installed on the
-// machine (set ISAAC_LAB_PATH or ISAAC_LAB_PYTHON); the simulation runs
-// in Isaac Lab's own Python environment as a subprocess.
-message IsaacSimConfig {
-  // USD file under simulation/models/ (e.g. "ant_isaac.usda").
-  string usd_filename = 1;
-  // Initial root position of the robot.
-  double init_pos_x = 2;
-  double init_pos_y = 3;
-  double init_pos_z = 4;
-  // Initial joint positions, keyed by joint-name regex pattern.
-  map<string, double> init_joint_pos = 5;
-  // Joint drive parameters (0 = pure torque control).
-  double actuator_stiffness = 6;
-  double actuator_damping = 7;
-  // Physics timestep in seconds. 0 = default (1/120 s).
-  float sim_dt = 8;
-  // Run without the viewer window (default false = show viewer).
-  bool headless = 9;
-}
-
-message PassiveConfig {
-  string trajectory_path = 1;
-  float speed = 2;
+  reserved 2;
+  reserved "SIM_BACKEND_ISAAC_SIM";
 }
 
 message OffscreenConfig {
@@ -55,12 +28,9 @@ message OffscreenConfig {
 message SimulationConfig {
   string model_path = 1;
   SimulationMode mode = 2;
-  PassiveConfig passive = 3;
-  reserved 4;
-  reserved "mirror";
+  reserved 3, 4, 7;
+  reserved "passive", "mirror", "isaac";
   OffscreenConfig offscreen = 5;
   // Which simulator to launch. Defaults to MuJoCo when unset.
   SimulatorBackend backend = 6;
-  // Isaac Sim settings, used when backend is SIM_BACKEND_ISAAC_SIM.
-  IsaacSimConfig isaac = 7;
 }

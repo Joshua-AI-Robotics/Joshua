@@ -536,7 +536,6 @@ absl::StatusOr<std::unique_ptr<RuntimeObservation>> RuntimeObservation::Prepare(
       Set(selected_source, "channel", Number(s.sts3215_encoder_config().channel()));
     }
     for (const auto& m : cfg.ai().models().single_models()) nodes.push_back(&m.node());
-    for (const auto& d : cfg.ai().data_stores().single_data_stores()) nodes.push_back(&d.node());
     for (const auto& t : cfg.robot().trajectories().single_trajectories())
       nodes.push_back(&t.node());
     if (!sensor.empty() && matches != 1)

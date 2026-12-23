@@ -53,18 +53,6 @@ launcher and ROS 2 nodes never invoke these.
   ROS subscriptions. The adapter never controls runtime or certifies hardware
   readiness; validation-only startup remains available.
 
-- `lock_model.sh` — regenerate the per-model `requirements.lock` for one
-  inference model. Model venvs install the repo-root `requirements.lock` plus
-  the model's own, so this file should list **only** packages not already at
-  the root.
-
-  ```bash
-  tools/lock_model.sh "$model_name"
-  ```
-
-  Background on the per-model dependency scheme is in
-  [ai/AGENTS.md](../ai/AGENTS.md).
-
 - `pybricks/` — host-side Pybricks/SPIKE bring-up tooling: `pybricks_driver.py`,
   its BLE transport, and a `pybricks_ble_smoke` binary that drives one motor.
 

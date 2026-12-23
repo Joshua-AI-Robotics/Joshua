@@ -1,7 +1,4 @@
-# Platform base dependencies (shared: ROS nodes, simulation, training).
-# Installed into every model venv before that model's optional requirements.lock.
-# Optional model dependencies belong in ai/models/<model>/requirements.in.
-#
+# Shared dependencies for ROS, inference, and the MuJoCo engine.
 # Note: rclpy is NOT on PyPI - it comes from system ROS2 installation.
 # It will be available via PYTHONPATH in .bazelrc
 
@@ -9,7 +6,6 @@ protobuf==5.29.5
 numpy>=2.0.0
 glog
 mujoco>=3.1.0
-datasets>=2.14.0
 opencv-python==4.11.0.86
 Pillow==11.3.0
 PyYAML

@@ -81,19 +81,6 @@ for service in "${required_services[@]}"; do
   fi
 done
 
-isaac_run=$(
-  docker compose \
-    -f docker-compose.yml \
-    -f docker-compose.isaac.yml \
-    --profile tasks \
-    config run-u24
-)
-
-if ! grep -q 'ISAAC_LAB_PATH' <<<"${isaac_run}"; then
-  echo "Isaac run task is missing the Isaac overlay environment." >&2
-  exit 1
-fi
-
 # Task commands must fail fast with a rebuild hint when run against a stale
 # image that predates the ROS-sourcing entrypoint.
 #

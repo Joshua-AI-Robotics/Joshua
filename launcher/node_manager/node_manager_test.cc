@@ -90,8 +90,7 @@ TEST_F(NodeManagerTest, OneManagerOwnsTheLauncherProcess) {
 }
 
 TEST_F(NodeManagerTest, OwnsAndRestoresSignalHandlers) {
-  struct sigaction before {
-  }, after{};
+  struct sigaction before{}, after{};
   ASSERT_EQ(sigaction(SIGINT, nullptr, &before), 0);
   {
     NodeManager manager;
@@ -101,6 +100,26 @@ TEST_F(NodeManagerTest, OwnsAndRestoresSignalHandlers) {
   }
   ASSERT_EQ(sigaction(SIGINT, nullptr, &after), 0);
   EXPECT_EQ(after.sa_handler, before.sa_handler);
+}
+
+TEST_F(NodeManagerTest, RejectsRetiredJobsBeforeLaunchingAnyNode) {
+  char pattern[] = "/tmp/joshua-retired-jobs-XXXXXX";
+  const auto* directory = mkdtemp(pattern);
+  ASSERT_NE(directory, nullptr);
+  const std::filesystem::path root(directory);
+  joshua::ScopeExit cleanup([&] { std::filesystem::remove_all(root); });
+  const auto path = root / "config.pbtxt";
+  for (const auto* job : {"general { operation_mode: MODE_SIMULATION }",
+                          "simulation { mode: MODE_OFFSCREEN }",
+                          "general { operation_mode: MODE_DATA_STORE }",
+                          "ai { data_stores {} }"}) {
+    SCOPED_TRACE(job);
+    std::ofstream(path) << job;
+    NodeManager manager(path.string());
+    EXPECT_FALSE(manager.Initialize().ok());
+    EXPECT_FALSE(manager.LaunchAllNodes().ok());
+    EXPECT_TRUE(manager.GetNodeStatus().empty());
+  }
 }
 
 TEST_F(NodeManagerTest, CompletionOfOneJobStopsTheOtherOwnedJobs) {
@@ -122,7 +141,9 @@ TEST_F(NodeManagerTest, PassiveObservationRetainsApplicationExitAndPreventsLater
   const std::filesystem::path root(directory);
   joshua::ScopeExit remove_directory([&] { std::filesystem::remove_all(root); });
   const auto config_path = root / "config.pbtxt";
-  { std::ofstream file(config_path); }
+  {
+    std::ofstream file(config_path);
+  }
   NodeManager manager(config_path.string());
   ASSERT_TRUE(manager.Initialize().ok());
   ASSERT_TRUE(manager.ConfigureObservation(directory, "").ok());
@@ -212,15 +233,15 @@ TEST_F(NodeManagerTest, ConfiguredStartupFailureAutomaticallyRollsBackEveryStart
   std::filesystem::create_directories(ros2);
   // Resolve only the test child, with no ROS node or hardware executable involved.
   std::filesystem::create_symlink(fixture_, ros2 / "ros2_node_wrapper.sh");
-  std::filesystem::create_symlink(fixture_, ros2 / "data_subscriber");
+  std::filesystem::create_symlink(fixture_, ros2 / "camera_publisher");
   ASSERT_EQ(setenv("RUNFILES_DIR", directory, 1), 0);
   const auto config_path = root / "config.pbtxt";
   {
     std::ofstream file(config_path);
-    file << R"pb(ai {
-                   data_stores {
-                     single_data_stores { node { id: 1 node_type: DATA_SUBSCRIBER } }
-                     single_data_stores { node { id: 2 node_type: DATA_SUBSCRIBER } }
+    file << R"pb(robot {
+                   trajectories {
+                     single_trajectories { node { id: 1 node_type: CAMERA_PUBLISHER } }
+                     single_trajectories { node { id: 2 node_type: CAMERA_PUBLISHER } }
                    }
                  })pb";
     ASSERT_TRUE(file.good());
@@ -267,8 +288,8 @@ TEST_F(NodeManagerTest, BoardPubSubResolvesItsExecutableAndNodeName) {
   {
     std::ofstream file(config_path);
     // Resource-free entries exercise configured node dispatch without hardware setup.
-    file << R"pb(ai {
-                   data_stores { single_data_stores { node { id: 1 node_type: BOARD_PUBSUB } } }
+    file << R"pb(robot {
+                   trajectories { single_trajectories { node { id: 1 node_type: BOARD_PUBSUB } } }
                  })pb";
     ASSERT_TRUE(file.good());
   }

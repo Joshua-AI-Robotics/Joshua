@@ -1,4 +1,4 @@
-load("@rules_python//python:defs.bzl", "py_library")
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
 load("//:requirements.bzl", "requirement")
 
 package(default_visibility = ["//visibility:public"])
@@ -29,15 +29,6 @@ py_library(
         "//ai/inference/proto:model_manifest_py_proto",
         "//ai/proto:ai_model_py_proto",
     ] + requirement("protobuf"),
-)
-
-py_library(
-    name = "environment_manager",
-    srcs = ["environment_manager.py"],
-    deps = [
-        ":manifest",
-        "//ai/inference/proto:model_manifest_py_proto",
-    ],
 )
 
 py_library(
@@ -77,9 +68,9 @@ py_library(
     ],
 )
 
-py_library(
-    name = "inference_launcher",
-    srcs = ["inference_launcher.py"],
+py_test(
+    name = "model_loading_test",
+    srcs = ["tests/model_loading_test.py"],
     data = [
         "//:requirements.lock",
         "//:requirements_3.12.lock",
@@ -87,11 +78,11 @@ py_library(
         "//ai/models:manifests",
         "//ai/models:sources",
     ],
+    main = "tests/model_loading_test.py",
     deps = [
-        ":environment_manager",
-        ":host_main",
         ":manifest",
-        "//ai/inference/proto:model_manifest_py_proto",
+        "//ai/models:registry",
+        "//ai/proto:ai_model_py_proto",
         "//config/proto:config_py_proto",
     ] + requirement("protobuf"),
 )

@@ -25,7 +25,7 @@ initialization, or lifecycle rules. Shared design principles live in
 | Graph processes, readiness, rollback, and shutdown | [launcher/AGENTS.md](../launcher/AGENTS.md) |
 | Shared clocks and process failure boundaries | [utils/AGENTS.md](../utils/AGENTS.md) |
 | Model adapters and data pipelines | [ai/AGENTS.md](../ai/AGENTS.md) |
-| Simulators and backend environments | [simulation/AGENTS.md](../simulation/AGENTS.md) |
+| MuJoCo engine | [simulation/AGENTS.md](../simulation/AGENTS.md) |
 | Firmware adapters and portable protocol code | [firmware/AGENTS.md](../firmware/AGENTS.md) |
 | Developer tools and recording | [tools/AGENTS.md](../tools/AGENTS.md) |
 | Standalone Xbox controller input | [tools/teleop/xbox_controller/AGENTS.md](../tools/teleop/xbox_controller/AGENTS.md) |
@@ -92,7 +92,7 @@ failures through the ROS-independent runtime utility.
 The launcher owns one `NodeManager` in `launcher/node_manager/node_manager.h/.cc`.
 It loads the config, resolves executables, and owns each job's guardian,
 application PID, process group, readiness channels, exit history, and shutdown
-sequence. ROS nodes and simulation share that manager and one registry of plain
+sequence. ROS nodes share that manager and one registry of plain
 node records. Robot drivers and ROS objects remain inside their application
 process. See the [node manager guide](../launcher/node_manager/AGENTS.md) for the
 Linux ownership contract and [ROS runtime guide](../ros2/AGENTS.md#process-runtime-and-failure-handling)
@@ -119,8 +119,7 @@ The normative topology and qualification rules live in
 - [Xbox controller tool](../tools/teleop/xbox_controller/AGENTS.md) — standalone
   operator input, device ownership, ROS payload, and build/run commands
 - [Getting started](GETTING_STARTED.md) — install and first run
-- [ai/AGENTS.md](../ai/AGENTS.md) — inference engine, model plug-ins, per-model venvs
-- [ai/train/AGENTS.md](../ai/train/AGENTS.md) — data collection (DataStore)
-- [simulation/AGENTS.md](../simulation/AGENTS.md) — MuJoCo and Isaac Sim backends
+- [ai/AGENTS.md](../ai/AGENTS.md) — inference engine, model plug-ins
+- [simulation/AGENTS.md](../simulation/AGENTS.md) — MuJoCo engine
 - [ros2/AGENTS.md](../ros2/AGENTS.md) — ROS 2 type resolver utilities
 - [launcher/node_manager/AGENTS.md](../launcher/node_manager/AGENTS.md) — node lifecycle and process ownership

@@ -43,23 +43,6 @@ def repo_root() -> Path:
     return _workspace_candidates()[-1]
 
 
-def python_import_paths() -> str:
-    """Colon-separated import roots for model venv re-exec (runfiles-aware)."""
-    ordered: list[str] = []
-    fallback: list[str] = []
-    for candidate in _workspace_candidates():
-        path = str(candidate)
-        ai_root = Path(path) / "ai"
-        if not ai_root.is_dir() or path in ordered or path in fallback:
-            continue
-        proto_pb2 = ai_root / "proto" / "ai_model_pb2.py"
-        if proto_pb2.is_file():
-            ordered.append(path)
-        else:
-            fallback.append(path)
-    return os.pathsep.join(ordered + fallback)
-
-
 def model_dir_for_type(model_type: int) -> str:
     """Map a ModelType enum value to its ai/models/<dir> name."""
     enum_name = ai_model_pb2.ModelType.Name(model_type)

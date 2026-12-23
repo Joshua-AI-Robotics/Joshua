@@ -1,8 +1,12 @@
-# AI and data pipelines
+# AI inference
 
 Follow the repository [AGENTS.md](../AGENTS.md) and
 [coding guidelines](../AGENTS.md#coding-guidelines). This file owns the rules and architecture
 contract for `ai/`; child directories inherit it unless they add local rules.
+
+The ROS executable starts `host_main` directly with Bazel Python.
+The previous environment launcher and recording pipeline have been retired.
+Use [the adapter guide](models/AGENTS.md) for registration.
 
 ## Architecture contract
 
@@ -19,15 +23,11 @@ or device ownership into a model adapter.
 
 ## Adding a model
 
-1. **Directory** — `ai/models/<model>/` with:
-   - `<model>_config.proto` — per-model config message
-   - `adapter.py` — `InferenceAdapter` subclass
-   - `model.textproto` — entrypoint; optional `requirements_lock`
-   - `BUILD` — proto targets + `adapter` `py_library`
-   - `requirements.in` — only if the model needs deps beyond the global base
+1. **Directory** — Add a config proto, adapter, BUILD targets and a manifest
+   under `ai/models/<model>/`.
 
-2. **Locks** (when needed) — `tools/lock_model.sh <model>` for model-specific
-   `requirements.lock` / `requirements_3.12.lock`
+2. **Dependencies** — Declare imports through Bazel. Runtime manifests specify
+   the entrypoint and model identity only.
 
 3. **Catalog** — in `ai/proto/ai_model.proto`:
    - new `ModelType` enum value
@@ -71,7 +71,6 @@ or device ownership into a model adapter.
 6. **Aggregate** — in `ai/models/BUILD`:
    - add `//ai/models/<model>:adapter` to `sources`
    - add `//ai/models/<model>:model.textproto` to `manifests`
-   - add both model lock files to `locks` if the model needs extra dependencies
 
 7. **Preset** — `config/config_preset/.../*.pbtxt` with a `single_models`
    entry for the inference node.
@@ -89,6 +88,15 @@ See [`random_noise/`](models/random_noise/) for a model using only the base envi
 Run adapter/host tests and build the changed adapter plus `//ros2:inference` in
 Docker. Loading a model or replaying data does not authorize motor commands.
 
+## Execution
+
+The entry point is [ros2/inference.py](../ros2/inference.py). It starts
+[host_main](inference/host_main.py) in the same interpreter. The host reads
+the model configuration and loads the registered adapter. It never runs pip.
+
+<details>
+<summary>Previous architecture, retained for migration from older presets</summary>
+
 ## AI stack
 
 Joshua's AI code is organized around a **model-agnostic inference engine** and
@@ -100,7 +108,6 @@ the engine never imports model-specific libraries directly.
 | [`inference/`](inference/) | Inference engine: ROS host, launcher, per-model venvs |
 | [`models/`](models/) | Model plug-ins: adapters, config protos, manifests, locks |
 | [`proto/`](proto/) | Shared catalog (`ModelType`, `SingleModel`) |
-| [`train/`](train/) | Data collection (`DataStore`) — separate from inference |
 
 **Related docs**
 
@@ -146,32 +153,7 @@ demand. You do not edit `registry.py` when adding a model.
 Every model runs in its own venv. The launcher always re-execs into a cached
 environment built from **two layers**:
 
-1. **Global base** — `requirements.lock` / `requirements_3.12.lock` at repo root.
-2. **Model-specific** — optional `ai/models/<model>/requirements.lock`, installed
-   **after** the base so model-specific pins can override base versions.
-
-```text
-name: "random_noise"
-model_type: RANDOM_NOISE
-entrypoint: "ai.models.random_noise.adapter:RandomNoiseAdapter"
-python_version: "3.10"
-```
-
-Models with no extra pip deps (e.g. `random_noise`) omit `requirements_lock`;
-their venv is the global base only.
-
-`requirements.in` under each model should list **only** packages not already
-in the root `requirements.txt`. Regenerate with `tools/lock_model.sh <model>`.
-
-On Python 3.12, `requirements.lock` in the manifest maps to
-`requirements_3.12.lock` in the same directory when that file exists.
-
-Venv cache key hashes **base lock + model lock**. Cached at
-`~/.cache/joshua/envs/<model>-<fingerprint>`. Clear stale envs:
-
-```bash
-rm -rf ~/.cache/joshua/envs/<model>-*
-```
+</details>
 
 ---
 
@@ -181,26 +163,10 @@ Follow the model registration and verification procedure in [AGENTS.md](AGENTS.m
 
 ## Bazel vs runtime deps
 
-| Layer | Purpose |
-| --- | --- |
-| **Bazel** | Global `requirement()` + optional `model_requirement()` for model hub |
-| **Runtime** | `pip install -r requirements.lock [-r model.lock]` into model venv |
-
-Both layers must cover what the adapter imports. Global pins stay in the root
-lock; model locks hold only model-specific closures.
-
----
-
-## Data collection (not inference)
-
-Recording demos uses `ai/train/data_store.py` and is independent of the
-inference plug-in system. See [`train/AGENTS.md`](train/AGENTS.md).
-
-Training (BC, RL) is not implemented. The former RL pipeline and the training
-RFC that described its planned replacement have been removed.
+Declare dependencies on the adapter target. The runtime uses the Python
+interpreter and dependencies packaged by Bazel.
 
 ## Directory navigation
 
 - [inference/](inference/AGENTS.md)
 - [models/](models/AGENTS.md)
-- [train/](train/AGENTS.md)

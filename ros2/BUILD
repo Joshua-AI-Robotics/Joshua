@@ -69,7 +69,6 @@ ros2_py_binary(
         "inference.py",
     ],
     data = [
-        "//ai/inference:inference_launcher",
         "//ai/models:manifests",
         "//ai/models:sources",
         "//config/config_preset:config_presets",
@@ -78,11 +77,8 @@ ros2_py_binary(
     set_up_ament = True,
     visibility = ["//visibility:public"],
     deps = [
-        "//ai/inference:inference_launcher",
-        "//config/proto:config_py_proto",
-        "//ros2:node_runner_py",
-        "//ros2/proto:trajectory_py_proto",
-    ] + requirement("numpy") + requirement("protobuf") + requirement("PyYAML"),
+        "//ai/inference:host_main",
+    ],
     # rclpy is provided by the selected Docker image's ROS2 installation.
 )
 
@@ -328,28 +324,6 @@ ros2_cpp_test(
         "@ros2_deps//:cpp_std_msgs",
         "@ros2_deps//:rclcpp",
     ],
-)
-
-ros2_py_binary(
-    name = "data_subscriber",
-    srcs = [
-        "data_subscriber.py",
-    ],
-    data = [
-        "//config/config_preset:config_presets",
-    ],
-    main = "data_subscriber.py",
-    set_up_ament = True,
-    deps = [
-        "//ai/train:data_store",
-        "//config/proto:config_py_proto",
-        "//ros2:node_runner_py",
-        "//ros2:ros2_type_resolver",
-        "//ros2/proto:node_py_proto",
-        "//ros2/proto:trajectory_py_proto",
-        "//ros2/utils:qos_setting_py",
-        # Note: rclpy and std_msgs are available via system Python when ROS2 is sourced
-    ] + requirement("protobuf"),
 )
 
 genrule(

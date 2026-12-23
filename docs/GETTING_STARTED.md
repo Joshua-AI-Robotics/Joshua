@@ -66,14 +66,8 @@ before running a configuration that declares real devices.
 
 ```bash
 CONFIG=config/config_preset/so100/teleoperate.pbtxt docker compose run --rm run-u22
-CONFIG=config/config_preset/so100/sim_interactive.pbtxt docker compose run --rm run-u24
 ```
 
-| Config | Backend | What it does |
-|--------|---------|-------------|
-| `so100/sim_interactive.pbtxt` | MuJoCo | SO-ARM100 interactive 3D viewer |
-| `so100/sim_passive.pbtxt` | MuJoCo | SO-ARM100 passive sim |
-| `so100/teleoperate.pbtxt` | Hardware | SO100 teleoperation |
 
 Hardware runs use the privileged/device access already configured in Docker Compose. Connect the robot devices to the host before starting the container.
 
@@ -104,12 +98,7 @@ docker compose -f docker-compose.yml -f docker-compose.cpu.yml \
   run --rm joshua-u22
 ```
 
-**Isaac Sim viewer** (requires Isaac Lab installed): the Isaac Sim backend
-(`SIM_BACKEND_ISAAC_SIM`) is supported by `simulation/isaac/`, but **no preset
-ships with it** — the ant/trileg/bileg Isaac presets were removed. Write one
-against [simulation/AGENTS.md](../simulation/AGENTS.md) to use it.
-
-Tests, package builds, and CI remain GPU-independent. The host owns the NVIDIA driver and Container Toolkit; CUDA-enabled Python packages are installed inside model-specific environments.
+Tests, package builds and CI remain GPU-independent.
 
 ## Tests and Builds
 
@@ -128,24 +117,6 @@ TARGET=//launcher:joshua_main_pkg docker compose run --rm build-u24-arm64
 ```
 
 Artifacts are written under `dist/<os>/<cpu>/`.
-
-## Simulation
-
-MuJoCo simulation runs through the same Docker launcher:
-
-```bash
-CONFIG=config/config_preset/so100/sim_interactive.pbtxt docker compose run --rm run-u22
-CONFIG=config/config_preset/so100/sim_passive.pbtxt docker compose run --rm run-u24
-```
-
-Isaac Sim is not fully containerized in this repo. Launch Joshua through Docker, but provide Isaac Lab as an external GPU dependency via mounted host paths and environment variables. **No Isaac preset ships with the repo** — write one against [simulation/AGENTS.md](../simulation/AGENTS.md) first.
-
-```bash
-export ISAAC_LAB_PATH=$HOME/IsaacLab
-export ISAAC_LAB_PYTHON=$HOME/env_isaaclab/bin/python
-CONFIG=<your-isaac-preset>.pbtxt \
-  docker compose -f docker-compose.yml -f docker-compose.isaac.yml run --rm run-u24
-```
 
 ## Stop services
 
