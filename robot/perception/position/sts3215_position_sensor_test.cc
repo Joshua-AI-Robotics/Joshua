@@ -1,5 +1,8 @@
 #include "robot/perception/position/sts3215_position_sensor.h"
 
+#include <unistd.h>
+
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -63,8 +66,8 @@ robot::perception::SinglePerception MakeSensorConfig() {
 }
 
 TEST(Sts3215PositionSensorTest, PublishesThePositionTheChannelReports) {
-  auto channel = std::make_shared<RecordingChannel>(
-      robot::board::ChannelFeedback{.position = 2048.0f, .velocity = 12.0f});
+  auto channel = std::make_shared<RecordingChannel>(robot::board::ChannelFeedback{
+      .position = 2048.0f, .velocity = 12.0f, .velocity_valid = true});
   Sts3215PositionSensor sensor(channel, MakeSensorConfig());
 
   ASSERT_TRUE(sensor.Init().ok());
@@ -73,7 +76,46 @@ TEST(Sts3215PositionSensorTest, PublishesThePositionTheChannelReports) {
   EXPECT_EQ(packet->perception_id(), "joint_1");
   EXPECT_FLOAT_EQ(packet->position().position(), 2048.0f);
   EXPECT_FLOAT_EQ(packet->position().velocity(), 12.0f);
-  EXPECT_GT(packet->timestamp_ns(), 0);
+  EXPECT_TRUE(std::isfinite(packet->timestamp()));
+}
+
+class FixedClock final : public joshua::RobotClock {
+ public:
+  explicit FixedClock(double now) : now_(now) {}
+  double Now() const override {
+    return now_;
+  }
+
+ private:
+  double now_;
+};
+
+TEST(Sts3215PositionSensorTest, UsesConfiguredDoubleRobotTime) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (double timestamp : {-0.25, 0.0, 123.125}) {
+    ASSERT_EXIT(
+        {
+          if (!joshua::SetGlobalRobotClock(std::make_unique<FixedClock>(timestamp)).ok()) _exit(1);
+          auto channel = std::make_shared<RecordingChannel>(robot::board::ChannelFeedback{});
+          Sts3215PositionSensor sensor(channel, MakeSensorConfig());
+          const auto packet = sensor.GetData();
+          if (!packet.ok()) _exit(2);
+          robot::perception::PerceptionPacket decoded;
+          if (!decoded.ParseFromString(packet->SerializeAsString())) _exit(3);
+          _exit(decoded.timestamp() == timestamp ? 0 : 4);
+        },
+        testing::ExitedWithCode(0),
+        "");
+  }
+}
+
+TEST(Sts3215PositionSensorTest, MissingVelocityRemainsAbsent) {
+  auto channel =
+      std::make_shared<RecordingChannel>(robot::board::ChannelFeedback{.position = 2048});
+  Sts3215PositionSensor sensor(channel, MakeSensorConfig());
+  auto packet = sensor.GetData();
+  ASSERT_TRUE(packet.ok());
+  EXPECT_FALSE(packet->position().has_velocity());
 }
 
 // A sensor observes; it must never command. The channel it holds can do

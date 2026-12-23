@@ -11,6 +11,7 @@
 #include "config/proto/config.pb.h"
 #include "gtest/gtest.h"
 #include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/float32.hpp"
 
 std::shared_ptr<rclcpp::Node> MakeTrajectoryPublisher(const std::string&,
@@ -41,13 +42,15 @@ class TrajectoryPublisherTest : public testing::Test {
          std::vector<std::pair<double, float>>{{0.1, 3}, {0, 1}, {0, 2}}) {
       auto* waypoint = entry->mutable_trajectory()->add_waypoints();
       waypoint->set_timestamp_sec(seconds);
-      waypoint->set_topic("/trajectory_test/a");
-      waypoint->mutable_action()->set_position(value);
+      waypoint->set_topic("/trajectory_test/position");
+      waypoint->mutable_action()->mutable_joint()->set_joint_name("trajectory_test");
+      waypoint->mutable_action()->mutable_joint()->set_position(value);
     }
     auto* gate = entry->mutable_trajectory()->add_waypoints();
     gate->set_timestamp_sec(0.1);
-    gate->set_topic("/trajectory_test/b");
-    gate->mutable_action()->set_speed(4);
+    gate->set_topic("/trajectory_test/speed");
+    gate->mutable_action()->mutable_joint()->set_joint_name("trajectory_test");
+    gate->mutable_action()->mutable_joint()->set_velocity(4);
     return config;
   }
   void SpinUntil(const std::function<bool()>& done, std::chrono::milliseconds timeout) {
@@ -65,7 +68,7 @@ TEST_F(TrajectoryPublisherTest, WaitsForAllTopicsThenSortsAndRepeats) {
   auto listener = std::make_shared<rclcpp::Node>("trajectory_listener");
   std::vector<float> values;
   auto first = listener->create_subscription<std_msgs::msg::Float32>(
-      "/trajectory_test/a", 10, [&](std_msgs::msg::Float32::ConstSharedPtr msg) {
+      "/trajectory_test/position", 10, [&](std_msgs::msg::Float32::ConstSharedPtr msg) {
         values.push_back(msg->data);
       });
   executor_->add_node(publisher);
@@ -74,7 +77,7 @@ TEST_F(TrajectoryPublisherTest, WaitsForAllTopicsThenSortsAndRepeats) {
   EXPECT_TRUE(values.empty());
   int gate_messages = 0;
   auto second = listener->create_subscription<std_msgs::msg::Float32>(
-      "/trajectory_test/b", 10, [&](std_msgs::msg::Float32::ConstSharedPtr msg) {
+      "/trajectory_test/speed", 10, [&](std_msgs::msg::Float32::ConstSharedPtr msg) {
         EXPECT_FLOAT_EQ(msg->data, 4);
         ++gate_messages;
       });
@@ -85,22 +88,63 @@ TEST_F(TrajectoryPublisherTest, WaitsForAllTopicsThenSortsAndRepeats) {
   EXPECT_GE(gate_messages, 2);
 }
 
+TEST_F(TrajectoryPublisherTest, PreservesJointFieldsAndSourceStamp) {
+  auto config = Config();
+  auto* entry = config.mutable_robot()->mutable_trajectories()->mutable_single_trajectories(0);
+  auto* pub = entry->mutable_node()->add_publishers();
+  pub->set_topic("/trajectory_test/joint_state");
+  pub->set_ros2_data_type(ros2::data_type::JOINT_STATE);
+  entry->mutable_trajectory()->clear_waypoints();
+  auto* point = entry->mutable_trajectory()->add_waypoints();
+  point->set_topic(pub->topic());
+  point->set_timestamp_sec(0.1);
+  point->mutable_action()->set_timestamp(1.25);
+  auto* joint = point->mutable_action()->mutable_joint();
+  joint->set_joint_name("arm");
+  joint->set_frame_id("base");
+  joint->set_position(0);
+  joint->set_effort(2);
+  EXPECT_THROW(MakeTrajectoryPublisher("native", 7, config), std::invalid_argument);
+  joint->set_position_encoding(robot::action::JointCommand::POSITION_SI);
+  joint->set_units(robot::action::JointCommand::SI);
+  auto publisher = MakeTrajectoryPublisher("trajectory_joint", 7, config);
+  auto listener = std::make_shared<rclcpp::Node>("joint_listener");
+  using JointState = sensor_msgs::msg::JointState;
+  JointState::ConstSharedPtr received;
+  auto subscription = listener->create_subscription<JointState>(
+      pub->topic(), 10, [&](JointState::ConstSharedPtr msg) { received = msg; });
+  executor_->add_node(publisher);
+  executor_->add_node(listener);
+  SpinUntil([&] { return received != nullptr; }, 5000ms);
+  ASSERT_NE(received, nullptr);
+  EXPECT_EQ(received->name, std::vector<std::string>{"arm"});
+  EXPECT_EQ(received->position, std::vector<double>{0});
+  EXPECT_TRUE(received->velocity.empty());
+  EXPECT_EQ(received->effort, std::vector<double>{2});
+  EXPECT_EQ(received->header.frame_id, "base");
+  EXPECT_EQ(received->header.stamp.sec, 1750118401);
+  EXPECT_EQ(received->header.stamp.nanosec, 250000000u);
+}
+
 TEST_F(TrajectoryPublisherTest, RejectsInvalidConfigsBeforePlayback) {
   EXPECT_THROW(MakeTrajectoryPublisher("empty", 7, config::Config()), std::invalid_argument);
   EXPECT_THROW(MakeTrajectoryPublisher("wrong_id", 8, Config()), std::invalid_argument);
   auto config = Config();
   auto* entry = config.mutable_robot()->mutable_trajectories()->mutable_single_trajectories(0);
   auto* publisher = entry->mutable_node()->add_publishers();
-  publisher->set_topic("/trajectory_test/a");
+  publisher->set_topic("/trajectory_test/position");
   publisher->set_ros2_data_type(ros2::data_type::FLOAT64);
   EXPECT_THROW(MakeTrajectoryPublisher("wrong_type", 7, config), std::invalid_argument);
   entry->mutable_node()->clear_publishers();
   auto* waypoint = entry->mutable_trajectory()->mutable_waypoints(0);
-  waypoint->mutable_action()->set_position(std::numeric_limits<float>::quiet_NaN());
+  waypoint->mutable_action()->mutable_joint()->set_joint_name("trajectory_test");
+  waypoint->mutable_action()->mutable_joint()->set_position(
+      std::numeric_limits<float>::quiet_NaN());
   EXPECT_THROW(MakeTrajectoryPublisher("nan", 7, config), std::invalid_argument);
   waypoint->mutable_action()->set_preset(robot::action::PRESET_IDLE_POSITION);
   EXPECT_THROW(MakeTrajectoryPublisher("preset", 7, config), std::invalid_argument);
-  waypoint->mutable_action()->set_position(1);
+  waypoint->mutable_action()->mutable_joint()->set_joint_name("trajectory_test");
+  waypoint->mutable_action()->mutable_joint()->set_position(1);
   waypoint->set_timestamp_sec(-1);
   EXPECT_THROW(MakeTrajectoryPublisher("negative_time", 7, config), std::invalid_argument);
   for (auto& point : *entry->mutable_trajectory()->mutable_waypoints()) point.set_timestamp_sec(0);

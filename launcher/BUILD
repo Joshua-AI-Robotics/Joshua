@@ -1,5 +1,6 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_pkg//:pkg.bzl", "pkg_tar")
+load("@rules_python//python:defs.bzl", "py_test")
 
 genrule(
     name = "version_h",
@@ -26,9 +27,8 @@ cc_library(
     srcs = ["simulation_launcher.cc"],
     hdrs = ["simulation_launcher.h"],
     deps = [
-        "//config/proto:config_cc_proto",
-        "//node_generator",
-        "@glog",
+        "//launcher/node_manager",
+        "//utils:joshua_runtime",
     ],
 )
 
@@ -38,6 +38,8 @@ cc_binary(
     data = [
         "//config/config_preset:config_presets",
         "//ros2:actuator_subscriber",
+        "//ros2:audio_publisher",
+        "//ros2:board_pubsub",
         "//ros2:camera_publisher",
         "//ros2:data_subscriber",
         "//ros2:inference",
@@ -51,11 +53,17 @@ cc_binary(
     deps = [
         ":simulation_launcher",
         ":version",
-        "//config:config_utils",
-        "//node_generator",
+        "//launcher/node_manager",
+        "//utils:joshua_runtime",
         "@gflags",
         "@glog",
     ],
+)
+
+py_test(
+    name = "joshua_main_cli_test",
+    srcs = ["joshua_main_cli_test.py"],
+    data = [":joshua_main"],
 )
 
 # Package the native binary and runtime libs into a tar archive

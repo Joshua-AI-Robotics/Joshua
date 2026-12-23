@@ -4,14 +4,23 @@ Joshua is Docker-first and GPU-first for development. The host should provide Do
 
 ## Host Bootstrap
 
-Use the bootstrap script to prepare Docker and NVIDIA host tooling:
+For AI-assisted inspection and configuration, start with
+`./scripts/joshua_mcp.sh setup`; see [MCP setup](MCP_SETUP.md). This dedicated
+CPU-only path requires no GPU or host installation of ROS/Bazel. The developer
+and robot-launch environments below retain their existing GPU defaults.
+
+Use the bootstrap script to prepare Docker and NVIDIA host tooling and PTP clock read access:
 
 ```bash
 sudo ./scripts/setup.sh
 docker compose version
 ```
 
-If the script adds your user to the `docker` group, log out and back in before running Docker without `sudo`.
+The script adds the invoking sudo user to the `docker` and `ptp` groups. Log out
+and back in to apply new group membership. Its udev rule grants group read access
+to `/dev/ptp*`, including devices added later. RobotTime reads PTP directly,
+without a UTC-offset setting, and falls back to system UTC when unavailable; see
+[RobotTime configuration](ROBOT_TIME.md#configuration-and-time-domains).
 
 ## Docker Environments
 
@@ -51,14 +60,9 @@ docker compose exec joshua-u24 bash
 
 ## Launcher
 
-Run the default launcher through Docker:
-
-```bash
-docker compose run --rm run-u22
-docker compose run --rm run-u24
-```
-
-Pass a preset config when needed:
+Select a preset explicitly before launching through Docker. `CONFIG` is required;
+there is no default robot preset. Read the preset and confirm hardware is set up
+before running a configuration that declares real devices.
 
 ```bash
 CONFIG=config/config_preset/so100/teleoperate.pbtxt docker compose run --rm run-u22
@@ -103,9 +107,9 @@ docker compose -f docker-compose.yml -f docker-compose.cpu.yml \
 **Isaac Sim viewer** (requires Isaac Lab installed): the Isaac Sim backend
 (`SIM_BACKEND_ISAAC_SIM`) is supported by `simulation/isaac/`, but **no preset
 ships with it** — the ant/trileg/bileg Isaac presets were removed. Write one
-against [simulation/README.md](../simulation/README.md) to use it.
+against [simulation/AGENTS.md](../simulation/AGENTS.md) to use it.
 
-Tests, package builds, UI services, and CI remain GPU-independent. The host owns the NVIDIA driver and Container Toolkit; CUDA-enabled Python packages are installed inside model-specific environments.
+Tests, package builds, and CI remain GPU-independent. The host owns the NVIDIA driver and Container Toolkit; CUDA-enabled Python packages are installed inside model-specific environments.
 
 ## Tests and Builds
 
@@ -134,7 +138,7 @@ CONFIG=config/config_preset/so100/sim_interactive.pbtxt docker compose run --rm 
 CONFIG=config/config_preset/so100/sim_passive.pbtxt docker compose run --rm run-u24
 ```
 
-Isaac Sim is not fully containerized in this repo. Launch Joshua through Docker, but provide Isaac Lab as an external GPU dependency via mounted host paths and environment variables. **No Isaac preset ships with the repo** — write one against [simulation/README.md](../simulation/README.md) first.
+Isaac Sim is not fully containerized in this repo. Launch Joshua through Docker, but provide Isaac Lab as an external GPU dependency via mounted host paths and environment variables. **No Isaac preset ships with the repo** — write one against [simulation/AGENTS.md](../simulation/AGENTS.md) first.
 
 ```bash
 export ISAAC_LAB_PATH=$HOME/IsaacLab
@@ -143,26 +147,11 @@ CONFIG=<your-isaac-preset>.pbtxt \
   docker compose -f docker-compose.yml -f docker-compose.isaac.yml run --rm run-u24
 ```
 
-## Web UI
-
-Run the production UI:
-
-```bash
-docker compose --profile production up --build joshua-ui
-```
-
-Run the development UI with the Zenoh bridge:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.dev.yml \
-  up zenoh-bridge-ros2dds joshua-ui-dev
-```
-
-Open `http://localhost:3000`.
+## Stop services
 
 Stop Docker Compose services:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml \
-  --profile production --profile u24 --profile arm64 --profile mac down
+  --profile u24 --profile arm64 --profile mac down
 ```

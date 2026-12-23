@@ -9,9 +9,22 @@ proto_library(
     visibility = ["//visibility:public"],
     deps = [
         ":ai_proto",
+        ":robot_clock_proto",
         ":robot_proto",
         "//simulation/proto:simulation_proto",
     ],
+)
+
+proto_library(
+    name = "robot_clock_proto",
+    srcs = ["robot_clock.proto"],
+    visibility = ["//visibility:public"],
+)
+
+cc_proto_library(
+    name = "robot_clock_cc_proto",
+    visibility = ["//visibility:public"],
+    deps = [":robot_clock_proto"],
 )
 
 proto_library(

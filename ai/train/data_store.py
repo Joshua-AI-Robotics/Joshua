@@ -282,7 +282,7 @@ class DataStore:
                 if len(seen_topics) == len(all_topics_in_bag):
                     break
 
-                (topic, data, t) = scan_reader.read_next()
+                topic, data, t = scan_reader.read_next()
                 if topic in seen_topics or topic not in type_map:
                     continue
 
@@ -306,7 +306,7 @@ class DataStore:
                 return row
 
             while reader.has_next():
-                (topic, data, t) = reader.read_next()
+                topic, data, t = reader.read_next()
 
                 # Handle episode index updates
                 if topic == "/dataset/episode_index":
