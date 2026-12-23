@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
+#include "re2/re2.h"
 #include "robot/board/factory/board_resolver.h"
 #include "robot/board/feetech_bus/feetech_protocol.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
@@ -604,6 +605,38 @@ absl::Status ValidateConfig(const config::Config& config) {
   if (config.ai().action_policy().has_named())
     ABSL_RETURN_IF_ERROR(
         ValidateNamedActionPolicy(config.ai().action_policy().named(), simulation_only));
+  for (const auto& model : config.ai().models().single_models()) {
+    if ((model.model_type() == ai::models::DECISIONS) != model.has_decisions_config())
+      return absl::InvalidArgumentError("DECISIONS requires a matching decisions_config");
+    if (!model.has_decisions_config()) continue;
+    const auto& settings = model.decisions_config();
+    if (settings.model() != "gpt-6-luna")
+      return absl::InvalidArgumentError("decisions_config.model must be gpt-6-luna");
+    if (!settings.has_min_confidence() || !std::isfinite(settings.min_confidence()) ||
+        settings.min_confidence() < 0 || settings.min_confidence() > 1)
+      return absl::InvalidArgumentError("decisions_config.min_confidence must be in [0,1]");
+    if (settings.has_jpeg_quality() &&
+        (settings.jpeg_quality() < 1 || settings.jpeg_quality() > 100))
+      return absl::InvalidArgumentError("decisions_config.jpeg_quality must be in [1,100]");
+    if (settings.has_min_route_confidence() &&
+        (!std::isfinite(settings.min_route_confidence()) || settings.min_route_confidence() < 0 ||
+         settings.min_route_confidence() > 1))
+      return absl::InvalidArgumentError("decisions_config.min_route_confidence must be in [0,1]");
+    if (!settings.max_receipt_age_ms() || !settings.deadline_ms() || settings.max_attempts() < 1 ||
+        settings.max_attempts() > 3)
+      return absl::InvalidArgumentError(
+          "Decisions requires positive age and deadline, and 1..3 attempts");
+    ABSL_RETURN_IF_ERROR(ValidateNamedActionPolicy(settings.policy(), simulation_only));
+    for (const auto& question : settings.policy().questions()) {
+      if (question.choices_size() < 2 || question.choices_size() > 255)
+        return absl::InvalidArgumentError("A Decisions question requires 2..255 choices");
+      static const RE2 non_whitespace(R"([^\p{Z}\x09-\x0D\x1C-\x1F\x{85}])");
+      for (const auto& choice : question.choices()) {
+        if (!RE2::PartialMatch(choice.label(), non_whitespace))
+          return absl::InvalidArgumentError("A Decisions choice requires a nonblank label");
+      }
+    }
+  }
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
   for (const auto& board : robot.boards()) {

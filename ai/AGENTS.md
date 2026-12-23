@@ -123,7 +123,8 @@ RandomNoise. A skill can start the same host with explicit packet bindings
 for named actions. Applications without a ROS node can use the
 [runtime contract](inference/AGENTS.md) directly.
 
-Agents are supplied by the calling application. An application can
+Agents are supplied by the calling application. For example, the chat router
+uses [DecisionsAgent](models/decisions/agent.py) by default. An application can
 supply another agent without changing policy registration. A new skill needs
 a source of observations, a command binding and a way to report progress.
 

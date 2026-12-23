@@ -14,8 +14,37 @@ Implement [Agent](../inference/agent.py) when a provider should choose among
 offered capabilities. Return an `AgentDecision` with a route, confidence and
 optional provider details. For a goal route the agent may propose an instruction.
 The application supplies the agent independently of the policy manifest.
-The [goal controller](../inference/goals.py) manages
+[DecisionsAgent](decisions/agent.py) selects a route and leaves the operator's
+instruction intact. The [goal controller](../inference/goals.py) manages
 execution after the application admits the result.
+
+## Decisions named action adapter
+
+The shared [Decisions client](decisions/client.py) takes caller-supplied evidence,
+a named question and allowed choices with optional descriptions. It returns the
+selection, confidence, per-choice probabilities, provider request ID and token usage. The named action adapter
+and Decisions agent both use this function. Each caller applies its own
+confidence threshold and interprets the answer.
+
+Select `DECISIONS` and set the per-instance `decisions_config` in `SingleModel`.
+Its [schema](decisions/decisions_config.proto) owns the fixed-choice policy,
+model ID, confidence threshold, freshness, total deadline and attempt budget.
+For input images, setting `jpeg_quality` (1–100) selects JPEG at the
+input dimensions. Omit it to retain lossless PNG. The adapter only encodes
+the supplied pixels and does not select a camera or a tracking target.
+The [rotary indexer test fixture](decisions/tests/testdata/decisions_indexer_replay.pbtxt) uses an in-memory replay sink.
+Validate the complete preset with `joshua_validate_config` before construction.
+The registry loads the [manifest](decisions/model.textproto). Use `PolicyRuntime(adapter).session(...)`
+with named samples and a test sink. The adapter's `session` convenience method
+uses the same runtime. The ROS scalar host
+rejects this adapter's named command spec before setting up publishers.
+
+The model environment pins `openai==3.57.0` for the [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
+A live caller supplies `OPENAI_API_KEY` through its environment. An injected
+SDK client with a mock HTTP transport exercises the same request and decode
+path offline. The session records sample and request IDs, provider outcomes,
+available token counts and admitted commands through the caller's record
+callback. See [session timing and usage](../inference/AGENTS.md#asynchronous-named-action-sessions).
 
 ## Layout
 

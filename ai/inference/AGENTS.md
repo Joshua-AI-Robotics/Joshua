@@ -164,10 +164,12 @@ with unknown command delivery. Once the sink returns, a dispatched-event recorde
 failure preserves the accepted command in the terminal result. A recorder that
 throws on the terminal result itself may lose that receipt.
 
-Run the session tests in a Docker dev shell.
+The [Decisions adapter test](../models/decisions/tests/adapter_test.py) shows
+registry construction, an explicit session start, request submission and result
+recording. Run the lifecycle and adapter tests in a Docker dev shell.
 
 ```bash
-bazel test //ai/inference:policy_session_test
+bazel test //ai/inference:policy_session_test //ai/models/decisions:adapter_test
 ```
 
 For a question with `tracking` limits, supply a synchronous `latest_feedback`
