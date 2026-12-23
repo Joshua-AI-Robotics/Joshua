@@ -14,7 +14,7 @@ Use [the adapter guide](models/AGENTS.md) for registration.
   prediction and output conversion. The [policy runtime](inference/runtime.py)
   owns startup, validation, action scheduling and shutdown.
 - `InferenceHost` connects one policy runtime to ROS 2. It publishes scalar
-  commands and hands decoded packets to the skill for named choices. The
+  commands and hands decoded packets to the skill for named actions. The
   skill supplies the choice session's command sink. Keep device ownership
   in the robot stack and recording in the data pipeline.
 
@@ -124,14 +124,14 @@ the engine never imports model-specific libraries directly.
 ROS 2 policy execution
   InferenceHost → registry → adapter selected by the preset
   InferenceHost owns one PolicyRuntime for that adapter
-    Scalar    ROS observations → runtime → command batches → ROS publishers
-    Sequence  ROS timer → runtime → one queued scalar batch per tick
-    Choice    ROS packets → skill → runtime session → checked command → skill sink
+    Single-step action  Observations → runtime → scalar commands → ROS publishers
+    Action sequence     ROS timer → runtime → one queued batch per tick
+    Named action        ROS packets → skill → runtime session → checked command → skill sink
 ```
 
 The [registry](models/registry.py) imports the entrypoint from the selected
 model's manifest. The ROS launcher prepares the model environment and starts
-`InferenceHost` for scalar policies such as SmolVLA and RandomNoise. A skill
+`InferenceHost` for single-step adapters such as SmolVLA and RandomNoise. A skill
 can start the same host with explicit packet bindings. Applications without
 a ROS node can use the [runtime contract](inference/AGENTS.md) directly.
 

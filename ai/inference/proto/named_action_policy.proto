@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package ai.inference;
 
-message MotorPolicy {
+message NamedActionPolicy {
   Requirements requirements = 1;
   // Each replay request selects one configured fixed-choice question.
   repeated Question questions = 2;

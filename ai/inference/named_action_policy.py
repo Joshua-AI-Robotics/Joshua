@@ -7,7 +7,7 @@ from enum import Enum
 
 from robot.action.proto.action_packet_pb2 import JointCommand
 
-from ai.inference.proto.motor_policy_pb2 import MotorPolicy
+from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 
 
 @dataclass(frozen=True)
@@ -141,7 +141,7 @@ def _finite_json_number(token: str) -> float:
 
 
 def _valid_payload(kind: int, payload: str | Rgb8) -> bool:
-    if kind == MotorPolicy.Evidence.RGB8:
+    if kind == NamedActionPolicy.Evidence.RGB8:
         return (
             isinstance(payload, Rgb8)
             and type(payload.width) is int
@@ -154,9 +154,9 @@ def _valid_payload(kind: int, payload: str | Rgb8) -> bool:
         )
     if not isinstance(payload, str) or not payload.strip():
         return False
-    if kind == MotorPolicy.Evidence.TEXT:
+    if kind == NamedActionPolicy.Evidence.TEXT:
         return True
-    if kind != MotorPolicy.Evidence.JSON:
+    if kind != NamedActionPolicy.Evidence.JSON:
         return False
     try:
         json.loads(
@@ -192,7 +192,7 @@ def goal_capabilities(policy, question, action_range_rad=None, measured_rad=None
         else:
             actions[choice.label] = {
                 "motion": "none",
-                "goal_effect": MotorPolicy.NoCommand.GoalEffect.Name(
+                "goal_effect": NamedActionPolicy.NoCommand.GoalEffect.Name(
                     choice.no_command.goal_effect
                 ),
             }
@@ -260,7 +260,7 @@ def _direction_question(question, request, joint):
     origin = request.measured.value
     if not lower <= origin <= upper:
         return NoCommand.INVALID_MEASURED_POSITION
-    bound = MotorPolicy.Question()
+    bound = NamedActionPolicy.Question()
     bound.CopyFrom(question)
     bound.ClearField("choices")
     for label, start, end, center in (
@@ -291,13 +291,13 @@ def _direction_question(question, request, joint):
             "End the goal if the operator requests a stop or a one-time task "
             "is complete."
         ),
-    ).no_command.goal_effect = MotorPolicy.NoCommand.COMPLETE_GOAL
+    ).no_command.goal_effect = NamedActionPolicy.NoCommand.COMPLETE_GOAL
     return bound
 
 
 def bind_question(
-    policy: MotorPolicy, request: PolicyRequest
-) -> MotorPolicy.Question | NoCommand:
+    policy: NamedActionPolicy, request: PolicyRequest
+) -> NamedActionPolicy.Question | NoCommand:
     if (
         type(request.version) is not int
         or request.version != 1
@@ -349,7 +349,7 @@ def bind_question(
     if request.directional:
         return _direction_question(question, request, joint)
     if question.operator_goal.directional_tracking:
-        fixed = MotorPolicy.Question()
+        fixed = NamedActionPolicy.Question()
         fixed.CopyFrom(question)
         fixed.operator_goal.directional_tracking = False
         question = fixed
@@ -361,7 +361,7 @@ def bind_question(
         ):
             return NoCommand.INVALID_EVIDENCE
         labels = {choice.label for choice in question.choices}
-        bound = MotorPolicy.Question()
+        bound = NamedActionPolicy.Question()
         bound.CopyFrom(question)
         for target in request.measured_targets:
             if (
@@ -382,9 +382,9 @@ def bind_question(
 
 
 def map_answer(
-    policy: MotorPolicy,
+    policy: NamedActionPolicy,
     request: PolicyRequest,
-    question: MotorPolicy.Question,
+    question: NamedActionPolicy.Question,
     answer: ChoiceAnswer,
     *,
     latest: MeasuredPosition | None = None,
@@ -443,9 +443,9 @@ def map_answer(
             return NoCommand.NO_COMMAND
         measured = latest
     if choice.HasField("no_command"):
-        if choice.no_command.goal_effect == MotorPolicy.NoCommand.COMPLETE_GOAL:
+        if choice.no_command.goal_effect == NamedActionPolicy.NoCommand.COMPLETE_GOAL:
             return NoCommand.GOAL_COMPLETE
-        if choice.no_command.goal_effect == MotorPolicy.NoCommand.ASK_OPERATOR:
+        if choice.no_command.goal_effect == NamedActionPolicy.NoCommand.ASK_OPERATOR:
             return NoCommand.CLARIFICATION_REQUIRED
         return NoCommand.NO_COMMAND
     if choice.HasField("position_delta"):

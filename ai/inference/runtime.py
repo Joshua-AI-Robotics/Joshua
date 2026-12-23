@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from ai.inference.adapter import InferenceAdapter
-from ai.inference.motor_policy import (
+from ai.inference.named_action_policy import (
     ChoiceAnswer,
     NoCommand,
     PolicyResult,
@@ -36,10 +36,12 @@ class ChoicePolicyAdapter(InferenceAdapter):
         raise NotImplementedError
 
     def spec(self):
-        return AdapterSpec(motor_policy=self.settings.policy.requirements)
+        return AdapterSpec(named_action_policy=self.settings.policy.requirements)
 
     def on_observation(self, observation):
-        raise ValueError("A named policy requires explicit sample and command bindings")
+        raise ValueError(
+            "A named action policy requires explicit sample and command bindings"
+        )
 
     @abstractmethod
     def predictor(self, settings, client):
@@ -102,10 +104,10 @@ class PolicyRuntime:
             if self._validate_spec is not None:
                 self._validate_spec(self.spec)
             if (
-                self.spec.HasField("motor_policy")
+                self.spec.HasField("named_action_policy")
                 and self.spec.trigger_mode != TriggerMode.EVENT
             ):
-                raise ValueError("Named choice policies require EVENT trigger mode")
+                raise ValueError("Named action policies require EVENT trigger mode")
             if self.spec.trigger_mode == TriggerMode.TICK and not (
                 math.isfinite(self.spec.tick_hz) and self.spec.tick_hz > 0
             ):
@@ -133,8 +135,8 @@ class PolicyRuntime:
             self.adapter.close()
 
     def _check_scalar(self):
-        if not self._active or self.spec.HasField("motor_policy"):
-            raise RuntimeError("No active scalar policy")
+        if not self._active or self.spec.HasField("named_action_policy"):
+            raise RuntimeError("No active numeric policy")
 
     def _commands(self, output, *, on_tick):
         if output is None:
@@ -165,7 +167,7 @@ class PolicyRuntime:
                     or not math.isfinite(cmd.value)
                     or (cmd.normalized and not -1 <= cmd.value <= 1)
                 ):
-                    raise ValueError("Invalid scalar policy command")
+                    raise ValueError("Invalid scalar command")
         self._steps.clear()
         if not sequence:
             return output
@@ -214,10 +216,10 @@ class PolicyRuntime:
             clock = self._clock
         spec = self.start()
         try:
-            if not spec.HasField("motor_policy"):
-                raise ValueError("Expected a named motor policy")
+            if not spec.HasField("named_action_policy"):
+                raise ValueError("Expected a named action policy")
             settings = copy.deepcopy(self.adapter.settings)
-            if settings.policy.requirements != spec.motor_policy:
+            if settings.policy.requirements != spec.named_action_policy:
                 raise ValueError("Policy requirements changed after initialization")
             async with self.adapter.predictor(
                 copy.deepcopy(settings), client

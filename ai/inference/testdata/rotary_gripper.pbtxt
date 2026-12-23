@@ -1,5 +1,5 @@
 ai {
-  motor_policy {
+  named_action_policy {
     requirements {
       version: 1
       evidence { name: "workpiece" kind: RGB8 }

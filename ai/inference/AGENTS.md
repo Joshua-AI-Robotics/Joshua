@@ -3,8 +3,8 @@
 Follow the repository [instructions](../../AGENTS.md) and applicable ancestor
 `AGENTS.md` files before changing or running this subsystem.
 
-This package defines the shared AI contracts and hosts scalar and named choice
-policies on ROS 2.
+This package defines the shared AI contracts and hosts numeric and named
+actions on ROS 2.
 Concrete providers live under [models](../models/). See the
 [registration workflow](../AGENTS.md#adding-a-model) and
 [provider contracts](../models/AGENTS.md#adapter-contract).
@@ -17,7 +17,19 @@ Each ROS 2 `InferenceHost` selects one model by node ID and creates one
 `PolicyRuntime` for its adapter. The runtime validates and initializes the
 adapter, reads its spec, and closes it even after partial initialization.
 
-- Scalar policies use `start()`, `submit(observation)`, optional `tick()`
+An action policy maps observations to actions. The adapter determines how
+an action is represented and how many steps each prediction covers.
+
+| Representation | One step | Multiple steps |
+| --- | --- | --- |
+| Numeric | A single-step action is one batch of scalar commands, possibly for several joints. | An `ActionSequence` (action chunk) contains one batch per tick. |
+| Named | A discrete choice selects a configured outcome. | Sequences of named actions are unsupported. |
+
+A `NamedActionPolicy` maps labels to absolute positions, position deltas or
+no command. For example, the gripper fixture maps `close` to a step of
+−0.125 rad from the measured position and `hold` to no command.
+
+- Numeric policies use `start()`, `submit(observation)`, optional `tick()`
   and `close()`. The host owns ROS subscriptions, decoding, timers, unit
   conversion and publication. An invalid index, nonfinite value or normalized
   value outside [-1, 1] rejects the batch before publication.
@@ -34,7 +46,7 @@ adapter, reads its spec, and closes it even after partial initialization.
   adapter. The runtime maps each predicted label against its own snapshot of
   the policy and checks feedback before calling the skill's command sink.
   Shutdown cancels pending predictions. Exit the session to finish cleanup
-  before destroying the host. The scalar launcher rejects unbound choices.
+  before destroying the host. The default launcher rejects unbound choices.
 
 ## Key files
 
@@ -44,8 +56,8 @@ the original interpreter, replacing the former post-re-exec stage.
 | File | Role |
 | --- | --- |
 | `host_main.py` | Post-re-exec entry: ROS paths + `InferenceHost` |
-| `runtime.py` | Policy lifecycle, scalar sequences and named predictions |
-| `motor_policy.py` | Evidence validation and choice-to-command mapping |
+| `runtime.py` | Policy lifecycle, action sequences and named actions |
+| `named_action_policy.py` | Evidence validation and choice-to-command mapping |
 | `policy_session.py` | Asynchronous scheduling, deadlines and receipts |
 | `host.py` | `InferenceHost` node |
 | `manifest.py` | Load `model.textproto`, resolve workspace paths |
@@ -57,7 +69,7 @@ the original interpreter, replacing the former post-re-exec stage.
 
 ## Trigger modes
 
-- `EVENT` — scalar adapters receive `on_observation` for each decoded message.
+- `EVENT` — numeric adapters receive `on_observation` for each decoded message.
   For choices, the skill submits a request when its trigger sample is ready.
 - `TICK` — the host advances the runtime at `AdapterSpec.tick_hz`.
 
@@ -77,20 +89,20 @@ Run the provider-independent and ROS checks inside a Docker development shell.
 bazel test //ai/inference:runtime_test //ai/inference:host_startup_test
 ```
 
-## Motor-policy replay
+## Named action replay
 
-Replay checks how a [configured policy](proto/motor_policy.proto) maps a known
-answer to a joint command or a reason to send no command. The
+Replay reads [`ai.named_action_policy`](proto/named_action_policy.proto) and
+checks how each answer maps to a joint command or a no-command outcome. The
 [rotary-gripper test fixture](testdata/rotary_gripper.pbtxt) supplies the mapping.
 The test collects commands in memory.
 
 Run the replay and configuration checks in a Docker dev shell.
 
 ```bash
-bazel test //ai/inference:motor_policy_test //config:validation_test
+bazel test //ai/inference:named_action_policy_test //config:validation_test
 ```
 
-## Asynchronous motor-policy sessions
+## Asynchronous named action sessions
 
 A session runs on one asyncio loop with one active evaluation and one replaceable
 pending request. A new trigger sample may wait while the previous result is still

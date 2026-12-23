@@ -461,12 +461,13 @@ absl::Status ValidateEthercatBoards(
   return absl::OkStatus();
 }
 
-absl::Status ValidateMotorPolicy(const ai::inference::MotorPolicy& policy, bool simulation_only) {
-  using Policy = ai::inference::MotorPolicy;
+absl::Status ValidateNamedActionPolicy(const ai::inference::NamedActionPolicy& policy,
+                                       bool simulation_only) {
+  using Policy = ai::inference::NamedActionPolicy;
   if (policy.requirements().version() != 1)
-    return absl::InvalidArgumentError("ai.motor_policy.requirements.version must be 1");
+    return absl::InvalidArgumentError("ai.named_action_policy.requirements.version must be 1");
   if (policy.questions().empty())
-    return absl::InvalidArgumentError("ai.motor_policy.questions must contain a question");
+    return absl::InvalidArgumentError("ai.named_action_policy.questions must contain a question");
 
   std::map<std::string, Policy::Evidence::Kind> evidence;
   for (const auto& input : policy.requirements().evidence()) {
@@ -600,8 +601,9 @@ absl::Status ValidateConfig(const config::Config& config) {
   ABSL_RETURN_IF_ERROR(joshua::ValidateRobotClockConfig(config.general().robot_clock()));
   const bool simulation_only =
       config.general().operation_mode() == General::MODE_SIMULATION && !config.has_robot();
-  if (config.ai().has_motor_policy())
-    ABSL_RETURN_IF_ERROR(ValidateMotorPolicy(config.ai().motor_policy(), simulation_only));
+  if (config.ai().has_named_action_policy())
+    ABSL_RETURN_IF_ERROR(
+        ValidateNamedActionPolicy(config.ai().named_action_policy(), simulation_only));
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
   for (const auto& board : robot.boards()) {

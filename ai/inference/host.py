@@ -98,7 +98,7 @@ class InferenceHost(Node):
             startup.callback(self.shutdown)
             if choice_inputs is not None:
                 if not isinstance(self.adapter, ChoicePolicyAdapter):
-                    raise ValueError("Choice bindings require a named choice adapter")
+                    raise ValueError("Choice bindings require a choice adapter")
                 self.packet_subscriptions = subscribe_packets(
                     self, self.single_model_config, choice_inputs
                 )
@@ -163,11 +163,11 @@ class InferenceHost(Node):
         """Check the node wiring satisfies the adapter's declared schema."""
         cfg = self.single_model_config.node
         if self.packet_subscriptions is not None:
-            if not spec.HasField("motor_policy"):
-                raise ValueError("Choice inputs require a named motor policy")
+            if not spec.HasField("named_action_policy"):
+                raise ValueError("Choice inputs require a named action policy")
             subscriptions = len(self.packet_subscriptions)
             publishers = 0
-        elif spec.HasField("motor_policy"):
+        elif spec.HasField("named_action_policy"):
             raise ValueError(
                 "The host cannot dispatch named commands without choice inputs"
             )

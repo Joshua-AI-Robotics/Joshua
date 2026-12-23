@@ -10,7 +10,7 @@ from typing import Callable
 from google.protobuf import text_format
 from robot.action.proto.action_packet_pb2 import JointCommand
 
-from ai.inference.motor_policy import (
+from ai.inference.named_action_policy import (
     ChoiceAnswer,
     EvidenceSample,
     MeasuredPosition,
@@ -25,16 +25,16 @@ from ai.inference.motor_policy import (
     map_answer,
     sample_ids,
 )
-from ai.inference.proto.motor_policy_pb2 import MotorPolicy
+from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 from ai.inference.types import ActionCommand, ChannelRole, Observation
 from ai.models.random_noise.adapter import RandomNoiseAdapter
 from config.proto.config_pb2 import Config
 
 
 def evaluate_choice(
-    policy: MotorPolicy,
+    policy: NamedActionPolicy,
     request: PolicyRequest,
-    provider: Callable[[MotorPolicy.Question, PolicyRequest], ChoiceAnswer],
+    provider: Callable[[NamedActionPolicy.Question, PolicyRequest], ChoiceAnswer],
 ) -> PolicyResult:
     question = bind_question(policy, request)
     outcome = (
@@ -47,7 +47,7 @@ def evaluate_choice(
     return PolicyResult(request.id, sample_ids(request), outcome)
 
 
-class MotorPolicyTest(unittest.TestCase):
+class NamedActionPolicyTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root = Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"]
@@ -55,11 +55,16 @@ class MotorPolicyTest(unittest.TestCase):
         subprocess.run(
             [root / "config/joshua_validate_config", "--config", fixture], check=True
         )
-        cls.policy = text_format.Parse(fixture.read_text(), Config()).ai.motor_policy
+        cls.policy = text_format.Parse(
+            fixture.read_text(), Config()
+        ).ai.named_action_policy
 
     def setUp(self):
         self.measured = MeasuredPosition(
-            "gripper_hinge", SampleId("encoder", 3, 8), 0.5, MotorPolicy.Joint.RADIANS
+            "gripper_hinge",
+            SampleId("encoder", 3, 8),
+            0.5,
+            NamedActionPolicy.Joint.RADIANS,
         )
         self.request = PolicyRequest(
             1,
@@ -232,7 +237,7 @@ class MotorPolicyTest(unittest.TestCase):
         model.random_noise_config.output_ranges.add(low=0.0, high=1.0)
         adapter = RandomNoiseAdapter(model, config)
         adapter.validate()
-        self.assertFalse(adapter.spec().HasField("motor_policy"))
+        self.assertFalse(adapter.spec().HasField("named_action_policy"))
         sample = Observation(0, "input", ChannelRole.SCALAR, 0.5, 0)
         for _ in range(adapter.BUFFER_TRIGGER - 1):
             self.assertIsNone(adapter.on_observation(sample))

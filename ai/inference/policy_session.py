@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Mapping
 
-from ai.inference.motor_policy import (
+from ai.inference.named_action_policy import (
     MeasuredPosition,
     NoCommand,
     PolicyRequest,

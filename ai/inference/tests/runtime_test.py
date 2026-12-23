@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from ai.inference.adapter import InferenceAdapter
-from ai.inference.motor_policy import (
+from ai.inference.named_action_policy import (
     ChoiceAnswer,
     EvidenceSample,
     NoCommand,
@@ -13,13 +13,13 @@ from ai.inference.motor_policy import (
     RequestId,
     SampleId,
 )
-from ai.inference.proto.motor_policy_pb2 import MotorPolicy
+from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 from ai.inference.runtime import ChoicePolicyAdapter, PolicyRuntime, Prediction
 from ai.inference.types import ActionCommand, ActionSequence, AdapterSpec, TriggerMode
 from config.proto.config_pb2 import Config
 
 
-class ScalarRuntimeTest(unittest.TestCase):
+class NumericRuntimeTest(unittest.TestCase):
     def setUp(self):
         self.now = 0
         self.adapter = Mock(spec=InferenceAdapter, publisher_count=2)
@@ -76,6 +76,14 @@ class ScalarRuntimeTest(unittest.TestCase):
                 self.runtime.submit(None)
             self.assertIsNone(self.runtime.tick())
 
+    def test_single_step_replaces_a_sequence_with_one_multi_joint_batch(self):
+        self.queue(1, 2)
+        step = [ActionCommand(0, 0.2), ActionCommand(1, -0.3)]
+        self.adapter.on_observation.return_value = step
+        self.assertEqual(self.runtime.submit(None), step)
+        self.assertIsNone(self.runtime.tick())
+        self.adapter.on_tick.assert_called_once_with()
+
     def test_single_batch_and_tick_generated_sequence(self):
         batch = [ActionCommand(0, 0.2)]
         self.adapter.on_observation.return_value = batch
@@ -110,11 +118,13 @@ class NamedRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_provider_can_select_but_cannot_rewrite_the_command(self):
         config = Config()
         adapter = LocalPolicy(config.ai.models.single_models.add(), config)
-        policy = MotorPolicy()
+        policy = NamedActionPolicy()
         policy.requirements.version = 1
-        policy.requirements.evidence.add(name="input", kind=MotorPolicy.Evidence.TEXT)
+        policy.requirements.evidence.add(
+            name="input", kind=NamedActionPolicy.Evidence.TEXT
+        )
         policy.requirements.joints.add(
-            name="lift", unit=MotorPolicy.Joint.RADIANS, minimum=0, maximum=1
+            name="lift", unit=NamedActionPolicy.Joint.RADIANS, minimum=0, maximum=1
         )
         question = policy.questions.add(
             id="choose", inputs=["input"], joint_name="lift"

@@ -41,7 +41,7 @@ wiring is automatic from `model.textproto`.
 
 ## Adapter contract
 
-For a named choice policy subclass `ChoicePolicyAdapter` in
+For a named action policy subclass `ChoicePolicyAdapter` in
 [runtime.py](../inference/runtime.py). The `settings` property supplies the
 validated `policy`, `deadline_ms` and `max_receipt_age_ms`. The async context
 manager `predictor(settings, client)` yields an async function of a request
@@ -50,9 +50,16 @@ and bound question. Return `Prediction` containing a `ChoiceAnswer` or
 exit. The caller retains ownership of injected clients. The runtime owns
 question binding and command mapping.
 
-For scalar policies subclass `ai.inference.adapter.InferenceAdapter`.
+For numeric policies subclass `ai.inference.adapter.InferenceAdapter`.
 Tick-driven policies may also return a bounded
 [action sequence](../inference/AGENTS.md#trigger-modes).
+
+Queue ownership follows the adapter output. The [SmolVLA adapter](smolvla/adapter.py)
+calls `select_action()`, so LeRobot queues the predicted steps and Joshua
+receives one step at a time. When an adapter returns an
+`ActionSequence` from a full prediction such as `predict_action_chunk()`,
+`PolicyRuntime` owns the queue and handles scheduling, replacement, expiry
+and cancellation.
 
 | Method | Required | Called | Purpose |
 | --- | --- | --- | --- |
@@ -126,11 +133,11 @@ Use `make_adapter_spec()` in `types.py` to default min subs/pubs to `1`.
 
 ## Host lifecycle
 
-For named choices the host creates packet subscriptions before the skill
+For named actions the host creates packet subscriptions before the skill
 opens a session. Session entry initializes the adapter, checks the
 [wiring and timing requirements](../inference/AGENTS.md#policy-execution)
 and opens the predictor. Session exit closes the adapter.
-Scalar policies follow the sequence below.
+Numeric policies follow the sequence below.
 
 ```
 1. host selects SingleModel for this node id

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from robot.action.proto.action_packet_pb2 import JointCommand
 
-from ai.inference.motor_policy import (
+from ai.inference.named_action_policy import (
     EvidenceSample,
     MeasuredPosition,
     NoCommand,

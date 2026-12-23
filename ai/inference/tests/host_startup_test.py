@@ -11,7 +11,7 @@ from ai.proto.ai_model_pb2 import RANDOM_NOISE
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ai.inference.adapter import InferenceAdapter
-from ai.inference.motor_policy import (
+from ai.inference.named_action_policy import (
     ChoiceAnswer,
     EvidenceSample,
     NoCommand,
@@ -19,7 +19,7 @@ from ai.inference.motor_policy import (
     RequestId,
     SampleId,
 )
-from ai.inference.proto.motor_policy_pb2 import MotorPolicy
+from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 from ai.inference.runtime import ChoicePolicyAdapter, Prediction
 from ai.inference.types import ActionCommand, ActionSequence, AdapterSpec, TriggerMode
 from config.proto.config_pb2 import Config
@@ -62,13 +62,13 @@ class HostStartupTest(unittest.IsolatedAsyncioTestCase):
         sub.ros2_data_type = UINT8_MULTI_ARRAY
         self.adapter = create_autospec(ChoicePolicyAdapter, instance=True)
         self.adapter.settings = SimpleNamespace(
-            policy=MotorPolicy(), deadline_ms=1000, max_receipt_age_ms=1000
+            policy=NamedActionPolicy(), deadline_ms=1000, max_receipt_age_ms=1000
         )
         self.factory.return_value = self.adapter
         return model
 
     def test_unbound_named_policy_closes_adapter_before_node_cleanup(self):
-        self.adapter.spec.return_value.motor_policy.version = 1
+        self.adapter.spec.return_value.named_action_policy.version = 1
         destroy_node = InferenceHost.destroy_node
 
         def destroy_after_close(host):
@@ -119,7 +119,8 @@ class HostStartupTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(options=options):
                 self.choice_model()
                 self.adapter.spec.return_value = AdapterSpec(
-                    motor_policy=self.adapter.settings.policy.requirements, **options
+                    named_action_policy=self.adapter.settings.policy.requirements,
+                    **options,
                 )
                 host = InferenceHost(
                     "choice_test",
@@ -171,16 +172,18 @@ class HostStartupTest(unittest.IsolatedAsyncioTestCase):
         model = self.choice_model()
         policy = self.adapter.settings.policy
         policy.requirements.version = 1
-        policy.requirements.evidence.add(name="input", kind=MotorPolicy.Evidence.TEXT)
+        policy.requirements.evidence.add(
+            name="input", kind=NamedActionPolicy.Evidence.TEXT
+        )
         policy.requirements.joints.add(
-            name="lift", unit=MotorPolicy.Joint.RADIANS, maximum=1
+            name="lift", unit=NamedActionPolicy.Joint.RADIANS, maximum=1
         )
         question = policy.questions.add(
             id="choose", inputs=["input"], joint_name="lift"
         )
         question.choices.add(label="up", position=0.4)
         self.adapter.spec.return_value = AdapterSpec(
-            motor_policy=policy.requirements, min_subscriptions=1
+            named_action_policy=policy.requirements, min_subscriptions=1
         )
         pending = asyncio.Event()
         commands = []

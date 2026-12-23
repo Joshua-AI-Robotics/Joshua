@@ -135,9 +135,9 @@ TEST(ValidationTest, FeetechServoIdsMustFitAnIndividualWireAddress) {
   }
 }
 
-TEST(ValidationTest, ValidatesMotorPolicyBindingsAndLimits) {
+TEST(ValidationTest, ValidatesNamedActionPolicyBindingsAndLimits) {
   Config config;
-  auto* policy = config.mutable_ai()->mutable_motor_policy();
+  auto* policy = config.mutable_ai()->mutable_named_action_policy();
   ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
       R"pb(
         requirements {
@@ -160,10 +160,10 @@ TEST(ValidationTest, ValidatesMotorPolicyBindingsAndLimits) {
       )pb",
       policy));
   ASSERT_TRUE(ValidateConfig(config).ok()) << ValidateConfig(config);
-  using Policy = ai::inference::MotorPolicy;
+  using Policy = ai::inference::NamedActionPolicy;
   auto invalid = [&](const auto& change) {
     Config candidate = config;
-    change(*candidate.mutable_ai()->mutable_motor_policy());
+    change(*candidate.mutable_ai()->mutable_named_action_policy());
     EXPECT_EQ(ValidateConfig(candidate).code(), absl::StatusCode::kInvalidArgument);
   };
   invalid([](Policy& p) { p.mutable_requirements()->set_version(2); });
@@ -208,7 +208,7 @@ TEST(ValidationTest, ValidatesMotorPolicyBindingsAndLimits) {
 
 TEST(ValidationTest, ValidatesOperatorGoalActions) {
   Config config;
-  auto* policy = config.mutable_ai()->mutable_motor_policy();
+  auto* policy = config.mutable_ai()->mutable_named_action_policy();
   ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
       R"pb(
         requirements {
@@ -244,14 +244,14 @@ TEST(ValidationTest, ValidatesOperatorGoalActions) {
   ASSERT_TRUE(ValidateConfig(config).ok());
   auto invalid = [&](auto change) {
     Config candidate = config;
-    change(*candidate.mutable_ai()->mutable_motor_policy());
+    change(*candidate.mutable_ai()->mutable_named_action_policy());
     EXPECT_FALSE(ValidateConfig(candidate).ok());
   };
   invalid([](auto& p) { p.mutable_questions(0)->clear_tracking(); });
   invalid([](auto& p) { p.mutable_questions(0)->mutable_inputs()->RemoveLast(); });
   invalid([](auto& p) {
     p.mutable_requirements()->mutable_evidence(0)->set_kind(
-        ai::inference::MotorPolicy::Evidence::TEXT);
+        ai::inference::NamedActionPolicy::Evidence::TEXT);
   });
   invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position(0); });
   invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position_delta(0); });

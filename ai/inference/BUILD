@@ -46,7 +46,7 @@ py_library(
     srcs = ["runtime.py"],
     deps = [
         ":adapter",
-        ":motor_policy",
+        ":named_action_policy",
         ":policy_session",
         ":types",
     ],
@@ -78,10 +78,10 @@ py_test(
     deps = [
         ":adapter",
         ":host",
-        ":motor_policy",
+        ":named_action_policy",
         ":runtime",
         ":types",
-        "//ai/inference/proto:motor_policy_py_proto",
+        "//ai/inference/proto:named_action_policy_py_proto",
         "//ai/proto:ai_model_py_proto",
         "//config/proto:config_py_proto",
         "//robot/perception/proto:perception_packet_py_proto",
@@ -120,26 +120,26 @@ py_test(
 )
 
 py_library(
-    name = "motor_policy",
-    srcs = ["motor_policy.py"],
+    name = "named_action_policy",
+    srcs = ["named_action_policy.py"],
     deps = [
-        "//ai/inference/proto:motor_policy_py_proto",
+        "//ai/inference/proto:named_action_policy_py_proto",
         "//robot/action/proto:action_packet_py_proto",
     ],
 )
 
 py_test(
-    name = "motor_policy_test",
-    srcs = ["tests/motor_policy_test.py"],
+    name = "named_action_policy_test",
+    srcs = ["tests/named_action_policy_test.py"],
     data = [
         "testdata/rotary_gripper.pbtxt",
         "//config:joshua_validate_config",
     ],
-    main = "tests/motor_policy_test.py",
+    main = "tests/named_action_policy_test.py",
     deps = [
-        ":motor_policy",
+        ":named_action_policy",
         ":types",
-        "//ai/inference/proto:motor_policy_py_proto",
+        "//ai/inference/proto:named_action_policy_py_proto",
         "//ai/models/random_noise:adapter",
         "//config/proto:config_py_proto",
         "//robot/action/proto:action_packet_py_proto",
@@ -149,7 +149,7 @@ py_test(
 py_library(
     name = "policy_session",
     srcs = ["policy_session.py"],
-    deps = [":motor_policy"],
+    deps = [":named_action_policy"],
 )
 
 py_test(
@@ -157,7 +157,7 @@ py_test(
     srcs = ["tests/policy_session_test.py"],
     main = "tests/policy_session_test.py",
     deps = [
-        ":motor_policy",
+        ":named_action_policy",
         ":policy_session",
         "//robot/action/proto:action_packet_py_proto",
     ],
@@ -169,10 +169,10 @@ py_test(
     main = "tests/runtime_test.py",
     deps = [
         ":adapter",
-        ":motor_policy",
+        ":named_action_policy",
         ":runtime",
         ":types",
-        "//ai/inference/proto:motor_policy_py_proto",
+        "//ai/inference/proto:named_action_policy_py_proto",
         "//config/proto:config_py_proto",
     ],
 )
