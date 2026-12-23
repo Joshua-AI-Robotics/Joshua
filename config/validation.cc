@@ -175,9 +175,25 @@ absl::Status ValidateSensorConfig(const robot::perception::SinglePerception& sen
   }
 }
 
+absl::StatusOr<std::string> BusIdentity(const robot::comm::Comm& comm) {
+  if (comm.comm_type() == robot::comm::SERIAL) {
+    ABSL_ASSIGN_OR_RETURN(const auto device,
+                          robot::comm::ResolveSerialDeviceIdentity(comm.serial_config().port()));
+    return "serial:" + device.key;
+  }
+  if (comm.comm_type() == robot::comm::ETHERCAT)
+    return "ethercat:" + comm.ethercat_config().interface_name();
+  return std::string{};
+}
+
 absl::Status ValidateSensorConfigs(
     const robot::perception::Perception& perceptions,
     const google::protobuf::RepeatedPtrField<robot::board::Board>& boards) {
+  struct SensorOwner {
+    std::string name;
+    std::string encoder_bus;
+  };
+  std::map<uint32_t, SensorOwner> owners;
   std::set<std::string> audio_devices;
   for (const auto& sensor : perceptions.single_perceptions()) {
     if ((sensor.sensor_type() == robot::perception::AUDIO ||
@@ -192,6 +208,8 @@ absl::Status ValidateSensorConfigs(
       return absl::InvalidArgumentError(
           "BOARD_PUBSUB requires board-backed position/scalar sensors");
     ABSL_RETURN_IF_ERROR(ValidateSensorConfig(sensor));
+    const auto& node = sensor.node();
+    std::string encoder_bus;
     if (sensor.has_sts3215_encoder_config()) {
       const auto& c = sensor.sts3215_encoder_config();
       ABSL_ASSIGN_OR_RETURN(auto resolved,
@@ -199,7 +217,19 @@ absl::Status ValidateSensorConfigs(
                                 boards, sensor.sensor_name(), c.board_name(), c.channel()));
       if (resolved.channel->drive() != robot::board::SERVO_BUS_UART)
         return absl::InvalidArgumentError("STS3215 position units require a servo-bus channel");
+      // Servo channels on one daisy chain share a single acquisition owner.
+      if (node.node_type() == ros2::node::POSITION_PUBLISHER) {
+        ABSL_ASSIGN_OR_RETURN(encoder_bus, BusIdentity(resolved.board->comm()));
+        if (encoder_bus.empty()) encoder_bus = "board:" + c.board_name();
+      }
     }
+    if (node.node_type() == ros2::node::BOARD_PUBSUB) continue;
+    const auto [it, inserted] =
+        owners.emplace(node.id(), SensorOwner{sensor.sensor_name(), encoder_bus});
+    if (!inserted && (encoder_bus.empty() || it->second.encoder_bus != encoder_bus))
+      return absl::InvalidArgumentError(
+          absl::StrCat("Node ", node.id(), " has independent sensor sources '", it->second.name,
+                       "' and '", sensor.sensor_name(), "'. Assign each a unique node ID."));
   }
   return absl::OkStatus();
 }
@@ -427,13 +457,7 @@ absl::Status ValidateBusOwnership(const std::vector<Connection>& connections) {
     const std::string port =
         serial ? "Serial port '" + connection.comm.serial_config().port()
                : "EtherCAT NIC '" + connection.comm.ethercat_config().interface_name();
-    std::string identity = port;
-    if (serial) {
-      ABSL_ASSIGN_OR_RETURN(
-          const auto device,
-          robot::comm::ResolveSerialDeviceIdentity(connection.comm.serial_config().port()));
-      identity = device.key;
-    }
+    ABSL_ASSIGN_OR_RETURN(const auto identity, BusIdentity(connection.comm));
     const auto [it, inserted] = port_to_node_id.emplace(identity, connection.node_id);
     if (!inserted && it->second != connection.node_id) {
       return absl::InvalidArgumentError(

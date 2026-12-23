@@ -281,18 +281,25 @@ TEST_F(CameraPublisherTest, UnexpectedCaptureExceptionFailsProcessAndCleansUp) {
 TEST_F(CameraPublisherTest, FastPublicationDoesNotIncreaseAnotherCamerasAcquisitionRate) {
   auto slow_sensor = config_.robot().perceptions().single_perceptions(0);
   slow_sensor.set_sensor_name("slow_camera");
+  slow_sensor.mutable_node()->set_id(2);
+  slow_sensor.mutable_opencv_config()->set_id(1);
   slow_sensor.mutable_node()->mutable_publishers(0)->set_topic("camera_recovery_test/slow_image");
   slow_sensor.mutable_node()->mutable_publishers(0)->set_publish_rate_hz(1);
   auto slow_state = std::make_shared<FakeCameraState>();
   slow_state->available = true;
   state_->available = true;
   *config_.mutable_robot()->mutable_perceptions()->add_single_perceptions() = slow_sensor;
-  Start([&](const auto& sensor)
-            -> absl::StatusOr<std::unique_ptr<robot::perception::PerceptionInterface>> {
-    return std::make_unique<FakeCamera>(sensor.sensor_name() == "slow_camera" ? slow_state
-                                                                              : state_);
-  });
+  Factory factory = [&](const auto& sensor)
+      -> absl::StatusOr<std::unique_ptr<robot::perception::PerceptionInterface>> {
+    auto state = sensor.sensor_name() == "slow_camera" ? slow_state : state_;
+    return std::make_unique<FakeCamera>(state);
+  };
+  Start(factory);
+  auto slow = std::make_shared<CameraPublisher>("slow_camera_publisher", 2, config_, factory);
+  executor_.add_node(slow);
   ASSERT_TRUE(WaitUntil([&] { return slow_state->reads > 0 && state_->reads > 5; }));
+  executor_.remove_node(slow);
+  EXPECT_EQ(state_->initializations, 1);
   EXPECT_EQ(slow_state->reads, 1);
   EXPECT_EQ(slow_state->initializations, 1);
 }
