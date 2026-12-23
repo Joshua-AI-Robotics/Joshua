@@ -130,11 +130,11 @@ The preset selects a model and its ROS 2 topics. `InferenceHost` decodes
 incoming messages and publishes scalar commands. The [model adapter](../ai/models/AGENTS.md#adapter-contract)
 owns model loading, preprocessing and prediction.
 
-The [shared runtime in PR #194](https://github.com/Joshua-AI-Robotics/Joshua/pull/194)
-adds one `PolicyRuntime` per host. It validates scalar batches, advances timed
-sequences one batch per tick and maps predicted labels to configured commands.
-For named choices, a skill supplies the evidence and receives the checked
-command. See the [inference architecture](../ai/inference/AGENTS.md#architecture).
+Each `InferenceHost` owns one `PolicyRuntime`. The runtime validates scalar
+command batches and advances timed sequences one batch per tick. For named
+choices, a skill supplies the evidence. The runtime maps the predicted label
+to a configured command and checks it before passing it to the skill.
+See the [inference architecture](../ai/inference/AGENTS.md#architecture).
 
 ## Hardware topology and latency budgets
 
