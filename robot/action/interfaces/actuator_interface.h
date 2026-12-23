@@ -9,9 +9,14 @@
 
 #include "absl/status/status.h"
 #include "robot/action/interfaces/action_interface.h"
+#include "utils/robot_time.h"
 
 // Abstract actuator interface.
 namespace robot::action {
+// Expose the process-global clock to drivers through their shared interface.
+// This declaration adds no per-driver clock state or initialization.
+using ::joshua::RobotTime;
+
 class ActuatorInterface : public ActionInterface {
  public:
   ActuatorInterface() = default;
@@ -22,12 +27,10 @@ class ActuatorInterface : public ActionInterface {
   virtual absl::Status SetPosition(float angle) = 0;
   virtual absl::Status SetTorque(float torque) = 0;
   virtual absl::Status SetMiddlePosition() {
-    LOG(WARNING) << "SetMiddlePosition not implemented.";
-    return absl::OkStatus();
+    return absl::UnimplementedError("SetMiddlePosition not implemented");
   };
   virtual absl::Status SetIdlePosition() {
-    LOG(WARNING) << "SetIdlePosition not implemented.";
-    return absl::OkStatus();
+    return absl::UnimplementedError("SetIdlePosition not implemented");
   };
 
  protected:

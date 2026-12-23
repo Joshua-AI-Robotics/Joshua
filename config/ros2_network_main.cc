@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
   for (const auto& [key, value] : (*prepared)->variables()) {
     std::cout << "export " << key << '=' << ShellQuote(value) << '\n';
   }
-  if (!std::cout.good()) return 1;
+  if (!std::cout.flush()) return 1;
   (*prepared)->KeepFiles();
   return 0;
 }

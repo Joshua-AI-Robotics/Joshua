@@ -11,8 +11,8 @@ enum ActionType {
 }
 
 // DEPRECATED: board/transport-flavored actuator types are replaced by
-// MotorType + Actuator.board_name (docs/BOARD_LAYER_RFC.md §6.3). Kept
-// functional during the board layer migration; removed in Phase 4 (§10).
+// MotorType + Actuator.board_name (robot/board/AGENTS.md). Kept
+// for parsing migration errors; rejected by the runtime factory.
 enum ActuatorType {
   ACTUATOR_INVALID = 0;
   STS3215_SERVO = 1;
@@ -27,12 +27,7 @@ enum MotorType {
   MOTOR_INVALID = 0;
   MOTOR_STS3215 = 1;
   MOTOR_STEPPER_NEMA17 = 2;
-  // Placeholder motor for the AM243 TI demo firmware: nothing physical
-  // moves, the host just ships a seed into the demo's PDO slot (PDO_JOINT).
-  // Deliberately narrow — do not bind real joints to it.
-  // TODO: When AM243_PDO_MAPPING_ACTUATOR_V1 lands, add real motor values
-  // (or a firmware-owned-joint value with proper unit config) and retire
-  // this one.
+  // Retired TI-demo value. Kept for explicit migration errors, never executed.
   MOTOR_TI_DEMO = 3;
 }
 
@@ -40,7 +35,7 @@ message Actuator {
   string actuator_name = 1;
   uint64 id = 2;
   // DEPRECATED: use motor_type + board_name + channel instead. Kept
-  // functional during the board layer migration (docs/BOARD_LAYER_RFC.md §10).
+  // for parsing migration errors; rejected by the runtime factory.
   ActuatorType actuator_type = 3;
   // DEPRECATED: comm now lives on the referenced robot.board.Board.
   robot.comm.Comm comm = 4;
@@ -49,14 +44,25 @@ message Actuator {
   float operational_lower_limit = 7;
   float operational_upper_limit = 8;
   MotorType motor_type = 9;
-  string board_name = 10;  // References a config.Robot.boards entry by name.
-  uint32 channel = 11;     // Channel index on that board.
+  string board_name = 10;             // References a config.Robot.boards entry by name.
+  ControlPolicy control_policy = 15;  // Host runtime policy, independent of motor/transport.
+  uint32 channel = 11;                // Channel index on that board.
   oneof action_config {
     Sts3215Config sts3215_config = 12;
     Am243EthercatConfig am243_ethercat_config = 13;
     StepperConfig stepper_config = 14;
     // Add other motor type here.
   }
+}
+
+// ROS command sources are selected by configured subscription identity, not
+// authenticated publisher identity. Stop/disabling is always available.
+message ControlPolicy {
+  string initial_source = 1;               // Unset selects "default".
+  optional uint32 command_timeout_ms = 2;  // Unset: 1000; 1..INT_MAX.
+  // Optional acquisition-age check for JointState using the receiver's ROS clock.
+  // Requires synchronized ROS stamps; unstamped numeric motion cannot satisfy it.
+  optional uint32 max_input_age_ms = 3;  // Unset: no source-age claim; 1..INT_MAX.
 }
 
 message StepperConfig {
@@ -67,12 +73,16 @@ message StepperConfig {
   // gear_ratio. 1.0 for a direct-drive joint.
   float gear_ratio = 2;
   float idle_position = 3;  // Degrees, matching SetPosition's unit.
+  // Required for mixed MCU runtime. Init configures but never enables outputs.
+  bool require_explicit_enable = 4;
 }
 
 message Sts3215Config {
   uint64 servo_id = 1;
   uint32 move_speed = 3;
   float idle_position = 4;
+  // On explicit enable, hold the measured tick within the configured position limits.
+  bool hold_position_on_enable = 5;
 }
 
 enum Am243PdoMapping {
@@ -81,6 +91,8 @@ enum Am243PdoMapping {
   AM243_PDO_MAPPING_ACTUATOR_V1 = 2;
 }
 
+// Retired TI-demo config; validation and ActionFactory reject its presence.
+// Field numbers/names remain allocated so old configs cannot be reinterpreted.
 message Am243EthercatConfig {
   uint32 slave_index = 1;
   uint32 output_offset_bytes = 2;

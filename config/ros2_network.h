@@ -11,9 +11,6 @@
 
 namespace config {
 
-// Pure validation: does not read the environment, create ROS nodes, or open devices.
-absl::Status ValidateRos2Network(const Ros2NetworkConfig& config);
-
 // Prepare before ROS initialization or worker threads. Owns generated files and,
 // after Apply(), temporarily owns the process environment. Nested preparation
 // reuses an identical inherited profile. Destroy children before their owner.

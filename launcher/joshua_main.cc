@@ -1,80 +1,60 @@
 #include <gflags/gflags.h>
 #include <glog/logging.h>
 
-#include "config/config_utils.h"
-#include "config/ros2_network.h"
-#include "config/validation.h"
-#include "launcher/simulation_launcher.h"
-#include "node_generator/node_generator.h"
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "launcher/node_manager/node_manager.h"
+#include "utils/joshua_runtime.h"
 #include "version.h"
 
-DEFINE_string(config,
-              "config/config_preset/so100/teleoperate.pbtxt",
-              "Path to the robot config file");
+DEFINE_string(config, "", "Required path to the robot config file");
 
-int main(int argc, char* argv[]) {
+DEFINE_string(observation_dir, "", "Existing private passive snapshot directory (opt-in)");
+DEFINE_string(observe_sensor, "", "One configured POSITION/JOINT_STATE sensor to observe");
+
+JOSHUA_MAIN(argc, argv) {
   gflags::SetVersionString(JOSHUA_VERSION);
-  google::InitGoogleLogging(argv[0]);
-  FLAGS_logtostderr = 1;
+  gflags::SetUsageMessage("--config PATH [options]\nAn explicit robot config is required.");
+  // Preserve idiomatic gflags names and the documented hyphenated aliases.
+  std::vector<std::string> flag_storage;
+  for (int i = 0; i < argc; ++i) {
+    std::string flag(argv[i]);
+    for (const auto& alias :
+         {std::pair<std::string, std::string>{"--observation-dir", "--observation_dir"},
+          {"--observe-sensor", "--observe_sensor"}})
+      if (flag == alias.first || flag.rfind(alias.first + "=", 0) == 0)
+        flag.replace(0, alias.first.size(), alias.second);
+    flag_storage.push_back(std::move(flag));
+  }
+  std::vector<char*> flag_pointers;
+  for (auto& flag : flag_storage) flag_pointers.push_back(flag.data());
+  flag_pointers.push_back(nullptr);
+  argv = flag_pointers.data();
   gflags::ParseCommandLineFlags(&argc, &argv, true);
 
-  LOG(INFO) << "Starting Joshua Platform with config: " << FLAGS_config;
-
-  auto config_or = config::config_util::LoadConfig(FLAGS_config);
-  if (!config_or.ok()) {
-    LOG(ERROR) << "Failed to load config: " << FLAGS_config;
-    return 1;
-  }
-  const auto& config = config_or.value();
-
-  const auto validation = config::ValidateConfig(config);
-  if (!validation.ok()) {
-    LOG(ERROR) << "Invalid config: " << validation;
-    return 1;
-  }
-  auto network = config::Ros2NetworkEnvironment::Prepare(config.general().ros2_network());
-  if (!network.ok()) {
-    LOG(ERROR) << network.status();
-    return 1;
-  }
-  const auto applied = (*network)->Apply();
-  if (!applied.ok()) {
-    LOG(ERROR) << applied;
-    return 1;
+  if (FLAGS_config.empty()) {
+    std::cerr << "ERROR: --config PATH is required; no robot preset is selected by default.\n"
+              << "Usage: " << argv[0] << " --config PATH [options]\n";
+    return 2;
   }
 
-  if (config.general().operation_mode() == config::General::MODE_SIMULATION) {
-    return launcher::RunSimulation(FLAGS_config, config);
-  }
+  launcher::NodeManager manager(FLAGS_config);
+  joshua::ThrowIfError(manager.Initialize());
+  JoshuaInit(manager.config());
+  LOG(INFO) << "Starting Joshua Platform with config: " << manager.config_path();
 
-  try {
-    node_generator::NodeGenerator node_generator(FLAGS_config);
+  if (!FLAGS_observe_sensor.empty() && FLAGS_observation_dir.empty())
+    throw std::invalid_argument("--observe_sensor requires --observation_dir");
+  if (!FLAGS_observation_dir.empty())
+    joshua::ThrowIfError(manager.ConfigureObservation(FLAGS_observation_dir, FLAGS_observe_sensor));
 
-    if (!node_generator.Initialize().ok()) {
-      LOG(ERROR) << "Failed to initialize NodeGenerator";
-      return 1;
-    }
-
-    if (!node_generator.LaunchAllNodes().ok()) {
-      LOG(ERROR) << "Failed to launch nodes";
-      return 1;
-    }
-
-    if (!node_generator.has_nodes()) {
-      LOG(WARNING) << "No nodes were launched successfully";
-      return 1;
-    }
-
-    auto res = node_generator.MonitorNodes();
-    if (!res.ok()) {
-      LOG(ERROR) << "Failed to monitor nodes";
-      return 1;
-    }
-  } catch (const std::exception& e) {
-    LOG(ERROR) << "NodeGenerator error: " << e.what();
-    return 1;
-  }
-
-  LOG(INFO) << "Joshua Platform completed successfully";
+  const auto launched = manager.LaunchAllNodes();
+  if (absl::IsCancelled(launched) && manager.ShutdownRequested()) return 0;
+  joshua::ThrowIfError(launched);
+  joshua::ThrowIfError(manager.MonitorNodes());
   return 0;
 }

@@ -14,6 +14,8 @@ enum SensorType {
   RANGE_SCAN = 3;
   IMU_6DOF = 4;
   FORCE_TORQUE = 5;
+  AUDIO = 6;
+  SCALAR = 7;  // Typed scalar with acquisition/receipt and validity metadata.
 }
 
 message OpenCvConfig {
@@ -22,6 +24,9 @@ message OpenCvConfig {
   uint32 height = 3;
   uint32 fps = 4;
   string fourcc = 5;
+  // Stable V4L2 path, e.g. /dev/v4l/by-id/usb-...-video-index0.
+  // When set, overrides id; a missing path never falls back to another camera.
+  string device_path = 6;
 }
 
 message Sts3215EncoderConfig {
@@ -33,8 +38,30 @@ message Sts3215EncoderConfig {
 message Lds01Config {
   robot.comm.Comm comm = 1;
 }
+message JoshuaWireScalarConfig {
+  string board_name = 1;
+  uint32 function_id = 2;
+  uint32 period_us = 3;
+}
+
+// ALSA capture. PCM is interleaved signed 16-bit little endian.
+message AlsaAudioConfig {
+  string device = 1;  // e.g. "plughw:CARD=Webcam,DEV=0"; never inferred.
+  uint32 sample_rate_hz = 2;
+  uint32 channels = 3;
+  uint32 frames_per_chunk = 4;  // One frame contains one sample per channel.
+  // Requested ALSA buffer duration, 1..1000 ms. Unset defaults to 200 ms.
+  // Hardware may negotiate a different size; polling uses the actual capacity.
+  optional uint32 capture_buffer_duration_ms = 5;
+}
+
+message ObservationPolicy {
+  string frame_id = 2;  // Optional calibrated source frame; no transform is inferred.
+  optional uint32 stale_after_ms = 1;  // Unset: 1000; 1..INT_MAX.
+}
 
 message SinglePerception {
+  ObservationPolicy observation_policy = 10;
   ros2.node.Node node = 1;
   string sensor_name = 2;
   uint64 id = 3;
@@ -43,6 +70,8 @@ message SinglePerception {
     OpenCvConfig opencv_config = 5;
     Lds01Config lds01_config = 6;
     Sts3215EncoderConfig sts3215_encoder_config = 7;
+    AlsaAudioConfig alsa_audio_config = 8;
+    JoshuaWireScalarConfig joshua_wire_scalar_config = 9;
   }
 }
 

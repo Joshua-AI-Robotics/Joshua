@@ -17,6 +17,10 @@ class RecordingChannel : public robot::board::BoardChannel {
     enable_calls_++;
     return absl::OkStatus();
   }
+  absl::Status EnableAtPresentPosition(float, float, uint32_t move_speed) override {
+    hold_speed_ = move_speed;
+    return absl::OkStatus();
+  }
   absl::Status Disable() override {
     disable_calls_++;
     return absl::OkStatus();
@@ -32,6 +36,7 @@ class RecordingChannel : public robot::board::BoardChannel {
   }
 
   int enable_calls_ = 0;
+  uint32_t hold_speed_ = 0;
   int disable_calls_ = 0;
   int set_target_calls_ = 0;
   robot::board::TargetMode last_mode_ = robot::board::TargetMode::kPosition;
@@ -77,6 +82,18 @@ TEST(Sts3215DriverTest, InitSeedsChannelWithConfiguredDefaultSpeed) {
   EXPECT_FLOAT_EQ(channel->last_value_, 3000.0f);
 }
 
+TEST(Sts3215DriverTest, InitAcceptsDisabledChannelWithoutEnablingTorque) {
+  auto channel = std::make_shared<RecordingChannel>();
+  channel->set_target_status_ = absl::FailedPreconditionError("channel is disabled");
+  Sts3215Driver driver(channel, MakeServoActuator());
+
+  ASSERT_TRUE(driver.Init().ok());
+  EXPECT_EQ(channel->set_target_calls_, 1);
+  EXPECT_EQ(channel->enable_calls_, 0);
+  EXPECT_EQ(channel->disable_calls_, 0);
+  EXPECT_EQ(driver.SetSpeed(2000.0f).code(), absl::StatusCode::kFailedPrecondition);
+}
+
 TEST(Sts3215DriverTest, SetCommandsValidateInputs) {
   auto channel = std::make_shared<RecordingChannel>();
   Sts3215Driver driver(channel, MakeServoActuator());
@@ -97,8 +114,8 @@ TEST(Sts3215DriverTest, SetPositionPassesRawTicksThrough) {
   ASSERT_TRUE(driver.SetPosition(2070.0f).ok());
 
   EXPECT_EQ(channel->last_mode_, robot::board::TargetMode::kPosition);
-  // Unlike TiDemoDriver, STS3215 presets already express limits in native
-  // ticks, so the driver does no unit conversion.
+  // STS3215 presets express limits in native ticks, so the driver does no
+  // unit conversion.
   EXPECT_FLOAT_EQ(channel->last_value_, 2070.0f);
 }
 
@@ -111,6 +128,21 @@ TEST(Sts3215DriverTest, SetTorquePositiveEnablesChannel) {
 
   EXPECT_EQ(channel->enable_calls_, 1);
   EXPECT_EQ(channel->disable_calls_, 0);
+}
+
+TEST(Sts3215DriverTest, HoldEnableUsesConfiguredSpeedAfterRuntimeSpeedChanges) {
+  auto channel = std::make_shared<RecordingChannel>();
+  auto actuator = MakeServoActuator();
+  actuator.mutable_sts3215_config()->set_hold_position_on_enable(true);
+  Sts3215Driver driver(channel, actuator);
+  ASSERT_TRUE(driver.Init().ok());
+  ASSERT_TRUE(driver.SetTorque(1).ok());
+  ASSERT_TRUE(driver.SetSpeed(0).ok());
+  ASSERT_TRUE(driver.SetTorque(0).ok());
+  channel->hold_speed_ = 0;
+  ASSERT_TRUE(driver.SetTorque(1).ok());
+  EXPECT_EQ(channel->hold_speed_, actuator.sts3215_config().move_speed());
+  EXPECT_EQ(channel->enable_calls_, 0);
 }
 
 TEST(Sts3215DriverTest, SetTorqueZeroDisablesChannel) {
@@ -160,7 +192,7 @@ TEST(Sts3215DriverTest, JointCommandConvertsPositionAndRejectsUnsupportedFieldsB
   command->set_joint_name("servo_1");
   command->set_position(3.14159265358979323846);
   command->set_frame_id("base");
-  packet.set_timestamp_ns(123);
+  packet.set_timestamp(123.25);
   ASSERT_TRUE(driver.SetAction(packet).ok());
   EXPECT_EQ(channel->last_mode_, robot::board::TargetMode::kPosition);
   EXPECT_NEAR(channel->last_value_, 2048.0f, 0.001f);

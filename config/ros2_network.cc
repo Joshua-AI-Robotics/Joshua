@@ -1,15 +1,16 @@
 #include "config/ros2_network.h"
 
-#include <arpa/inet.h>
 #include <unistd.h>
 
 #include <charconv>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <sstream>
 
+#include "config/validation.h"
 #include "glog/logging.h"
 
 namespace config {
@@ -19,10 +20,6 @@ using Network = Ros2NetworkConfig;
 std::string Env(const char* name) {
   const char* value = std::getenv(name);
   return value ? value : "";
-}
-
-uint32_t ScanCount(const Network& config) {
-  return config.has_participant_scan_count() ? config.participant_scan_count() : 32;
 }
 
 absl::Status Invalid(const std::string& message) {
@@ -49,7 +46,7 @@ std::string Profile(const Network& config, uint32_t domain) {
     std::set<std::string> peers(config.peers().begin(), config.peers().end());
     peers.insert("127.0.0.1");
     for (const auto& peer : peers) {
-      for (uint32_t id = 0; id < ScanCount(config); ++id) {
+      for (uint32_t id = 0; id < ParticipantScanCount(config); ++id) {
         xml << "<locator><udpv4><address>" << peer << "</address><port>"
             << (7410 + 250 * domain + 2 * id) << "</port></udpv4></locator>";
       }
@@ -60,40 +57,6 @@ std::string Profile(const Network& config, uint32_t domain) {
   return xml.str();
 }
 }  // namespace
-
-absl::Status ValidateRos2Network(const Network& config) {
-  if (!Network::Discovery_IsValid(config.discovery())) return Invalid("unknown discovery mode");
-  // Conservative Linux ROS domain range. Static discovery also checks that
-  // its participant range stays below the default ephemeral UDP ports.
-  if (config.has_domain_id() && config.domain_id() > 101) {
-    return Invalid("domain_id must be in [0, 101]");
-  }
-  if (config.discovery() != Network::STATIC_PEERS) {
-    if (!config.peers().empty() || config.has_participant_scan_count()) {
-      return Invalid("peers and participant_scan_count require STATIC_PEERS");
-    }
-    return absl::OkStatus();
-  }
-  if (config.peers().empty()) return Invalid("STATIC_PEERS requires at least one peer");
-  if (ScanCount(config) == 0 || ScanCount(config) > 120) {
-    return Invalid("participant_scan_count must be in [1, 120]");
-  }
-  if (config.has_domain_id() &&
-      7411 + 250 * config.domain_id() + 2 * (ScanCount(config) - 1) >= 32768) {
-    return Invalid("domain_id and participant_scan_count overlap Linux ephemeral UDP ports");
-  }
-  for (const auto& peer : config.peers()) {
-    in_addr address{};
-    if (inet_pton(AF_INET, peer.c_str(), &address) != 1 || peer.find('\0') != std::string::npos) {
-      return Invalid("peer must be a unicast IPv4 address: " + peer);
-    }
-    const auto ip = ntohl(address.s_addr);
-    if ((ip >> 24) == 0 || (ip >> 24) >= 224) {
-      return Invalid("peer must be a unicast IPv4 address: " + peer);
-    }
-  }
-  return absl::OkStatus();
-}
 
 absl::StatusOr<std::unique_ptr<Ros2NetworkEnvironment>> Ros2NetworkEnvironment::Prepare(
     const Network& config, const std::string& output_parent, bool reuse_profile) {

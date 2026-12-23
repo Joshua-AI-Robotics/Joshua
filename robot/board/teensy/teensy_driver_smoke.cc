@@ -4,7 +4,7 @@
 // the ActionFactory/ROS/actuator_subscriber stack" when debugging a new
 // Teensy bring-up — this is exactly the tool that found the missing
 // Enable() call during the first real hardware pass
-// (docs/BOARD_LAYER_RFC.md §10 Phase 5).
+// (robot/board/AGENTS.md).
 //
 // Usage:
 //   bazel run //robot/board/teensy:teensy_driver_smoke -- [port]
@@ -37,7 +37,8 @@ int main(int argc, char** argv) {
   comm->set_transport_type(robot::comm::TransportType::MESSAGE);
   comm->mutable_serial_config()->set_port(port);
   comm->mutable_serial_config()->set_baudrate(115200);
-  config.mutable_firmware()->set_min_proto_version(1);
+  comm->mutable_serial_config()->set_message_adapter(robot::comm::JOSHUA_WIRE);
+  config.mutable_firmware()->set_min_proto_version(4);
   auto* channel = config.add_channels();
   channel->set_index(0);
   channel->set_drive(robot::board::DriveInterface::STEP_DIR);

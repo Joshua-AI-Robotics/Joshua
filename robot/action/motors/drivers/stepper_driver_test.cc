@@ -19,7 +19,7 @@ class RecordingChannel : public robot::board::BoardChannel {
   }
   absl::Status Disable() override {
     disable_calls_++;
-    return absl::OkStatus();
+    return disable_status_;
   }
   absl::Status SetTarget(robot::board::TargetMode mode, float value) override {
     last_mode_ = mode;
@@ -37,7 +37,20 @@ class RecordingChannel : public robot::board::BoardChannel {
   robot::board::TargetMode last_mode_ = robot::board::TargetMode::kPosition;
   float last_value_ = 0.0f;
   absl::Status set_target_status_ = absl::OkStatus();
+  absl::Status disable_status_ = absl::OkStatus();
 };
+
+TEST(StepperDriverTest, ExplicitEnablePolicyPreventsInitSideEffects) {
+  auto channel = std::make_shared<RecordingChannel>();
+  robot::action::Actuator config;
+  config.mutable_stepper_config()->set_require_explicit_enable(true);
+  StepperDriver driver(channel, config);
+  ASSERT_TRUE(driver.Init().ok());
+  EXPECT_EQ(channel->enable_calls_, 0);
+  EXPECT_EQ(channel->set_target_calls_, 0);
+  ASSERT_TRUE(driver.SetTorque(1).ok());
+  EXPECT_EQ(channel->enable_calls_, 1);
+}
 
 robot::action::Actuator MakeStepperActuator() {
   robot::action::Actuator actuator;
@@ -175,6 +188,39 @@ TEST(StepperDriverTest, TeardownSetsIdleThenDisables) {
   EXPECT_EQ(channel->disable_calls_, 1);
 }
 
+TEST(StepperDriverTest, TeardownStillDisablesWhenIdleCommandFails) {
+  auto channel = std::make_shared<RecordingChannel>();
+  StepperDriver driver(channel, MakeStepperActuator());
+  ASSERT_TRUE(driver.Init().ok());
+  channel->set_target_status_ = absl::UnavailableError("Idle command failed");
+
+  EXPECT_EQ(driver.Teardown(), channel->set_target_status_);
+  EXPECT_EQ(channel->set_target_calls_, 1);
+  EXPECT_EQ(channel->disable_calls_, 1);
+}
+
+TEST(StepperDriverTest, TeardownReportsDisableFailure) {
+  auto channel = std::make_shared<RecordingChannel>();
+  StepperDriver driver(channel, MakeStepperActuator());
+  ASSERT_TRUE(driver.Init().ok());
+  channel->disable_status_ = absl::DeadlineExceededError("Disable reply missing");
+
+  EXPECT_EQ(driver.Teardown(), channel->disable_status_);
+  EXPECT_EQ(channel->disable_calls_, 1);
+}
+
+TEST(StepperDriverTest, TeardownPrioritizesDisableFailureWhenBothCommandsFail) {
+  auto channel = std::make_shared<RecordingChannel>();
+  StepperDriver driver(channel, MakeStepperActuator());
+  ASSERT_TRUE(driver.Init().ok());
+  channel->set_target_status_ = absl::UnavailableError("Idle command failed");
+  channel->disable_status_ = absl::DeadlineExceededError("Disable reply missing");
+
+  EXPECT_EQ(driver.Teardown(), channel->disable_status_);
+  EXPECT_EQ(channel->set_target_calls_, 1);
+  EXPECT_EQ(channel->disable_calls_, 1);
+}
+
 TEST(StepperDriverTest, JointCommandConvertsPositionAndRejectsUnsupportedFieldsBeforeWrites) {
   auto channel = std::make_shared<RecordingChannel>();
   StepperDriver driver(channel, MakeStepperActuator());
@@ -186,7 +232,7 @@ TEST(StepperDriverTest, JointCommandConvertsPositionAndRejectsUnsupportedFieldsB
   command->set_joint_name("stepper_1");
   command->set_position(3.14159265358979323846 / 4.0);
   command->set_frame_id("base");
-  packet.set_timestamp_ns(123);
+  packet.set_timestamp(123.25);
   ASSERT_TRUE(driver.SetAction(packet).ok());
   EXPECT_EQ(channel->last_mode_, robot::board::TargetMode::kPosition);
   EXPECT_NEAR(channel->last_value_, 400.0f, 0.001f);

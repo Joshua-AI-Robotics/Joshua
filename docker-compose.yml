@@ -62,8 +62,6 @@ services:
     environment:
       - ROS_DISTRO=humble
       - DISPLAY=${DISPLAY:-}
-      # Persist per-model inference venvs on the bind-mounted repo (survives --rm)
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     working_dir: /workspace
 
   # Ubuntu 24.04 + ROS2 Jazzy + Python 3.12
@@ -88,7 +86,6 @@ services:
     environment:
       - ROS_DISTRO=jazzy
       - DISPLAY=${DISPLAY:-}
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     working_dir: /workspace
     profiles:
       - u24  # Only build when explicitly requested
@@ -153,6 +150,9 @@ services:
       - bash
       - -lc
       - >-
+        if [ -z "$${CONFIG:-}" ]; then
+        echo "ERROR: CONFIG is required. Set CONFIG=path/to/preset.pbtxt before running this service." >&2;
+        exit 2; fi;
         if [ -z "$${AMENT_PREFIX_PATH:-}" ]; then
         echo "ERROR: ROS 2 environment is missing (AMENT_PREFIX_PATH is empty).
         Rebuild your image first: docker compose build joshua-u22
@@ -160,7 +160,7 @@ services:
         exit 1; fi;
         bazel run --config=u22 --config=x86-base
         --@rules_python//python/config_settings:python_version=3.10
-        //launcher:joshua_main -- $${CONFIG:+--config "$$CONFIG"}
+        //launcher:joshua_main -- --config "$$CONFIG"
     profiles: [tasks]
 
   run-u24:
@@ -173,6 +173,9 @@ services:
       - bash
       - -lc
       - >-
+        if [ -z "$${CONFIG:-}" ]; then
+        echo "ERROR: CONFIG is required. Set CONFIG=path/to/preset.pbtxt before running this service." >&2;
+        exit 2; fi;
         if [ -z "$${AMENT_PREFIX_PATH:-}" ]; then
         echo "ERROR: ROS 2 environment is missing (AMENT_PREFIX_PATH is empty).
         Rebuild your image first: docker compose build joshua-u24
@@ -180,7 +183,7 @@ services:
         exit 1; fi;
         bazel run --config=u24 --config=x86-base
         --@rules_python//python/config_settings:python_version=3.12
-        //launcher:joshua_main -- $${CONFIG:+--config "$$CONFIG"}
+        //launcher:joshua_main -- --config "$$CONFIG"
     profiles: [tasks]
 
   build-u22-x86:
@@ -247,7 +250,6 @@ services:
     environment:
       - ROS_DISTRO=humble
       - DISPLAY=${DISPLAY:-}
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     working_dir: /workspace
     profiles:
       - arm64  # Only build when explicitly requested
@@ -282,7 +284,6 @@ services:
       # Set to "true" to automatically create mock serial ports for development
       # Mock ports allow the application to run without physical serial devices
       - ENABLE_MOCK_SERIAL_PORTS=${ENABLE_MOCK_SERIAL_PORTS:-true}
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     # No entrypoint override: the image entrypoint sources ROS2 and honors
     # ENABLE_MOCK_SERIAL_PORTS.
     working_dir: /workspace
@@ -314,7 +315,6 @@ services:
     environment:
       - ROS_DISTRO=jazzy
       - DISPLAY=${DISPLAY:-}
-      - JOSHUA_ENV_CACHE=/workspace/.cache/joshua/envs
     working_dir: /workspace
     profiles:
       - arm64  # Only build when explicitly requested
@@ -354,21 +354,6 @@ services:
       - --config=arm64-base
       - --@rules_python//python/config_settings:python_version=3.12
     profiles: [tasks]
-
-  joshua-ui:
-    build:
-      context: .
-      dockerfile: ui/Dockerfile
-    container_name: joshua-ui
-    ports:
-      - "3000:80"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    environment:
-      - ZENOH_BRIDGE_URL=${ZENOH_BRIDGE_URL:-http://host.docker.internal:8000}
-    restart: unless-stopped
-    profiles:
-      - production  # Use profile to avoid conflicts with joshua-ui-dev
 
 volumes:
   bazel-cache-u22:

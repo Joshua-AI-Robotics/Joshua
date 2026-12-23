@@ -1,4 +1,4 @@
-# Example of the board-layer config shape (docs/BOARD_LAYER_RFC.md §6.4):
+# Example of the board-layer config shape (robot/board/AGENTS.md):
 # boards are shared, first-class objects; actuators bind to
 # (board_name, channel) instead of embedding comm. Parse-validated by
 # config_preset_validation_test; the runtime path lands with the board
@@ -29,7 +29,7 @@ robot {
       drive: STEP_DIR
       step_dir { max_pulse_rate_hz: 20000 }
     }
-    firmware { min_proto_version: 1 }
+    firmware { min_proto_version: 4 }
   }
   boards {
     name: "arm_bus"
@@ -37,7 +37,10 @@ robot {
     comm {
       comm_type: SERIAL
       transport_type: MESSAGE
-      serial_config { port: "/dev/ttyUSB0" baudrate: 1000000 }
+      serial_config {
+        port: "/dev/ttyUSB0" baudrate: 1000000
+        message_adapter: CALLER_SIZED
+      }
     }
     channels {
       index: 0
