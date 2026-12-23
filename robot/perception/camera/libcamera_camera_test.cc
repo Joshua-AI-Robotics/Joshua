@@ -50,7 +50,18 @@ TEST(LibcameraCameraTest, ComputesFrameDurationInMicroseconds) {
 
 TEST(LibcameraCameraTest, PacksContiguousFrameWithoutStridePadding) {
   const std::vector<uint8_t> src = {
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
   };
   std::string out;
   ASSERT_TRUE(PackBgr8Frame(src.data(), src.size(), 2, 2, 6, &out).ok());
@@ -60,10 +71,36 @@ TEST(LibcameraCameraTest, PacksContiguousFrameWithoutStridePadding) {
 
 TEST(LibcameraCameraTest, PacksStridedRowsAndDropsPadding) {
   const std::vector<uint8_t> src = {
-      1, 2, 3, 4, 5, 6, 0xAA, 0xBB, 7, 8, 9, 10, 11, 12, 0xCC, 0xDD,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      0xAA,
+      0xBB,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      0xCC,
+      0xDD,
   };
   const std::vector<uint8_t> expected = {
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
   };
   std::string out;
   ASSERT_TRUE(PackBgr8Frame(src.data(), src.size(), 2, 2, 8, &out).ok());

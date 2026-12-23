@@ -119,7 +119,8 @@ absl::Status LibcameraCamera::Init() {
   {
     const auto cameras = camera_manager_->cameras();
     if (cameras.empty()) {
-      select_error = absl::UnavailableError(absl::StrCat("No libcamera cameras available for ", id_));
+      select_error =
+          absl::UnavailableError(absl::StrCat("No libcamera cameras available for ", id_));
     } else if (!config_.camera_id().empty()) {
       std::string available_ids;
       for (const auto& cam : cameras) {
@@ -131,14 +132,14 @@ absl::Status LibcameraCamera::Init() {
         }
       }
       if (!camera_) {
-        select_error = absl::UnavailableError(
-            absl::StrCat("Configured libcamera camera_id not found for ",
-                         id_,
-                         ": ",
-                         config_.camera_id(),
-                         " (available: ",
-                         available_ids,
-                         ")"));
+        select_error =
+            absl::UnavailableError(absl::StrCat("Configured libcamera camera_id not found for ",
+                                                id_,
+                                                ": ",
+                                                config_.camera_id(),
+                                                " (available: ",
+                                                available_ids,
+                                                ")"));
       }
     } else if (config_.index() < cameras.size()) {
       camera_ = cameras[config_.index()];
@@ -176,12 +177,11 @@ absl::Status LibcameraCamera::Init() {
         absl::StrCat("Invalid libcamera stream configuration for ", id_)));
   }
   if (stream_cfg.pixelFormat != libcamera::formats::RGB888) {
-    return fail(absl::FailedPreconditionError(
-        absl::StrCat("libcamera device ",
-                     camera_->id(),
-                     " did not negotiate RGB888 (got ",
-                     stream_cfg.pixelFormat.toString(),
-                     ")")));
+    return fail(absl::FailedPreconditionError(absl::StrCat("libcamera device ",
+                                                           camera_->id(),
+                                                           " did not negotiate RGB888 (got ",
+                                                           stream_cfg.pixelFormat.toString(),
+                                                           ")")));
   }
 
   if (int rc = camera_->configure(cam_config.get()); rc != 0) {
@@ -214,8 +214,7 @@ absl::Status LibcameraCamera::Init() {
     const size_t map_length = static_cast<size_t>(plane.offset) + static_cast<size_t>(plane.length);
     void* base = mmap(nullptr, map_length, PROT_READ, MAP_SHARED, plane.fd.get(), 0);
     if (base == MAP_FAILED) {
-      return fail(
-          absl::InternalError(absl::StrCat("mmap failed for libcamera buffer on ", id_)));
+      return fail(absl::InternalError(absl::StrCat("mmap failed for libcamera buffer on ", id_)));
     }
     mapped_buffers_[buffer.get()] = MappedBuffer{
         base,
@@ -257,9 +256,10 @@ absl::Status LibcameraCamera::Init() {
     }
   }
 
-  LOG(INFO) << "libcamera initialized for " << id_ << " (" << camera_->id() << "): "
-            << negotiated_width_ << "x" << negotiated_height_ << " stride=" << negotiated_stride_
-            << " requested_fps=" << config_.fps() << " buffers=" << buffers.size();
+  LOG(INFO) << "libcamera initialized for " << id_ << " (" << camera_->id()
+            << "): " << negotiated_width_ << "x" << negotiated_height_
+            << " stride=" << negotiated_stride_ << " requested_fps=" << config_.fps()
+            << " buffers=" << buffers.size();
   return absl::OkStatus();
 }
 
@@ -271,7 +271,8 @@ void LibcameraCamera::OnRequestComplete(libcamera::Request* request) {
   const auto it = request->buffers().find(stream_);
   if (it != request->buffers().end() && it->second) {
     const auto status = it->second->metadata().status;
-    if (status == libcamera::FrameMetadata::FrameStartup || status == libcamera::FrameMetadata::FrameError) {
+    if (status == libcamera::FrameMetadata::FrameStartup ||
+        status == libcamera::FrameMetadata::FrameError) {
       bool allow_retry = (status == libcamera::FrameMetadata::FrameStartup);
       if (status == libcamera::FrameMetadata::FrameError) {
         std::lock_guard<std::mutex> lock(frame_mutex_);
@@ -347,7 +348,8 @@ absl::StatusOr<PerceptionPacket> LibcameraCamera::GetData() {
   const auto it = request->buffers().find(stream_);
   if (it == request->buffers().end() || !it->second) {
     (void)requeue();
-    return absl::InternalError(absl::StrCat("Completed libcamera request missing buffer for ", id_));
+    return absl::InternalError(
+        absl::StrCat("Completed libcamera request missing buffer for ", id_));
   }
   const libcamera::FrameBuffer* buffer = it->second;
   const auto& metadata = buffer->metadata();

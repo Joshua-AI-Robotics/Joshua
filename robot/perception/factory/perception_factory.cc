@@ -110,7 +110,8 @@ const std::vector<SensorImplementation>& PerceptionFactory::Implementations() {
        [](const SinglePerception&,
           const auto&) -> absl::StatusOr<std::unique_ptr<PerceptionInterface>> {
          return absl::UnimplementedError(
-             "libcamera backend is not enabled in this build (pass --define=enable_libcamera=true)");
+             "libcamera backend is not enabled in this build (pass "
+             "--define=enable_libcamera=true)");
        },
        "libcamera driver requires IMAGE."},
 #endif
