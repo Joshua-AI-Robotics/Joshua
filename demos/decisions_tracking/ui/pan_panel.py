@@ -15,18 +15,21 @@ from google.protobuf.message import DecodeError
 from PIL import Image
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
-from ai.inference.named_action_policy import TrackingThresholds
-from ros2.utils.ros_python_paths import setup_import_paths
-from tools.decisions.pan_command import configured_pan_range, tracking_action
-from tools.decisions.pan_recording import PanRecording
-from tools.decisions.pan_tracking import _rgb, load_tracking_config
-from tools.decisions.ros_pan import camera_qos
-from tools.decisions.sample_validation import (
+from demos.decisions_tracking.hardware.live_pan_tracking import TrackingThresholds
+from demos.decisions_tracking.hardware.pan_command import (
+    configured_pan_range,
+    tracking_action,
+)
+from demos.decisions_tracking.hardware.ros_pan import camera_qos
+from demos.decisions_tracking.pan_tracking import _rgb, load_tracking_config
+from demos.decisions_tracking.sample_validation import (
     local_receipt_clock,
     require_same_clock,
     tracking_topics,
     validate_sample,
 )
+from demos.decisions_tracking.ui.pan_recording import PanRecording
+from ros2.utils.ros_python_paths import setup_import_paths
 
 
 def jpeg(packet):

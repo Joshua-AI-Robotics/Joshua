@@ -27,6 +27,7 @@ initialization, or lifecycle rules. Shared design principles live in
 | Agents, policy execution and model adapters | [ai/AGENTS.md](../ai/AGENTS.md) |
 | Simulators and backend environments | [simulation/AGENTS.md](../simulation/AGENTS.md) |
 | Firmware adapters and portable protocol code | [firmware/AGENTS.md](../firmware/AGENTS.md) |
+| Optional camera-head demo | [demos/decisions_tracking/AGENTS.md](../demos/decisions_tracking/AGENTS.md) |
 | Developer tools and recording | [tools/AGENTS.md](../tools/AGENTS.md) |
 | Standalone Xbox controller input | [tools/teleop/xbox_controller/AGENTS.md](../tools/teleop/xbox_controller/AGENTS.md) |
 | Read-only MCP adapters and observation boundaries | [tools/mcp/AGENTS.md](../tools/mcp/AGENTS.md) |

@@ -141,11 +141,11 @@ use_repo(pip, "joshua_pip_mcp_312")
 pip.parse(
     hub_name = "joshua_pip_video",
     python_version = "3.10",
-    requirements_lock = "//tools/decisions:requirements.lock",
+    requirements_lock = "//:requirements_video.lock",
 )
 pip.parse(
     hub_name = "joshua_pip_video_312",
     python_version = "3.12",
-    requirements_lock = "//tools/decisions:requirements.lock",
+    requirements_lock = "//:requirements_video.lock",
 )
 use_repo(pip, "joshua_pip_video", "joshua_pip_video_312")

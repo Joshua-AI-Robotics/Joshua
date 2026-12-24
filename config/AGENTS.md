@@ -425,14 +425,15 @@ before hardware initialization; existing Float32 presets remain compatible.
 
 ## Tracking endpoints
 
-For a Decisions operator goal with a robot in `MODE_TEST`, the two model
-inputs are camera and encoder packets in that order. The encoder topic must
+For a Decisions operator goal in `MODE_TEST` with a matching STS3215 actuator
+or `sts3215_tick` calibration, the two model inputs are camera and encoder
+packets in that order. The encoder topic must
 resolve to one packet publisher on the same board node, board and channel as
 the named STS3215 actuator. The actuator must hold position on enable and
 accept one `FLOAT32` position command. Older test presets that paired another
 encoder or used velocity or torque topics must correct those bindings.
-The [live demo](../tools/AGENTS.md#live-camera-sampling) checks the running
-ROS graph separately.
+An operator goal for a different actuator does not require STS3215 wiring.
+The application checks the running ROS graph separately.
 
 ## Actuator motion packets
 

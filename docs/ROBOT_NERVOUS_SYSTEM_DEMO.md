@@ -20,7 +20,7 @@ timing, simulator-connection, and evidence requirements used by the demo plans.
 
 - [Camera-head plan](CAMERA_HEAD_DEMO.md): shared head task, A/B hardware,
   controller comparison protocol, and R2S2R training/transfer work.
-- The [Decisions tracking demo](../tools/AGENTS.md#camera-head-demo-presets)
+- The [Decisions tracking demo](../demos/decisions_tracking/AGENTS.md#camera-head-demo-presets)
   documents the hardware and simulation entry points. The historical
   [Decisions API plan](OPENAI_DECISIONS_CAMERA_HEAD_DEMO.md) covers proposed
   microphone input and its acceptance gates.

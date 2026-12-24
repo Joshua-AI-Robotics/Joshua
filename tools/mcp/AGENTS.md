@@ -376,8 +376,8 @@ The [chat router](decisions_chat_router.py) offers the session’s routes to an
 descriptions and goal feedback including the current goal, revision, state
 and outcome. Raw tracking records stay with the skill. The router applies
 the confidence threshold, dispatches the accepted route and returns the
-outcome, reply and per-call usage. [GoalChat](goal_chat.py) derives capabilities
-from the preset and formats status for chat. The shared goal controller owns
+outcome, reply and per-call usage. An application supplies the goal routes, capabilities
+and status presentation for its skill. The shared goal controller owns
 skill startup, retargeting and cancellation.
 
 The transcript belongs
@@ -403,29 +403,8 @@ unavailable status. The inspection entry point is documented under
 
 In a Docker dev shell, run `bazel test //tools/mcp:decisions_request_test`.
 
-### Chat-controlled tracking in a recording
-
-Prepare the server and configure the MCP chat client to launch
-`scripts/joshua_mcp.sh serve-decisions --tracking-bag /absolute/path/to/bag --tracking-preset /absolute/path/to/preset.pbtxt`
-with `OPENAI_API_KEY`. Both arguments are required for recording playback.
-The preset supplies the recording’s topic bindings and encoder calibration.
-See the [tracking replay packet topics](../AGENTS.md#camera-head-tracking-replay).
-Chat advertises the configured camera input, measured joint, policy range
-and action choices to Decisions. A read-only observation turn returns a fresh
-image and aligned encoder measurement to the answer provider. The operator can request an ongoing goal such
-as “Keep the mug on the left of the image”, a single step, a stop, or status.
-Decisions assesses feasibility and can request clarification or decline a task.
-Directional presets offer `center_subject` for centered following and
-`set_goal` for other ongoing tasks. The latter preserves the requested framing
-using the configured steps and hold. Neither route uses local phrase matching.
-An accepted turn carries its full wording and bounded conversation context
-into frame evaluation. Goal changes invalidate pending frame decisions.
-A model-selected stop can interrupt a pending chat turn. Each turn has its
-own sequence. Calling `stop_decision` on the interrupt before the stop takes
-effect cancels only that interrupt, even if the earlier turn has finished.
-Once the stop takes effect its receipt stays completed.
-
-Playback opens the recording and selected preset read-only. Changing a goal
-uses the current playback position. A goal admitted after playback finishes
-restarts the recording. Closing chat reaps the reader. Replay commands stay in
-memory.
+The optional camera-head replay server has a separate build target. With
+the demo present, preparation also builds the replay server for requests
+using `--tracking-bag` and `--tracking-preset`. Ordinary chat and inspection
+remain available in a checkout without demos. See
+`demos/decisions_tracking/AGENTS.md` for the recording workflow.

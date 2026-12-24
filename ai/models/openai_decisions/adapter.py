@@ -135,7 +135,7 @@ async def _predict(settings, api, request, question):
             api,
             model=settings.model,
             name=question.id,
-            instructions=question_instructions(question),
+            instructions=question_instructions(question, request),
             choices=choices,
             content=body,
         )

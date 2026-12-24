@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 
 from ai.inference.manifest import repo_root
-from tools.decisions.bag import bag_trace
-from tools.decisions.pan_tracking import load_tracking_config
-from tools.decisions.tracking_replay import run_demo
+from demos.decisions_tracking.pan_tracking import load_tracking_config
+from demos.decisions_tracking.replay.bag import bag_trace
+from demos.decisions_tracking.replay.tracking_replay import run_demo
 
 
 def main():
@@ -18,7 +18,9 @@ def main():
     )
     source = parser.add_mutually_exclusive_group()
     source.add_argument(
-        "--trace", type=Path, default=root / "tools/decisions/tracking_trace.json"
+        "--trace",
+        type=Path,
+        default=root / "demos/decisions_tracking/replay/tracking_trace.json",
     )
     source.add_argument(
         "--bag",
@@ -40,7 +42,7 @@ def main():
         parser.error("--bag requires --live-decisions to classify the recorded frames")
     config = load_tracking_config(
         args.preset
-        or root / "config/config_preset/example/decisions_tracking_simulation.pbtxt"
+        or root / "demos/decisions_tracking/config/decisions_tracking_simulation.pbtxt"
     )
 
     async def replay():

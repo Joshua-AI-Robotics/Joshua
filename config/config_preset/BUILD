@@ -1,16 +1,3 @@
-exports_files(
-    ["example/decisions_tracking_simulation.pbtxt"],
-    visibility = [
-        "//tools/decisions:__pkg__",
-        "//tools/mcp:__pkg__",
-    ],
-)
-
-exports_files(
-    ["example/decisions_tracking_hardware.pbtxt"],
-    visibility = ["//tools/decisions:__pkg__"],
-)
-
 filegroup(
     name = "config_presets",
     srcs = glob(["**/*.pbtxt"]),

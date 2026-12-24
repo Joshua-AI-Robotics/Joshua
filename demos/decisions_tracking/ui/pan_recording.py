@@ -11,7 +11,7 @@ from fractions import Fraction
 import av
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from tools.decisions.pan_tracking import _reference, _rgb
+from demos.decisions_tracking.pan_tracking import _reference, _rgb
 
 
 def decision_text(row):

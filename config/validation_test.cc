@@ -254,6 +254,26 @@ TEST(ValidationTest, ValidatesOperatorGoalActions) {
       )pb",
       policy));
   ASSERT_TRUE(ValidateConfig(config).ok());
+  Config test_config;
+  test_config.mutable_general()->set_operation_mode(General::MODE_TEST);
+  test_config.mutable_robot();
+  auto* model = test_config.mutable_ai()->mutable_models()->add_single_models();
+  model->set_model_type(ai::models::OPENAI_DECISIONS);
+  auto* settings = model->mutable_openai_decisions_config();
+  settings->set_model("gpt-6-luna");
+  settings->set_min_confidence(0.5);
+  settings->set_deadline_ms(100);
+  settings->set_max_receipt_age_ms(100);
+  settings->set_max_attempts(1);
+  *settings->mutable_policy() = *policy;
+  EXPECT_TRUE(ValidateConfig(test_config).ok());
+  auto* calibration =
+      settings->mutable_policy()->mutable_questions(0)->mutable_tracking()->mutable_calibration();
+  calibration->set_zero(0);
+  calibration->set_radians_per_unit(0.01);
+  calibration->set_native_unit("sts3215_tick");
+  EXPECT_FALSE(ValidateConfig(test_config).ok());
+
   auto invalid = [&](auto change) {
     Config candidate = config;
     change(*candidate.mutable_ai()->mutable_action_policy()->mutable_named());

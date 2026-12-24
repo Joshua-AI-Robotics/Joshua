@@ -31,20 +31,24 @@ from ai.inference.named_action_policy import (
 from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
-from ros2.utils.ros_python_paths import setup_import_paths
-from tools.decisions.hardware_demo import (
+from demos.decisions_tracking.hardware.hardware_demo import (
     bind_thresholds,
     local_receipt_clock,
     pan_endpoint,
     progress_output,
     run_hardware,
 )
-from tools.decisions.live_pan_tracking import LivePanBridge
-from tools.decisions.pan_command import verified_pan_tick
-from tools.decisions.pan_panel import panel
-from tools.decisions.pan_recording import PanRecording, decision_text
-from tools.decisions.ros_pan import RosPanMotor, pan_inputs, subscribe_pan_inputs
-from tools.decisions.sts_bus_fixture import SimulatedSts
+from demos.decisions_tracking.hardware.live_pan_tracking import LivePanBridge
+from demos.decisions_tracking.hardware.pan_command import verified_pan_tick
+from demos.decisions_tracking.hardware.ros_pan import (
+    RosPanMotor,
+    pan_inputs,
+    subscribe_pan_inputs,
+)
+from demos.decisions_tracking.tests.sts_bus_fixture import SimulatedSts
+from demos.decisions_tracking.ui.pan_panel import panel
+from demos.decisions_tracking.ui.pan_recording import PanRecording, decision_text
+from ros2.utils.ros_python_paths import setup_import_paths
 
 
 class RecordingTest(unittest.IsolatedAsyncioTestCase):
@@ -60,7 +64,7 @@ class RecordingTest(unittest.IsolatedAsyncioTestCase):
             release.wait(3)
             return len(data)
 
-        with patch("tools.decisions.hardware_demo.os") as output:
+        with patch("demos.decisions_tracking.hardware.hardware_demo.os") as output:
             output.write.side_effect = blocked
             try:
                 with progress_output(2) as progress:
@@ -155,7 +159,7 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
         self.config = text_format.Parse(
             (
                 self.root
-                / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
+                / "demos/decisions_tracking/config/decisions_tracking_hardware.pbtxt"
             ).read_text(),
             Config(),
         )
@@ -182,7 +186,9 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
             executable = "ros2/board_pubsub"
         else:
             bus_config = text_format.Parse(
-                (self.root / "tools/decisions/testdata/pan_bus.pbtxt").read_text(),
+                (
+                    self.root / "demos/decisions_tracking/tests/testdata/pan_bus.pbtxt"
+                ).read_text(),
                 Config(),
             )
             executable = "ros2/actuator_subscriber"
@@ -484,7 +490,9 @@ class HardwareDemoTest(PanBusFixture):
         before = tuple(host.subscriptions)
         stop = asyncio.Event()
         stop.set()
-        with patch("tools.decisions.hardware_demo.RosPanMotor") as motor, patch.object(
+        with patch(
+            "demos.decisions_tracking.hardware.hardware_demo.RosPanMotor"
+        ) as motor, patch.object(
             host, "create_subscription", wraps=host.create_subscription
         ) as subscribe:
             with self.assertRaisesRegex(ValueError, "already owns"):
@@ -502,7 +510,9 @@ class HardwareDemoTest(PanBusFixture):
         runs = []
 
         async def run(seconds, stop, recording):
-            with patch("tools.decisions.pan_tracking.create_adapter") as local_adapter:
+            with patch(
+                "demos.decisions_tracking.pan_tracking.create_adapter"
+            ) as local_adapter:
                 runs.append(
                     await run_hardware(
                         None,
@@ -852,10 +862,10 @@ class HardwareDemoTest(PanBusFixture):
 
     def test_hardware_demo_requires_opt_in_and_hold(self):
         command = [
-            self.root / "tools/decisions/hardware_demo",
+            self.root / "demos/decisions_tracking/hardware_demo",
             "--config",
             self.root
-            / "config/config_preset/example/decisions_tracking_simulation.pbtxt",
+            / "demos/decisions_tracking/config/decisions_tracking_simulation.pbtxt",
             "--board-node",
             "/board",
             "--goal",
@@ -966,7 +976,7 @@ class HardwareDemoTest(PanBusFixture):
         sample = self.demo_samples()
         before = self.node_bindings()
         with patch(
-            "tools.decisions.hardware_demo.local_receipt_clock",
+            "demos.decisions_tracking.hardware.hardware_demo.local_receipt_clock",
             return_value="other-boot",
         ):
             with self.assertRaisesRegex(ValueError, "clock"):

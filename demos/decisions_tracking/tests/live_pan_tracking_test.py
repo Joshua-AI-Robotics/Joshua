@@ -16,8 +16,12 @@ from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ai.inference.manifest import repo_root
 from config.proto.config_pb2 import Config
-from tools.decisions.live_pan_tracking import LivePanBridge, LivePanTracking
-from tools.decisions.tracking_replay import ReplayClock
+from demos.decisions_tracking.hardware.live_pan_tracking import (
+    LivePanBridge,
+    LivePanTracking,
+)
+from demos.decisions_tracking.pan_tracking import load_tracking_config
+from demos.decisions_tracking.replay.tracking_replay import ReplayClock
 
 
 class LivePanTest(unittest.IsolatedAsyncioTestCase):
@@ -25,19 +29,26 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         root = repo_root()
         self.config = text_format.Parse(
             (
-                root / "config/config_preset/example/decisions_tracking_hardware.pbtxt"
+                root
+                / "demos/decisions_tracking/config/decisions_tracking_hardware.pbtxt"
             ).read_text(),
             Config(),
         )
         self.trace = json.loads(
-            (root / "tools/decisions/tracking_trace.json").read_text()
+            (root / "demos/decisions_tracking/replay/tracking_trace.json").read_text()
         )
+
+    def test_both_presets_pass_shared_validation(self):
+        presets = repo_root() / "demos/decisions_tracking/config"
+        for mode in ("hardware", "simulation"):
+            with self.subTest(mode=mode):
+                load_tracking_config(presets / f"decisions_tracking_{mode}.pbtxt")
 
     def test_hardware_matches_simulation_except_device_settings(self):
         simulation = text_format.Parse(
             (
                 repo_root()
-                / "config/config_preset/example/decisions_tracking_simulation.pbtxt"
+                / "demos/decisions_tracking/config/decisions_tracking_simulation.pbtxt"
             ).read_text(),
             Config(),
         )

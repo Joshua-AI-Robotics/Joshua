@@ -20,13 +20,17 @@ from ai.inference.named_action_policy import (
     RequestId,
     Rgb8,
     SampleId,
-    bind_question,
 )
 from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 from ai.inference.runtime import ChoicePolicyAdapter, PolicyRuntime
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
-from tools.decisions.sample_validation import require_position_unit
+from demos.decisions_tracking.pan_policy import (
+    bind_pan_question,
+    pan_choices,
+    pan_instructions,
+)
+from demos.decisions_tracking.sample_validation import require_position_unit
 
 
 def _rgb(image):
@@ -125,7 +129,7 @@ class PanTracking:
         self.awaiting_feedback = []
 
     @asynccontextmanager
-    async def open_policy(self, client, *, schedule_at=None):
+    async def open_policy(self, client, *, schedule_at=None, configure=None):
         sources = {self.input_name: (self.trace["camera_source"], 0)}
         if self.operator_goal:
             sources["goal"] = ("operator", 0)
@@ -138,6 +142,8 @@ class PanTracking:
             latest_feedback=self.completion_feedback,
             clock=self.now,
             schedule_at=schedule_at,
+            directional_choices=pan_choices,
+            configure=configure,
         ) as session:
             self.generation = session.start(
                 trigger=self.input_name,
@@ -349,13 +355,18 @@ class PanTracking:
             samples,
             measured,
             action_range_rad=self.action_range_rad,
+            instructions=(
+                pan_instructions(self.directional) if self.operator_goal else None
+            ),
             tracking_focal_widths=self.focal_widths if self.directional else None,
         )
         rejection = session.submit(request)
         if (
             needs_origin
             and rejection is None
-            and not isinstance(bind_question(self.settings.policy, request), NoCommand)
+            and not isinstance(
+                bind_pan_question(self.settings.policy, request), NoCommand
+            )
         ):
             self.goal_origin_rad = measured.value
         return request

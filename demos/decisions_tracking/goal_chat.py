@@ -13,8 +13,23 @@ class GoalChat(GoalController):
         if not question.HasField("operator_goal"):
             raise ValueError("Chat requires an operator goal policy")
         capabilities = goal_capabilities(policy, question, action_range_rad)
+        self.action_routes = dict(
+            set_goal=(
+                "Start or change continuous tracking, monitoring, framing, "
+                "or another ongoing task."
+            ),
+            act_once="Perform one deliberate movement of the head.",
+        )
         if question.operator_goal.directional_tracking:
             capabilities["center_subject"] = True
+            self.action_routes["center_subject"] = (
+                "Follow or track a subject and keep it centered horizontally. "
+                "Use for ordinary following unless another framing is requested."
+            )
+            self.action_routes["set_goal"] = (
+                "Maintain off-center framing, monitor without centering, "
+                "or perform another ongoing task that does not center a subject."
+            )
         super().__init__(open_tracking, capabilities)
         settings = model.openai_decisions_config
         self.model = settings.model
@@ -22,6 +37,16 @@ class GoalChat(GoalController):
             settings.min_route_confidence
             if settings.HasField("min_route_confidence")
             else None
+        )
+
+    def unsupported(self):
+        caps = self.capabilities
+        steps = ", ".join(
+            name for name, action in caps["actions"].items() if "step_rad" in action
+        )
+        return (
+            "I can read the camera and joint position and use these bounded "
+            f"movements: {steps}. This setup cannot carry out that request."
         )
 
     def status(self, report):

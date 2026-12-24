@@ -16,10 +16,10 @@ from openai import AsyncOpenAI
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from config.proto.config_pb2 import Config
+from demos.decisions_tracking.pan_tracking import PanTracking
+from demos.decisions_tracking.replay.bag import bag_trace
+from demos.decisions_tracking.replay.tracking_replay import TrackingReplay, run_demo
 from ros2.utils.ros_python_paths import setup_import_paths
-from tools.decisions.bag import bag_trace
-from tools.decisions.pan_tracking import PanTracking
-from tools.decisions.tracking_replay import TrackingReplay, run_demo
 
 ZONES = (
     "far_left",
@@ -41,7 +41,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         config = text_format.Parse(
             (
                 self.root
-                / "config/config_preset/example/decisions_tracking_simulation.pbtxt"
+                / "demos/decisions_tracking/config/decisions_tracking_simulation.pbtxt"
             ).read_text(),
             Config(),
         )
@@ -54,7 +54,9 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             tracking.horizontal_focal_length_widths = 1.0
             tracking.max_displacement_rad = 0.03
         trace = json.loads(
-            (self.root / "tools/decisions/tracking_trace.json").read_text()
+            (
+                self.root / "demos/decisions_tracking/replay/tracking_trace.json"
+            ).read_text()
         )
         return config, trace
 
@@ -271,7 +273,8 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                     ),
                 )
                 with patch(
-                    "tools.decisions.tracking_replay.AsyncOpenAI", return_value=client
+                    "demos.decisions_tracking.replay.tracking_replay.AsyncOpenAI",
+                    return_value=client,
                 ):
                     (row,) = await asyncio.wait_for(
                         run_demo(config, trace, True, goal), 5
@@ -392,13 +395,15 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         config, _ = self.inputs()
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            helper = root / "tools/decisions/bag_reader"
+            helper = root / "demos/decisions_tracking/bag_reader"
             helper.parent.mkdir(parents=True)
             helper.write_text('#!/bin/sh\ncat "$1"\n')
             helper.chmod(0o755)
             partial = root / "partial"
             partial.write_bytes(struct.pack("!cI", b"H", 50) + b"{")
-            with patch("tools.decisions.bag.repo_root", return_value=root):
+            with patch(
+                "demos.decisions_tracking.replay.bag.repo_root", return_value=root
+            ):
                 with self.assertRaisesRegex(
                     ValueError, "Incomplete bag reader payload"
                 ):
@@ -594,7 +599,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         config, _ = self.inputs()
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            helper = root / "tools/decisions/bag_reader"
+            helper = root / "demos/decisions_tracking/bag_reader"
             helper.parent.mkdir(parents=True)
             pidfile = root / "pid"
             helper.write_text("#!/bin/sh\n" 'echo "$$" > "$1"\n' "exec sleep 60\n")
@@ -604,7 +609,9 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 async with bag_trace(config, pidfile):
                     self.fail("Blocked reader unexpectedly returned a trace")
 
-            with patch("tools.decisions.bag.repo_root", return_value=root):
+            with patch(
+                "demos.decisions_tracking.replay.bag.repo_root", return_value=root
+            ):
                 task = asyncio.create_task(read())
                 try:
 
@@ -644,7 +651,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
     def test_bag_requires_the_recording_preset(self):
         result = subprocess.run(
             [
-                self.root / "tools/decisions/head_replay",
+                self.root / "demos/decisions_tracking/head_replay",
                 "--bag",
                 "recording",
                 "--live-decisions",
@@ -656,7 +663,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("--bag requires --preset", result.stderr)
 
     def test_camera_preset_through_sdk_and_local_policy(self):
-        tool = self.root / "tools/decisions/head_replay"
+        tool = self.root / "demos/decisions_tracking/head_replay"
         rows = [
             json.loads(line)
             for line in subprocess.check_output([tool], text=True).splitlines()

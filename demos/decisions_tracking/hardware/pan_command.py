@@ -5,11 +5,11 @@ from robot.action.proto.action_pb2 import MOTOR_STS3215
 from ai.inference.named_action_policy import (
     ChoiceAnswer,
     NoCommand,
-    bind_question,
     map_answer,
     sample_ids,
 )
 from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
+from demos.decisions_tracking.pan_policy import bind_pan_question
 
 
 def tracking_action(config, joint_name):
@@ -53,7 +53,7 @@ def verified_pan_tick(
         or isinstance(result.outcome, NoCommand)
     ):
         return None
-    question = bind_question(settings.policy, request)
+    question = bind_pan_question(settings.policy, request)
     if isinstance(question, NoCommand) or not question.HasField("operator_goal"):
         return None
     expected = map_answer(

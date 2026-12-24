@@ -19,20 +19,20 @@ from aiohttp import web
 from openai import AsyncOpenAI
 
 from config.proto.config_pb2 import General
-from ros2.proto import ros2_data_type_pb2
-from ros2.utils.ros_python_paths import setup_import_paths
-from tools.decisions.live_pan_tracking import LivePanBridge
-from tools.decisions.pan_command import tracking_action
-from tools.decisions.pan_panel import panel
-from tools.decisions.pan_tracking import load_tracking_config
-from tools.decisions.ros_pan import RosPanMotor, pan_inputs
-from tools.decisions.sample_validation import (
+from demos.decisions_tracking.goal_chat import GoalChat
+from demos.decisions_tracking.hardware.live_pan_tracking import LivePanBridge
+from demos.decisions_tracking.hardware.pan_command import tracking_action
+from demos.decisions_tracking.hardware.ros_pan import RosPanMotor, pan_inputs
+from demos.decisions_tracking.pan_tracking import load_tracking_config
+from demos.decisions_tracking.sample_validation import (
     local_receipt_clock,
     require_same_clock,
     validate_sample,
 )
+from demos.decisions_tracking.ui.pan_panel import panel
+from ros2.proto import ros2_data_type_pb2
+from ros2.utils.ros_python_paths import setup_import_paths
 from tools.mcp.decisions_chat_router import DecisionsRequests
-from tools.mcp.goal_chat import GoalChat
 
 
 def pan_endpoint(config, board_node):

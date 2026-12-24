@@ -11,34 +11,6 @@ from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 
 
 @dataclass(frozen=True)
-class TrackingThresholds:
-    min_confidence: float
-    max_displacement_rad: float
-
-    def __post_init__(self):
-        if type(self.min_confidence) is not float or not 0 <= self.min_confidence <= 1:
-            raise ValueError("min_confidence must be a double in [0, 1]")
-        if (
-            type(self.max_displacement_rad) is not float
-            or not math.isfinite(self.max_displacement_rad)
-            or self.max_displacement_rad < 0
-        ):
-            raise ValueError("max_displacement_rad must be a finite nonnegative double")
-
-    @classmethod
-    def from_settings(cls, settings):
-        (question,) = settings.policy.questions
-        if not question.tracking.HasField("max_displacement_rad"):
-            raise ValueError("Live tuning requires a configured displacement limit")
-        return cls(settings.min_confidence, question.tracking.max_displacement_rad)
-
-    def apply_to(self, settings):
-        (question,) = settings.policy.questions
-        settings.min_confidence = self.min_confidence
-        question.tracking.max_displacement_rad = self.max_displacement_rad
-
-
-@dataclass(frozen=True)
 class RequestId:
     run: str
     config: str
@@ -95,6 +67,7 @@ class PolicyRequest:
     action_range_rad: tuple[float, float] | None = None
     measured_targets: tuple[MeasuredTarget, ...] = ()
     tracking_focal_widths: float | None = None
+    instructions: str | None = None
 
     @property
     def directional(self) -> bool:
@@ -236,21 +209,11 @@ def goal_capabilities(policy, question, action_range_rad=None, measured_rad=None
     }
 
 
-def question_instructions(question):
+def question_instructions(question, request=None):
     if question.HasField("operator_goal"):
-        if question.operator_goal.directional_tracking:
-            return (
-                "Locate the subject specified by the operator in this image. "
-                "Choose the horizontal zone containing the center of its main body, "
-                "excluding handles. Measure x from 0% at the left edge to 100% at "
-                "the right edge. Hold if centered, missing, clipped or ambiguous. "
-                "Keep tracking active when the subject disappears."
-            )
         return (
-            "For centering, align the requested subject's main body centerline "
-            "with the frame center. Hold when missing or ambiguous. For other "
-            "goals, select the action that best fulfills the instruction."
-        )
+            request.instructions if request is not None else None
+        ) or "Select the action that best fulfills the operator's instruction."
     return question.prompt
 
 
@@ -264,10 +227,11 @@ def _valid_target(target, lower, upper):
     )
 
 
-def _direction_question(question, request, lower, upper):
+def _direction_question(question, request, lower, upper, directional_choices):
     focal = request.tracking_focal_widths
     if (
-        not question.operator_goal.directional_tracking
+        directional_choices is None
+        or not question.operator_goal.directional_tracking
         or not question.HasField("tracking")
         or request.measured_targets
         or type(focal) not in (int, float)
@@ -283,40 +247,22 @@ def _direction_question(question, request, lower, upper):
     bound = NamedActionPolicy.Question()
     bound.CopyFrom(question)
     bound.ClearField("choices")
-    for label, start, end, center in (
-        ("far_left", 0, 32, 25),
-        ("pan_left", 32, 43, 39),
-        ("near_left", 43, 48, 46),
-        ("near_right", 52, 57, 54),
-        ("pan_right", 57, 68, 61),
-        ("far_right", 68, 100, 75),
-    ):
-        choice = bound.choices.add(
-            label=label,
-            description=f"Subject center at x between {start}% and {end}%.",
-        )
-        offset = math.atan((center - 50) / (100 * focal))
-        target = min(upper, max(lower, origin + offset))
-        if target == origin:
-            choice.no_command.SetInParent()
-        else:
-            choice.position = target
-    bound.choices.add(
-        label="hold",
-        description="Center at x from 48% to 52%, missing, clipped or ambiguous.",
-    ).no_command.SetInParent()
-    bound.choices.add(
-        label="stop",
-        description=(
-            "End the goal if the operator requests a stop or a one-time task "
-            "is complete."
-        ),
-    ).no_command.goal_effect = NamedActionPolicy.NoCommand.COMPLETE_GOAL
+    bound.choices.extend(directional_choices(origin, focal, lower, upper))
+    labels = {choice.label for choice in bound.choices}
+    if not 2 <= len(labels) == len(bound.choices) <= 255:
+        return NoCommand.INVALID_EVIDENCE
+    for choice in bound.choices:
+        if not choice.label.strip():
+            return NoCommand.INVALID_EVIDENCE
+        if not choice.HasField("no_command") and (
+            not choice.HasField("position") or not lower <= choice.position <= upper
+        ):
+            return NoCommand.INVALID_EVIDENCE
     return bound
 
 
 def bind_question(
-    policy: NamedActionPolicy, request: PolicyRequest
+    policy: NamedActionPolicy, request: PolicyRequest, *, directional_choices=None
 ) -> NamedActionPolicy.Question | NoCommand:
     if (
         type(request.version) is not int
@@ -368,7 +314,7 @@ def bind_question(
         if max(stamps) - min(stamps) > question.tracking.max_sample_skew_ms * 1_000_000:
             return NoCommand.MISALIGNED
     if request.directional:
-        return _direction_question(question, request, lower, upper)
+        return _direction_question(question, request, lower, upper, directional_choices)
     if question.operator_goal.directional_tracking:
         fixed = NamedActionPolicy.Question()
         fixed.CopyFrom(question)

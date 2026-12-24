@@ -119,7 +119,7 @@ ROS 2 policy execution
 
 The [registry](models/registry.py) imports the entrypoint from the selected
 model’s manifest. The ROS 2 entry point runs numeric adapters such as
-RandomNoise. The live camera demo starts the same host with explicit packet
+RandomNoise. Skills can use the same host with explicit packet
 bindings for named actions. Simulation and replay use the same
 [runtime contract](inference/AGENTS.md) directly without a ROS node.
 

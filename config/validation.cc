@@ -594,26 +594,34 @@ absl::Status ValidateNamedActionPolicy(const ai::inference::NamedActionPolicy& p
   return absl::OkStatus();
 }
 
-absl::Status ValidateTrackingEndpoints(const Robot& robot,
-                                       const ai::models::SingleModel& model,
-                                       const std::string& joint) {
+absl::Status ValidateStsTrackingEndpoints(
+    const Robot& robot,
+    const ai::models::SingleModel& model,
+    const ai::inference::NamedActionPolicy::Question& question) {
+  const auto& joint = question.joint_name();
+  const robot::action::SingleAction* action_binding = nullptr;
+  for (const auto& action : robot.actions().single_actions()) {
+    if (!action.has_actuator() || action.actuator().actuator_name() != joint) continue;
+    if (action_binding) return absl::InvalidArgumentError("Ambiguous tracking actuator: " + joint);
+    action_binding = &action;
+  }
+  const bool sts_units = question.tracking().calibration().native_unit() == "sts3215_tick";
+  const bool sts_actuator =
+      action_binding && action_binding->actuator().motor_type() == robot::action::MOTOR_STS3215;
+  if (!sts_units && !sts_actuator) return absl::OkStatus();
+  if (!sts_actuator)
+    return absl::InvalidArgumentError("Tracking requires a matching STS3215 actuator: " + joint);
   const auto& inputs = model.node().subscriptions();
   if (inputs.size() != 2 || inputs[0].topic().empty() || inputs[1].topic().empty() ||
       inputs[0].ros2_data_type() != ros2::data_type::UINT8_MULTI_ARRAY ||
       inputs[1].ros2_data_type() != ros2::data_type::UINT8_MULTI_ARRAY)
     return absl::InvalidArgumentError("Tracking requires camera and encoder packet inputs");
-  const robot::action::SingleAction* pan = nullptr;
-  for (const auto& action : robot.actions().single_actions()) {
-    if (!action.has_actuator() || action.actuator().actuator_name() != joint) continue;
-    if (pan) return absl::InvalidArgumentError("Ambiguous tracking actuator: " + joint);
-    pan = &action;
-  }
-  if (!pan || pan->node().node_type() != ros2::node::BOARD_PUBSUB ||
-      !pan->actuator().sts3215_config().hold_position_on_enable() ||
-      pan->node().subscriptions_size() != 1)
+  if (action_binding->node().node_type() != ros2::node::BOARD_PUBSUB ||
+      !action_binding->actuator().sts3215_config().hold_position_on_enable() ||
+      action_binding->node().subscriptions_size() != 1)
     return absl::InvalidArgumentError("Tracking requires a board actuator with position hold: " +
                                       joint);
-  const auto& command = pan->node().subscriptions(0);
+  const auto& command = action_binding->node().subscriptions(0);
   ABSL_ASSIGN_OR_RETURN(auto field, ros2_utils::ParseActionTypeFromTopic(command.topic()));
   if (field != "position" || command.ros2_data_type() != ros2::data_type::FLOAT32)
     return absl::InvalidArgumentError("Tracking requires a FLOAT32 position command: " + joint);
@@ -631,9 +639,9 @@ absl::Status ValidateTrackingEndpoints(const Robot& robot,
       const auto& encoder = sensor.sts3215_encoder_config();
       if (!output.observation_packet() || !sensor.has_sts3215_encoder_config() ||
           sensor.node().node_type() != ros2::node::BOARD_PUBSUB ||
-          sensor.node().id() != pan->node().id() ||
-          encoder.board_name() != pan->actuator().board_name() ||
-          encoder.channel() != pan->actuator().channel())
+          sensor.node().id() != action_binding->node().id() ||
+          encoder.board_name() != action_binding->actuator().board_name() ||
+          encoder.channel() != action_binding->actuator().channel())
         return absl::InvalidArgumentError(
             "Tracking encoder must share the actuator board and channel: " + feedback);
       ++matches;
@@ -689,8 +697,7 @@ absl::Status ValidateConfig(const config::Config& config) {
     for (const auto& question : settings.policy().questions()) {
       if (question.has_operator_goal() && config.has_robot() &&
           config.general().operation_mode() == General::MODE_TEST)
-        ABSL_RETURN_IF_ERROR(
-            ValidateTrackingEndpoints(config.robot(), model, question.joint_name()));
+        ABSL_RETURN_IF_ERROR(ValidateStsTrackingEndpoints(config.robot(), model, question));
       if (question.choices_size() < 2 || question.choices_size() > 255)
         return absl::InvalidArgumentError("An OpenAI Decisions question requires 2..255 choices");
       static const RE2 non_whitespace(R"([^\p{Z}\x09-\x0D\x1C-\x1F\x{85}])");

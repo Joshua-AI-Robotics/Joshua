@@ -5,7 +5,7 @@ general {
 }
 simulation {
   backend: SIM_BACKEND_MUJOCO
-  model_path: "simulation/models/tracking_head/scene.xml"
+  model_path: "demos/decisions_tracking/simulation/scene.xml"
   mode: MODE_OFFSCREEN
   offscreen { camera_name: "head" width: 480 height: 320 num_steps: 1 }
 }

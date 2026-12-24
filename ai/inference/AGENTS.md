@@ -183,14 +183,12 @@ the skill may end or pause a goal.
 requires unchanged feedback. Only `MODE_SIMULATION` without a `robot` block
 may omit the field to accept any displacement during inference.
 
-For a running named policy with one tracking question and a configured
-displacement limit, call `PolicyRuntime.set_tracking_thresholds` on its
-session event loop with a `TrackingThresholds` value. A changed pair cancels
-outstanding requests before updating the session's private settings.
-The Decisions predictor reads the confidence threshold at request start.
-The caller owns any already dispatched command and must invalidate queued
-commands and use the same thresholds for its final feedback check. Closing
-the session discards its overrides.
+A trusted application can supply a synchronous `configure` callback when
+opening a session. It runs before each evaluation on the session loop and
+receives separate session-local copies of the policy and predictor settings.
+Use it only for validated runtime limits. Keep joint definitions, source
+bindings, choices and deadlines fixed. Cancel pending requests before changing
+limits. The application owns commands that have already reached the sink.
 
 Recorded playback drives elapsed deadlines on the recorded host's
 steady-clock timeline. Real-time playback uses local monotonic elapsed time
@@ -210,20 +208,14 @@ When `operator_goal.allow_measured_targets` is enabled, the observation
 producer may add named absolute positions to one `PolicyRequest`. The policy
 binds these choices to that frame, rejects duplicates and invalid ranges,
 and preserves the sampled absolute target when newer feedback arrives.
-The alternative `operator_goal.directional_tracking` lets a calibrated camera
-session supply `tracking_focal_widths` for a centered tracking goal. A configured
-focal length must match the request. A simulator can supply its own geometry
-when the preset omits the value. The model selects
-a horizontal image zone, hold or stop. The central 48–52% calls for hold.
-On either side, near, middle and far zones aim 4%, 11% and 25% of the
-image width from center respectively. The policy adds the arctangent of the
-signed offset divided by the focal length in image widths to the sampled
-angle, then clips to joint and operational travel. A blocked direction
-maps to no motion. New feedback at or past an endpoint suppresses the
-correction. Directional requests reject injected measured targets.
-Other framing goals, single-step requests and uncalibrated scripted replay keep
-the preset's configured choices. The two modes are mutually exclusive and
-both default to off. Custom questions continue to use their configured prompt.
+For `operator_goal.directional_tracking`, the application supplies the
+directional choices when opening the session. Bind direct evaluations with
+the same `directional_choices` function. A directional request without this
+binding is rejected. The policy checks focal length, sample alignment, joint
+limits, displacement and target crossing. A request cannot inject measured
+targets into this mode. Other operator goals keep their configured choices.
+A skill may specify instructions for the provider separately from operator
+text. Custom questions continue to use their configured prompt.
 
 The previous target-location question and its field number 7 are retired.
 Migrate tracking presets to `operator_goal` (field 8), full goal evidence,

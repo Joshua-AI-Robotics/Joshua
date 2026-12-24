@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import ExitStack
 
-from tools.decisions.sample_validation import tracking_topics
+from demos.decisions_tracking.sample_validation import tracking_topics
 
 
 class RosPanMotor:

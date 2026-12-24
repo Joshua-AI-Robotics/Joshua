@@ -2,6 +2,7 @@ exports_files([
     "VERSION",
     "requirements.lock",
     "requirements_3.12.lock",
+    "requirements_video.lock",
 ])
 
 platform(

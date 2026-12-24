@@ -249,27 +249,11 @@ class DecisionsRequests:
             del routes["status"]
         if self.goals is not None:
             routes.update(
-                observe=(
-                    "Questions about what the camera currently sees or the joint "
-                    "currently measures."
-                ),
-                set_goal=(
-                    "Start or change continuous tracking, monitoring, framing, "
-                    "or another ongoing task."
-                ),
-                act_once="Perform one deliberate movement of the head.",
+                observe="Questions about the current observation or measured state.",
+                **self.goals.action_routes,
                 stop_goal="Stop, cancel, end or suspend the active goal.",
                 goal_status="Report progress or the latest outcome of a goal.",
             )
-            if self.goals.capabilities.get("center_subject"):
-                routes["center_subject"] = (
-                    "Follow or track a subject and keep it centered horizontally. "
-                    "Use for ordinary following unless another framing is requested."
-                )
-                routes["set_goal"] = (
-                    "Maintain off-center framing, monitor without centering, "
-                    "or perform another ongoing task that does not center a subject."
-                )
         request = AgentRequest(
             report["turn_id"],
             text,
@@ -329,18 +313,9 @@ class DecisionsRequests:
             return "Please clarify your goal or identify the object you mean."
         if route == "unsupported":
             if self.goals is not None:
-                caps = self.goals.capabilities
-                steps = ", ".join(
-                    name
-                    for name, action in caps["actions"].items()
-                    if "step_rad" in action
-                )
-                return (
-                    "I can read the camera and joint position and use these bounded "
-                    f"movements: {steps}. This setup cannot carry out that request."
-                )
+                return self.goals.unsupported()
             return "That capability is unavailable in this Joshua session."
-        if route in {"set_goal", "center_subject", "act_once"}:
+        if self.goals is not None and route in self.goals.action_routes:
             if generation != self.goals.stop_generation:
                 report["outcome"] = "cancelled"
                 return "The request was cancelled."
@@ -354,7 +329,7 @@ class DecisionsRequests:
                 self.api,
                 admissible,
                 single_step=route == "act_once",
-                capability=route if route == "center_subject" else None,
+                capability=None if route in {"set_goal", "act_once"} else route,
                 context=context,
             )
         if route == "status":

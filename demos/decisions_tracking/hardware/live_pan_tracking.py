@@ -1,17 +1,49 @@
 import asyncio
 import copy
+import math
 from collections import deque
 from contextlib import asynccontextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 
-from ai.inference.named_action_policy import NoCommand, TrackingThresholds
-from tools.decisions.pan_command import (
+from ai.inference.named_action_policy import NoCommand
+from demos.decisions_tracking.hardware.pan_command import (
     configured_pan_range,
     tracking_action,
     verified_pan_tick,
 )
-from tools.decisions.pan_tracking import PanTracking
-from tools.decisions.sample_validation import require_same_clock, validate_sample
+from demos.decisions_tracking.pan_tracking import PanTracking
+from demos.decisions_tracking.sample_validation import (
+    require_same_clock,
+    validate_sample,
+)
+
+
+@dataclass(frozen=True)
+class TrackingThresholds:
+    min_confidence: float
+    max_displacement_rad: float
+
+    def __post_init__(self):
+        if type(self.min_confidence) is not float or not 0 <= self.min_confidence <= 1:
+            raise ValueError("min_confidence must be a double in [0, 1]")
+        if (
+            type(self.max_displacement_rad) is not float
+            or not math.isfinite(self.max_displacement_rad)
+            or self.max_displacement_rad < 0
+        ):
+            raise ValueError("max_displacement_rad must be a finite nonnegative double")
+
+    @classmethod
+    def from_settings(cls, settings):
+        (question,) = settings.policy.questions
+        if not question.tracking.HasField("max_displacement_rad"):
+            raise ValueError("Live tuning requires a configured displacement limit")
+        return cls(settings.min_confidence, question.tracking.max_displacement_rad)
+
+    def apply_to(self, settings):
+        (question,) = settings.policy.questions
+        settings.min_confidence = self.min_confidence
+        question.tracking.max_displacement_rad = self.max_displacement_rad
 
 
 class LivePanTracking(PanTracking):
@@ -158,9 +190,15 @@ class LivePanBridge(LivePanTracking):
 
     @asynccontextmanager
     async def open_policy(self, client, *, schedule_at=None):
-        async with super().open_policy(client, schedule_at=schedule_at) as session:
+        def configure(settings, provider):
+            limits = self.thresholds
+            limits.apply_to(settings)
+            provider.min_confidence = limits.min_confidence
+
+        async with super().open_policy(
+            client, schedule_at=schedule_at, configure=configure
+        ) as session:
             try:
-                self.runtime.set_tracking_thresholds(self.thresholds)
                 yield session
             finally:
                 self._initial_thresholds.apply_to(self.settings)
@@ -176,7 +214,7 @@ class LivePanBridge(LivePanTracking):
             if row["command_rad"] is None:
                 row["thresholds_changed"] = True
         if self.session is not None:
-            self.runtime.set_tracking_thresholds(thresholds)
+            self.session.cancel_pending()
         thresholds.apply_to(self.settings)
         self._request = None
         self._reject_queued()
