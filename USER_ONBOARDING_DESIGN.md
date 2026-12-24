@@ -8,7 +8,7 @@ Today the homepage sends visitors to GitHub, where the quick start begins with h
 
 ## 1. First use
 
-The homepage offers **Get Joshua** with one copy button, a link to inspect the installer, the release version, and the prerequisites. Keep a direct Git link for contributors.
+The homepage offers **Get Joshua** with one copy button, a link to inspect the installer, the installer version, and the prerequisites. Keep a direct Git link for contributors.
 
 **Proposed command, pending publication**
 
@@ -16,15 +16,15 @@ The homepage offers **Get Joshua** with one copy button, a link to inspect the i
 curl -fsSL https://joshua-ai-robotics.org/install.sh | bash
 ```
 
-On a supported machine with Bash, curl and Git, the normal path has **zero installer prompts**. The installer clones Joshua into `~/Documents/GitHub/Joshua` or reuses an existing checkout, checks the skill links and prints the actual path. The assistant retains its own workspace trust and permission prompts.
+On a supported machine with Bash, curl and Git, the normal path has **zero installer prompts**. The installer clones Joshua into `~/Documents/GitHub/Joshua-AI-Robotics` or reuses an existing checkout, checks the skill links and prints the actual path. The assistant retains its own workspace trust and permission prompts.
 
 **Example completion message**
 
 ```text
-Joshua checkout ready at ~/Documents/GitHub/Joshua
+Joshua checkout ready at ~/Documents/GitHub/Joshua-AI-Robotics
 Verified 3 project skill links for each of Codex and Claude Code.
 
-Open ~/Documents/GitHub/Joshua in your assistant and ask
+Open ~/Documents/GitHub/Joshua-AI-Robotics in your assistant and ask
 “Which Joshua simulation can I explore without hardware? Explain it without launching it.”
 ```
 
@@ -46,7 +46,7 @@ The onboarding skill uses the goal already stated. If the goal is unclear, it as
 | Proposed decision | Why | Cost or limitation |
 |---|---|---|
 | Use a small repository-owned Bash installer. | One copyable command can check prerequisites, reuse a checkout and explain the next step. | A plain clone is simpler. A remote shell script adds a trust boundary. Keep the clone path fully functional. |
-| Use a depth-one Git clone of a tested release for new users. | Skills, presets and code stay together. Skipping earlier history reduces the initial transfer. | The current files still take space. A tag checkout has a detached HEAD, and history-based tools may need a full clone. Moving the checkout can invalidate MCP registration. |
+| Give new users a depth-one clone of the planned `master` branch. | Skills, presets and code stay together. Skipping earlier history reduces the initial transfer. | The current files still take space. The tip of `master` can change between installs, and history-based tools may need a full clone. Moving the checkout can invalidate MCP registration. |
 | Commit project-local skill links for both clients. | No client picker, global writes or separate installation step. A contributor who clones directly gets the same layout. | Discovery depends on client support, workspace trust and working symlinks. Users must open the checkout. |
 | Update skills through Git. Defer plugins. | A change to a workflow can ship with the code it describes. | Users receive updates when they update their checkout. There is no independent background refresh or global availability. Revisit plugins if users need Joshua in unrelated projects. |
 | Defer Docker, GPU tooling and MCP preparation. | Users exploring the project avoid a large download and host changes. | The first build or observation request takes longer. Show prerequisites and progress at that point. |
@@ -56,24 +56,24 @@ A published Python CLI via `uvx` or an npm CLI via `npx` would provide package d
 
 ## 3. Checkout and update behavior
 
-**Destination.** Derive the checkout folder from the repository name. For [`Joshua-AI-Robotics/Joshua`](https://github.com/Joshua-AI-Robotics/Joshua), `~/Documents/GitHub/<repository-name>` resolves to `~/Documents/GitHub/Joshua`.
+**Destination.** Use `~/Documents/GitHub/Joshua-AI-Robotics` as the default local folder. The Git remote remains [`Joshua-AI-Robotics/Joshua`](https://github.com/Joshua-AI-Robotics/Joshua).
 
 1. Honor an explicit destination if supplied.
 2. Otherwise, reuse the current worktree when it belongs to Joshua.
-3. Check `~/Documents/GitHub/Joshua` first. If that path is absent, reuse an existing verified `~/Joshua` checkout for compatibility.
-4. If no checkout was found, create the parent directories as needed and clone into `~/Documents/GitHub/Joshua`. Avoid scanning the home directory. Reject unrelated content at the selected destination.
+3. Check `~/Documents/GitHub/Joshua-AI-Robotics` first. If that path is absent, reuse an existing verified `~/Joshua` checkout for compatibility.
+4. If no checkout was found, create the parent directories as needed and clone into `~/Documents/GitHub/Joshua-AI-Robotics`. Avoid scanning the home directory. Reject unrelated content at the selected destination.
 
 Verify the repository owner and name for both SSH and HTTPS origins before reusing a directory. A matching folder name alone is insufficient.
 
-**New checkout.** Select a [release tag from `develop`](https://github.com/Joshua-AI-Robotics/Joshua/blob/develop/AGENTS.md#releases-and-versioning) that includes the project skill links. Clone it into a temporary sibling directory with `git clone --depth 1 --single-branch --branch "$release_tag"`. Verify the expected commit and skill links before moving it into place. Never overwrite an existing directory. Print the selected revision and remove only temporary files created by this invocation.
+**New checkout.** Publish the shortcut once `master` exists and includes the project skill links. Clone `https://github.com/Joshua-AI-Robotics/Joshua.git` into a temporary sibling directory with `git clone --depth 1 --single-branch --branch master`. If `master` is unavailable, stop and explain how to retry. Verify the branch and skill links before moving the checkout into place. Never overwrite an existing directory. Print the resolved commit SHA and remove only temporary files created by this invocation.
 
-**Contributor path.** Offer a regular full-history clone of `develop` alongside the shortcut. An existing shallow clone can fetch missing history with `git fetch --unshallow`. A tag-only clone also needs the target branch fetched explicitly for branch comparisons. Never deepen an existing checkout automatically.
+**Contributor path.** Offer a regular full-history clone of `develop` alongside the shortcut. An existing shallow clone can fetch missing history with `git fetch --unshallow`. A single-branch clone also needs the target branch fetched explicitly for branch comparisons. Never deepen an existing checkout automatically.
 
 **Existing checkout.** Check for the expected project files. Preserve the current branch, worktree and local changes. Never pull, reset, stash or change remotes during onboarding. If the destination is unrelated, ambiguous or incomplete, stop with a recovery instruction. If a valid older checkout lacks project links, identify the missing support and offer the direct skill path. Do not silently upgrade it.
 
-**Updates and removal.** Contributors use their normal Git workflow. A release checkout moves to a newer verified release only on an explicit update. Document that path before launch, including how to return to the previous revision. Rerunning onboarding checks the current revision without upgrading it. For removal, disconnect any separately registered MCP client first. Leave deletion of a source checkout to its owner.
+**Updates and removal.** Contributors use their normal Git workflow. A shallow clone captures `master` at install time. Project links follow the local files, so they can still point to old skills even when every link resolves. An assistant session may also need to reload after the files change. Decide how to check for updates on repeat runs before launch (see §7). Document an explicit update and recovery path. For removal, disconnect any separately registered MCP client first. Leave deletion of a source checkout to its owner.
 
-**Trust boundary.** A piped script executes code served by the website. Pinning the fetched repository protects revision selection but cannot authenticate the script itself. Publish an inspectable, versioned installer and an independently verifiable release alongside the shortcut. Keep all side effects inside a function and invoke it only on the final line to reduce the risk of partial execution if the transfer fails. Offer a download-and-verify route for users who require verification before execution. Never request `sudo`, install missing system packages or change shell startup files during onboarding.
+**Trust boundary.** A piped script executes code served by the website. A recorded commit identifies the installed source but cannot authenticate the script itself. Publish an inspectable, versioned installer and independently verifiable checksums for the installer alongside the shortcut. Keep all side effects inside a function and invoke it only on the final line to reduce the risk of partial execution if the transfer fails. Offer a download-and-verify route for users who require verification before execution. Never request `sudo`, install missing system packages or change shell startup files during onboarding.
 
 ## 4. Skill discovery and compatibility
 
@@ -115,9 +115,9 @@ The launcher writes snapshots with `--observation_dir`. The standalone reader us
 | Release check | Expected result |
 |---|---|
 | Fresh checkout, both clients present, Docker absent | Zero installer selections, zero user-wide writes, both clients discover the three skills. |
-| Fresh release clone | `git rev-parse --is-shallow-repository` returns `true`, `HEAD` matches the pinned commit, and all project skill links resolve. |
+| Fresh clone of `master` | `git rev-parse --is-shallow-repository` returns `true`, the current branch is `master`, the printed SHA matches `HEAD`, and all project skill links resolve. |
 | Repeat run, dirty checkout or separate worktree | Branch, commit, local changes and registrations remain unchanged. |
-| Missing Git, interrupted download, wrong revision or occupied destination | A specific recovery message, no false success and no lost user files. |
+| Missing Git, interrupted download, missing `master` or occupied destination | A specific recovery message, no false success and no lost user files. |
 | New, renamed or removed skill | Both project directories match the canonical set after the Git update. |
 | MCP unavailable, stale, fresh or denied | Each condition is distinguishable. No implicit camera access, hardware launch or host modification. |
 
@@ -125,7 +125,8 @@ For a first-user pilot, record time from copying the command to the first useful
 
 ## 7. Questions for reviewers
 
-- **Release ownership.** Who publishes and verifies the installer and pinned source revision? Should the website lead with the shell shortcut or a verified download?
+- **Checkout freshness.** Should repeat runs compare local `HEAD` with the remote `master` tip and offer an explicit update when they differ? A failed check would leave freshness unknown. A different commit alone does not prove a checkout is behind.
+- **Release ownership.** Who verifies changes before they reach `master` and publishes the website installer?
 - **Platform scope.** Start with Ubuntu 22.04 and 24.04 on x86-64. Which macOS, WSL or Windows combinations can we test for skills-only use before claiming support?
 - **Registration scope.** Should MCP retain explicit user-level registration for compatibility, or use project scope where a client supports it? How should we handle an existing registration for a second checkout?
 
