@@ -6,9 +6,9 @@
 #include <string>
 
 #include "robot/board/host_gpio/gpio_backend.h"
-#include "robot/board/host_gpio/host_peripherals.h"
 #include "robot/board/host_gpio/resource_leases.h"
 #include "robot/board/interfaces/board_interface.h"
+#include "robot/board/peripheral/peripheral_group.h"
 
 namespace robot::board {
 
@@ -32,11 +32,12 @@ class HostGpioBoard final : public BoardInterface {
   absl::Status EmergencyStop() override;
 
  private:
+  absl::Status InitResolved(const Board&, const BoardResources&) override;
   class Pin;
   absl::Status ClosePins();  // Caller holds mutex_; reverse acquisition order.
   std::shared_ptr<GpioBackend> backend_;
   std::shared_ptr<PeripheralBackend> peripheral_backend_;
-  std::shared_ptr<HostPeripherals> peripherals_;
+  std::shared_ptr<PeripheralGroup> peripherals_;
   std::unique_ptr<ResourceLeases> reservations_;
   bool reserve_resources_ = false;  // Injected test backends perform no OS reservations.
   std::mutex mutex_;

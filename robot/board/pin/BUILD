@@ -23,7 +23,10 @@ cc_library(
 
 cc_library(
     name = "pin_resource",
-    srcs = ["pin_resource.cc"],
+    srcs = [
+        "mcu_wiring.cc",
+        "pin_resource.cc",
+    ],
     hdrs = ["pin_resource.h"],
     visibility = ["//visibility:public"],
     deps = [
@@ -76,9 +79,6 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":pin_resource",
-        "//firmware/common:joshua_wire_peripheral",
-        "//robot/comm/linux_bus:bus_validation",
-        "//robot/comm/serial:serial_config_validation",
         "//utils:status_macros",
     ],
 )
@@ -87,7 +87,18 @@ cc_test(
     name = "peripheral_resource_test",
     srcs = ["peripheral_resource_test.cc"],
     deps = [
-        ":peripheral_resource",
+        "//robot/board/peripheral:board_resources",
         "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "step_dir_resource",
+    srcs = ["step_dir_resource.cc"],
+    hdrs = ["step_dir_resource.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":pin_resource",
+        "//utils:status_macros",
     ],
 )

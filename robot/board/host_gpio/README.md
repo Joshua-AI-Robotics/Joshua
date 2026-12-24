@@ -194,7 +194,7 @@ PWM exposes normalized duty in [0,1] and explicit Enable/Disable; startup always
 leaves it disabled. SPI exposes 8-bit full-duplex `Transfer(bytes)` (1..32 bytes).
 I2C exposes `Transfer(write_bytes, read_count)` (combined total 1..32), with a
 repeated start when both are present. UART exposes raw 8N1 `ByteStream` operations
-of 1..32 bytes; separate writes/reads are not atomic transactions. These are bus
+with nonempty buffers subject to serial transport limits; separate writes/reads are not atomic transactions. These are bus
 operations; sensor and actuator command interpretation belongs in drivers.
 
 ```text
@@ -208,6 +208,13 @@ peripherals {
   }
 }
 ```
+
+Route selection checks the controller and pins together before opening a device.
+Pi 5 uses [RP1](https://github.com/raspberrypi/linux/blob/rpi-6.6.y/arch/arm64/boot/dts/broadcom/rp1.dtsi)
+`spi@50000`, `i2c@74000` and `serial@30000`. On P3768, SPI clock pins 23
+and 13 select `spi@3210000` and `spi@3230000` respectively. I2C SDA pins 3
+and 27 select `i2c@c250000` and `i2c@c240000`. UART uses `serial@3100000`.
+Verify the device tree on the installed image. Unknown mappings fail closed.
 
 SPI settings require `device`, exact device-tree controller-node basename,
 `chip_select_index` (explicit 0 or 1), `speed_hz`, and mode 0..3. Pin roles are

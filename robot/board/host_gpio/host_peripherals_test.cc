@@ -1,6 +1,6 @@
-#include "robot/board/host_gpio/host_peripherals.h"
-
 #include "gtest/gtest.h"
+#include "robot/board/peripheral/board_resources.h"
+#include "robot/board/peripheral/peripheral_group.h"
 namespace robot::board {
 namespace {
 class PwmFake final : public PwmOutput {
@@ -77,6 +77,12 @@ class Backend final : public PeripheralBackend {
     return std::make_shared<UartFake>();
   }
 };
+absl::StatusOr<std::shared_ptr<PeripheralGroup>> OpenGroup(
+    const Board& config, std::shared_ptr<PeripheralBackend> backend) {
+  auto plan = ResolveBoardResources(config);
+  if (!plan.ok()) return plan.status();
+  return PeripheralGroup::Open(plan->peripherals, backend);
+}
 Board Config() {
   Board b;
   b.set_name("host");
@@ -122,9 +128,9 @@ Board Config() {
   u->mutable_settings()->set_baudrate(115200);
   return b;
 }
-TEST(HostPeripheralsTest, ExposesTypedCapabilitiesAndInvalidatesAllRetainedHandles) {
+TEST(PeripheralGroupTest, ExposesTypedCapabilitiesAndInvalidatesAllRetainedHandles) {
   auto backend = std::make_shared<Backend>();
-  auto group = HostPeripherals::Open(Config(), backend);
+  auto group = OpenGroup(Config(), backend);
   ASSERT_TRUE(group.ok()) << group.status();
   auto p = (*group)->Get<PwmOutput>("pwm");
   auto s = (*group)->Get<robot::comm::SpiTransport>("spi");
@@ -142,7 +148,9 @@ TEST(HostPeripheralsTest, ExposesTypedCapabilitiesAndInvalidatesAllRetainedHandl
   EXPECT_EQ((*i)->Transfer({1}, 2).value(), (std::vector<uint8_t>{42, 42}));
   EXPECT_TRUE((*u)->Write({3, 4}).ok());
   EXPECT_EQ((*u)->Read(2).value(), (std::vector<uint8_t>{3, 4}));
-  EXPECT_FALSE((*u)->Read(33).ok());
+  EXPECT_FALSE((*u)->Read(0).ok());
+  EXPECT_TRUE((*u)->Write(std::vector<uint8_t>(64, 1)).ok());
+  EXPECT_EQ((*u)->Read(64)->size(), 64);
   ASSERT_TRUE((*group)->Close().ok());
   EXPECT_TRUE(backend->pwm->closed);
   EXPECT_FALSE(backend->pwm->enabled);
@@ -152,14 +160,18 @@ TEST(HostPeripheralsTest, ExposesTypedCapabilitiesAndInvalidatesAllRetainedHandl
   EXPECT_FALSE((*u)->Open().ok());
   EXPECT_TRUE((*group)->Close().ok());
 }
-TEST(HostPeripheralsTest, ValidatesBeforeIoAndRollsBackEarlierAcquisitions) {
+TEST(PeripheralGroupTest, ValidatesBeforeIoAndRollsBackEarlierAcquisitions) {
   auto backend = std::make_shared<Backend>();
   auto b = Config();
   b.mutable_peripherals(3)->mutable_uart()->mutable_tx()->set_header_pin(1);
-  EXPECT_FALSE(HostPeripherals::Open(b, backend).ok());
+  EXPECT_FALSE(OpenGroup(b, backend).ok());
+  EXPECT_EQ(backend->calls, 0);
+  b = Config();
+  b.mutable_peripherals(3)->mutable_uart()->set_controller("serial@34000");
+  EXPECT_FALSE(OpenGroup(b, backend).ok());
   EXPECT_EQ(backend->calls, 0);
   backend->fail_spi = true;
-  EXPECT_FALSE(HostPeripherals::Open(Config(), backend).ok());
+  EXPECT_FALSE(OpenGroup(Config(), backend).ok());
   EXPECT_EQ(backend->calls, 2);
   EXPECT_TRUE(backend->pwm->closed);
 }

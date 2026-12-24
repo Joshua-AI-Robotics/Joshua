@@ -14,9 +14,15 @@
 #include "robot/comm/interfaces/spi_transport.h"
 
 namespace robot::board {
+struct BoardResources;
 
 // Shared interface to an addressable hardware controller.
 class BoardInterface {
+  friend class BoardFactory;
+  virtual absl::Status InitResolved(const Board& config, const BoardResources&) {
+    return Init(config);
+  }
+
  public:
   virtual ~BoardInterface() = default;
   // Acquires/configures resources. External controllers also open comm and

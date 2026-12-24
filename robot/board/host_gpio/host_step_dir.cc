@@ -223,116 +223,155 @@ std::optional<HostStepDirPulse::TimePoint> HostStepDirPulse::deadline() const {
 
 }  // namespace internal
 
-HostStepDirChannel::HostStepDirChannel(std::unique_ptr<internal::HostStepDirPulse> pulse)
-    : pulse_(std::move(pulse)) {}
-
-absl::StatusOr<std::shared_ptr<HostStepDirChannel>> HostStepDirChannel::Create(
-    HostStepDirResource resource,
-    std::shared_ptr<DigitalPin> enable,
-    std::shared_ptr<DigitalPin> step,
-    std::shared_ptr<DigitalPin> direction) {
-  auto pulse = std::make_unique<internal::HostStepDirPulse>(
-      std::move(resource), std::move(enable), std::move(step), std::move(direction), [] {
-        return std::chrono::steady_clock::now();
-      });
-  ABSL_RETURN_IF_ERROR(pulse->status());
-  auto channel = std::shared_ptr<HostStepDirChannel>(new HostStepDirChannel(std::move(pulse)));
-  try {
-    channel->worker_ =
-        joshua::StartWorker("host STEP/DIR", [owner = channel.get()] { owner->Run(); });
-  } catch (...) {
-    return absl::ResourceExhaustedError("Cannot start host STEP/DIR worker");
+struct HostStepDirScheduler::State {
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool stopping = false;
+  // Interrupt a short unlocked spin on commands as well as shutdown.
+  std::atomic<uint64_t> generation{0};
+  void Wake() {
+    ++generation;
+    changed.notify_one();
   }
-  return channel;
-}
+};
 
-HostStepDirChannel::~HostStepDirChannel() {
+class HostStepDirScheduler::Channel final : public BoardChannel {
+ public:
+  Channel(std::shared_ptr<State> state,
+          const HostStepDirResource& resource,
+          std::shared_ptr<DigitalPin> enable,
+          std::shared_ptr<DigitalPin> step,
+          std::shared_ptr<DigitalPin> direction)
+      : pulse(resource,
+              std::move(enable),
+              std::move(step),
+              std::move(direction),
+              [] { return std::chrono::steady_clock::now(); }),
+        state_(std::move(state)) {}
+  absl::Status Enable() override {
+    return Command([&] { return pulse.Enable(); });
+  }
+  absl::Status Disable() override {
+    std::lock_guard lock(state_->mutex);
+    auto status = pulse.Disable();
+    state_->Wake();
+    return status;
+  }
+  absl::Status SetTarget(TargetMode mode, float value) override {
+    return Command([&] { return pulse.SetTarget(mode, value); });
+  }
+  absl::StatusOr<ChannelFeedback> ReadFeedback() override {
+    std::lock_guard lock(state_->mutex);
+    ABSL_RETURN_IF_ERROR(pulse.status());
+    return ChannelFeedback{static_cast<float>(pulse.position()), 0.0f, 0, false};
+  }
+  internal::HostStepDirPulse pulse;
+
+ private:
+  template <class Fn>
+  absl::Status Command(Fn fn) {
+    std::lock_guard lock(state_->mutex);
+    ABSL_RETURN_IF_ERROR(pulse.status());
+    if (state_->stopping) return absl::FailedPreconditionError("STEP/DIR is closing");
+    auto status = fn();
+    state_->Wake();
+    return status;
+  }
+  std::shared_ptr<State> state_;
+};
+
+HostStepDirScheduler::HostStepDirScheduler() : state_(std::make_shared<State>()) {}
+HostStepDirScheduler::~HostStepDirScheduler() {
   joshua::RunCleanup("host STEP/DIR close", [this] { Close().IgnoreError(); });
 }
-
-absl::Status HostStepDirChannel::Enable() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  ABSL_RETURN_IF_ERROR(pulse_->status());
-  if (stop_requested_) return absl::FailedPreconditionError("Host STEP/DIR is closing");
-  auto result = pulse_->Enable();
-  changed_.notify_all();
-  return result;
-}
-
-absl::Status HostStepDirChannel::Disable() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  auto result = pulse_->Disable();
-  changed_.notify_all();
-  return result;
-}
-
-absl::Status HostStepDirChannel::SetTarget(TargetMode mode, float value) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  ABSL_RETURN_IF_ERROR(pulse_->status());
-  if (stop_requested_) return absl::FailedPreconditionError("Host STEP/DIR is closing");
-  auto result = pulse_->SetTarget(mode, value);
-  changed_.notify_all();
-  return result;
-}
-
-absl::StatusOr<ChannelFeedback> HostStepDirChannel::ReadFeedback() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  ABSL_RETURN_IF_ERROR(pulse_->status());
-  return ChannelFeedback{static_cast<float>(pulse_->position()), 0.0f, 0, false};
-}
-
-absl::Status HostStepDirChannel::Close() {
-  RequestStop();
-  if (worker_.joinable()) worker_.join();
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (!pulse_closed_) {
-    close_status_ = pulse_->Close();
-    pulse_closed_ = true;
+absl::Status HostStepDirScheduler::Start(
+    const std::vector<HostStepDirResource>& channels,
+    const std::map<std::string, std::shared_ptr<DigitalPin>>& pins) {
+  if (!channels_.empty() || state_->stopping)
+    return absl::FailedPreconditionError("STEP/DIR scheduler already used");
+  for (const auto& resource : channels) {
+    auto enable = pins.find(resource.enable.identity());
+    auto step = pins.find(resource.step.identity());
+    auto direction = pins.find(resource.direction.identity());
+    if (enable == pins.end() || step == pins.end() || direction == pins.end())
+      return absl::InvalidArgumentError("Missing acquired STEP/DIR pin");
+    auto channel = std::make_shared<Channel>(
+        state_, resource, enable->second, step->second, direction->second);
+    ABSL_RETURN_IF_ERROR(channel->pulse.status());
+    if (!channels_.emplace(resource.index, std::move(channel)).second)
+      return absl::InvalidArgumentError("Duplicate STEP/DIR channel");
   }
+  if (channels_.empty()) return absl::OkStatus();
+  try {
+    worker_ = joshua::StartWorker("host STEP/DIR", [this] { Run(); });
+  } catch (...) {
+    return absl::ResourceExhaustedError("Cannot start board STEP/DIR scheduler");
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<std::shared_ptr<BoardChannel>> HostStepDirScheduler::Open(uint32_t index) const {
+  if (channels_.empty()) return absl::UnimplementedError("No host STEP/DIR channels configured");
+  auto it = channels_.find(index);
+  if (it == channels_.end()) return absl::NotFoundError("Host STEP/DIR channel is undeclared");
+  return std::static_pointer_cast<BoardChannel>(it->second);
+}
+
+void HostStepDirScheduler::StopLocked() {
+  if (state_->stopping) return;
+  state_->stopping = true;
+  state_->Wake();
+  for (auto& [index, channel] : channels_) {
+    const auto status = channel->pulse.Close();
+    if (status.ok()) continue;
+    const auto message = "channel " + std::to_string(index) + ": " + std::string(status.message());
+    close_status_ = close_status_.ok()
+                        ? absl::Status(status.code(), message)
+                        : absl::Status(close_status_.code(),
+                                       std::string(close_status_.message()) + "; " + message);
+  }
+}
+
+absl::Status HostStepDirScheduler::Close() {
+  {
+    std::lock_guard lock(state_->mutex);
+    StopLocked();
+  }
+  if (worker_.joinable()) worker_.join();
   return close_status_;
 }
 
-void HostStepDirChannel::RequestStop() {
-  stop_requested_.store(true);
-  changed_.notify_all();
-}
-
-void HostStepDirChannel::Run() {
+void HostStepDirScheduler::Run() {
+  std::unique_lock lock(state_->mutex);
   try {
-    std::unique_lock<std::mutex> lock(mutex_);
-    while (!stop_requested_) {
-      const auto status = pulse_->Service();
-      if (!status.ok()) joshua::ThrowIfError(status);
-      const auto deadline = pulse_->deadline();
-      if (!deadline) {
-        changed_.wait(lock, [this] {
-          return stop_requested_ || pulse_->deadline().has_value() || !pulse_->status().ok();
-        });
-      } else {
-        const auto spin_start = *deadline - std::chrono::microseconds(250);
-        if (std::chrono::steady_clock::now() < spin_start) {
-          changed_.wait_until(lock, spin_start);
-        } else {
-          lock.unlock();
-          while (!stop_requested_ && std::chrono::steady_clock::now() < *deadline) {
-          }
-          lock.lock();
-        }
+    while (!state_->stopping) {
+      std::optional<internal::HostStepDirPulse::TimePoint> next;
+      // One edge per channel per pass prevents a busy axis starving its peers.
+      for (auto& [index, channel] : channels_) {
+        auto status = channel->pulse.Service();
+        if (!status.ok()) joshua::ThrowIfError(status);
+        auto deadline = channel->pulse.deadline();
+        if (deadline && (!next || *deadline < *next)) next = deadline;
       }
+      const auto generation = state_->generation.load();
+      auto changed = [&] { return state_->stopping || state_->generation.load() != generation; };
+      if (!next) {
+        state_->changed.wait(lock, changed);
+        continue;
+      }
+      const auto spin = *next - std::chrono::microseconds(250);
+      if (std::chrono::steady_clock::now() < spin) {
+        state_->changed.wait_until(lock, spin, changed);
+        continue;
+      }
+      lock.unlock();
+      while (state_->generation.load() == generation && std::chrono::steady_clock::now() < *next) {
+      }
+      lock.lock();
     }
-    close_status_ = pulse_->Close();
-    pulse_closed_ = true;
   } catch (...) {
-    const auto error = std::current_exception();
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      pulse_->Fail(absl::InternalError("Host STEP/DIR worker failed")).IgnoreError();
-      close_status_ = pulse_->Close();
-      pulse_closed_ = true;
-      stop_requested_.store(true);
-    }
-    std::rethrow_exception(error);
+    StopLocked();
+    throw;
   }
 }
-
 }  // namespace robot::board
