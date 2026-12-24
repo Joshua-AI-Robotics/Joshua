@@ -1,4 +1,4 @@
-#include "robot/board/host_gpio/host_peripherals.h"
+#include "robot/board/peripheral/peripheral_group.h"
 
 #include <utility>
 
@@ -45,14 +45,13 @@ class Uart final : public robot::comm::ByteStream, public Gate<robot::comm::Byte
     return target_ ? absl::OkStatus() : absl::FailedPreconditionError("UART handle closed");
   }
   absl::Status Write(const std::vector<uint8_t>& v) override {
-    if (v.empty() || v.size() > 32)
-      return absl::InvalidArgumentError("UART operation length must be 1..32");
+    if (v.empty()) return absl::InvalidArgumentError("UART operation cannot be empty");
     std::lock_guard lock(mutex_);
     if (!target_) return absl::FailedPreconditionError("UART handle closed");
     return target_->Write(v);
   }
   absl::StatusOr<std::vector<uint8_t>> Read(size_t n) override {
-    if (!n || n > 32) return absl::InvalidArgumentError("UART operation length must be 1..32");
+    if (!n) return absl::InvalidArgumentError("UART operation cannot be empty");
     std::lock_guard lock(mutex_);
     if (!target_) return absl::FailedPreconditionError("UART handle closed");
     return target_->Read(n);
@@ -88,14 +87,13 @@ class Pwm final : public PwmOutput, public Gate<PwmOutput> {
   absl::Status status_;
 };
 }  // namespace
-HostPeripherals::~HostPeripherals() {
+PeripheralGroup::~PeripheralGroup() {
   Close().IgnoreError();
 }
-absl::StatusOr<std::shared_ptr<HostPeripherals>> HostPeripherals::Open(
-    const Board& config, std::shared_ptr<PeripheralBackend> backend) {
-  ABSL_ASSIGN_OR_RETURN(auto resources, ResolveBoardPeripherals(config));
+absl::StatusOr<std::shared_ptr<PeripheralGroup>> PeripheralGroup::Open(
+    const std::vector<PeripheralResource>& resources, std::shared_ptr<PeripheralBackend> backend) {
   if (!backend) return absl::InvalidArgumentError("Peripheral backend is null");
-  auto group = std::make_shared<HostPeripherals>();
+  auto group = std::make_shared<PeripheralGroup>();
   for (const auto& r : resources) {
     absl::Status status;
     switch (r.config.operation_case()) {
@@ -162,7 +160,7 @@ absl::StatusOr<std::shared_ptr<HostPeripherals>> HostPeripherals::Open(
   }
   return group;
 }
-absl::Status HostPeripherals::Close() {
+absl::Status PeripheralGroup::Close() {
   std::lock_guard lock(mutex_);
   if (closed_) return close_status_;
   closed_ = true;

@@ -82,17 +82,17 @@ PinProfile JetsonOrinNanoP3768() {
        "hardware_spec.html",
        "https://github.com/NVIDIA/jetson-gpio/blob/v2.1.12/lib/python/Jetson/GPIO/"
        "gpio_pin_data.py"}};
-  profile.supports_bias_config = false;
+  profile.bias = BiasPolicy::kPreserve;
   using Function = PinFunction;
   profile.peripheral_routes = {
-      {Function::kSpi, {23, 19, 21, 24}, 0},
-      {Function::kSpi, {23, 19, 21, 26}, 1},
-      {Function::kI2c, {3, 5}, std::nullopt},
-      {Function::kUart, {8, 10}, std::nullopt},
+      {Function::kSpi, {23, 19, 21, 24}, 0, "spi@3210000"},
+      {Function::kSpi, {23, 19, 21, 26}, 1, "spi@3210000"},
+      {Function::kI2c, {3, 5}, std::nullopt, "i2c@c250000"},
+      {Function::kUart, {8, 10}, std::nullopt, "serial@3100000"},
   };
-  profile.peripheral_routes.push_back({Function::kSpi, {13, 37, 22, 18}, 0});
-  profile.peripheral_routes.push_back({Function::kSpi, {13, 37, 22, 16}, 1});
-  profile.peripheral_routes.push_back({Function::kI2c, {27, 28}, std::nullopt});
+  profile.peripheral_routes.push_back({Function::kSpi, {13, 37, 22, 18}, 0, "spi@3230000"});
+  profile.peripheral_routes.push_back({Function::kSpi, {13, 37, 22, 16}, 1, "spi@3230000"});
+  profile.peripheral_routes.push_back({Function::kI2c, {27, 28}, std::nullopt, "i2c@c240000"});
   return profile;
 }
 }  // namespace robot::board::profiles

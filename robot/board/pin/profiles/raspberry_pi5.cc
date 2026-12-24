@@ -68,13 +68,13 @@ PinProfile RaspberryPi5() {
        "https://github.com/raspberrypi/utils/blob/master/pinctrl/gpiochip_rp1.c",
        "https://github.com/raspberrypi/linux/blob/rpi-6.6.y/arch/arm64/boot/dts/broadcom/"
        "rp1.dtsi"}};
-  profile.supports_bias_config = true;
+  profile.bias = BiasPolicy::kLinuxConfigurable;
   using Function = PinFunction;
   profile.peripheral_routes = {
-      {Function::kSpi, {23, 19, 21, 24}, 0},
-      {Function::kSpi, {23, 19, 21, 26}, 1},
-      {Function::kI2c, {3, 5}, std::nullopt},
-      {Function::kUart, {8, 10}, std::nullopt},
+      {Function::kSpi, {23, 19, 21, 24}, 0, "spi@50000"},
+      {Function::kSpi, {23, 19, 21, 26}, 1, "spi@50000"},
+      {Function::kI2c, {3, 5}, std::nullopt, "i2c@74000"},
+      {Function::kUart, {8, 10}, std::nullopt, "serial@30000"},
   };
   return profile;
 }

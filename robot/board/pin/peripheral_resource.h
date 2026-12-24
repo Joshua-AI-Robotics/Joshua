@@ -13,7 +13,10 @@ struct PeripheralResource {
   std::vector<PinInfo> pins;  // PWM; SPI clock/MOSI/MISO/CS; I2C SDA/SCL; UART TX/RX.
   std::vector<PeripheralClaim> claims;
 };
-// Includes cross-operation GPIO/actuator pin checks. No device acquisition.
-absl::StatusOr<std::vector<PeripheralResource>> ResolveBoardPeripherals(const Board& board);
+absl::StatusOr<std::vector<PeripheralResource>> ResolvePeripheralClaims(
+    const Board& board,
+    const PinProfile& profile,
+    const std::vector<PinResource>& gpio,
+    const std::set<uint32_t>& outputs);
 std::string PinIdentity(const PinProfile& profile, const PinInfo& pin);
 }  // namespace robot::board

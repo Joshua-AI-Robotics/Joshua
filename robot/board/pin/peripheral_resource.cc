@@ -4,8 +4,6 @@
 #include <map>
 #include <set>
 
-#include "robot/comm/linux_bus/bus_validation.h"
-#include "robot/comm/serial/serial_config_validation.h"
 #include "utils/status_macros.h"
 namespace robot::board {
 std::string PinIdentity(const PinProfile& profile, const PinInfo& pin) {
@@ -14,19 +12,14 @@ std::string PinIdentity(const PinProfile& profile, const PinInfo& pin) {
   return profile.id + ":" + (pin.connector.empty() ? profile.connector : pin.connector) + ":" +
          std::to_string(pin.header_pin);
 }
-absl::StatusOr<std::vector<PeripheralResource>> ResolveBoardPeripherals(const Board& input) {
+absl::StatusOr<std::vector<PeripheralResource>> ResolvePeripheralClaims(
+    const Board& board,
+    const PinProfile& source,
+    const std::vector<PinResource>& gpio,
+    const std::set<uint32_t>& outputs) {
+  const auto* profile = &source;
+  const bool host = profile->backend == PinBackend::kLinux;
   std::vector<PeripheralResource> result;
-  if (input.peripherals().empty()) return result;
-  ABSL_ASSIGN_OR_RETURN(auto board, ResolveMcuBoardPins(input));
-  const bool host = board.board_type() == HOST_GPIO;
-  const auto id = host ? board.host_gpio_config().profile_id() : board.pin_profile().id();
-  const auto version =
-      host ? board.host_gpio_config().profile_version() : board.pin_profile().version();
-  ABSL_ASSIGN_OR_RETURN(const auto* profile, FindPinProfile(id, version));
-  if ((host && profile->backend != PinBackend::kLinux) ||
-      (!host && (profile->backend != PinBackend::kMcu ||
-                 (board.board_type() != TEENSY41 && board.board_type() != ESP32))))
-    return absl::InvalidArgumentError("Peripheral board/profile mismatch");
   std::set<std::string> names;
   std::set<uint32_t> functions;
   std::map<std::string, std::string> claims;
@@ -37,15 +30,12 @@ absl::StatusOr<std::vector<PeripheralResource>> ResolveBoardPeripherals(const Bo
     return absl::OkStatus();
   };
   if (host) {
-    ABSL_ASSIGN_OR_RETURN(auto gpio, ResolveHostGpioPins(board));
     for (const auto& p : gpio) {
       names.insert(p.config.name());
       ABSL_RETURN_IF_ERROR(claim({PinIdentity(*profile, p.info), {}}));
     }
   } else {
-    for (const auto& c : board.channels())
-      for (auto id : {c.step_dir().step_pin(), c.step_dir().dir_pin(), c.step_dir().enable_pin()})
-        ABSL_RETURN_IF_ERROR(claim({"native:" + std::to_string(id), {}}));
+    for (auto id : outputs) ABSL_RETURN_IF_ERROR(claim({"native:" + std::to_string(id), {}}));
   }
   for (const auto& c : board.peripherals()) {
     if (c.name().empty() || c.purpose().empty() || !names.insert(c.name()).second)
@@ -94,9 +84,6 @@ absl::StatusOr<std::vector<PeripheralResource>> ResolveBoardPeripherals(const Bo
       }
       case BoardPeripheral::kSpi: {
         const auto& p = c.spi();
-        ABSL_RETURN_IF_ERROR(robot::comm::ValidateSpiSettings(p.settings(), !host));
-        if ((host && p.bus_index()) || (!host && p.bus_index() > 1))
-          return absl::InvalidArgumentError("Unsupported SPI bus index");
         const auto group =
             "spi:" + (host ? p.settings().controller() : std::to_string(p.bus_index()));
         ABSL_RETURN_IF_ERROR(pin(p.clock(), PinFunction::kSpi, group + ":clock"));
@@ -107,9 +94,6 @@ absl::StatusOr<std::vector<PeripheralResource>> ResolveBoardPeripherals(const Bo
       }
       case BoardPeripheral::kI2C: {
         const auto& p = c.i2c();
-        ABSL_RETURN_IF_ERROR(robot::comm::ValidateI2cSettings(p.settings(), !host));
-        if ((host && p.bus_index()) || (!host && p.bus_index() > 1))
-          return absl::InvalidArgumentError("Unsupported I2C bus index");
         const auto group =
             "i2c:" + (host ? p.settings().controller() : std::to_string(p.bus_index())) + ":" +
             std::to_string(p.settings().timeout_ms()) + ":" +
@@ -122,26 +106,6 @@ absl::StatusOr<std::vector<PeripheralResource>> ResolveBoardPeripherals(const Bo
       }
       case BoardPeripheral::kUart: {
         const auto& p = c.uart();
-        const auto& settings = p.settings();
-        if ((host && (p.bus_index() || p.controller().empty())) ||
-            (!host &&
-             (p.bus_index() < 1 || p.bus_index() > (board.board_type() == TEENSY41 ? 8 : 2) ||
-              !settings.port().empty() || !p.controller().empty())))
-          return absl::InvalidArgumentError(
-              "UART requires Linux controller selector or supported MCU bus 1..8/2");
-        if (!settings.baudrate() || settings.baudrate() > 4000000 ||
-            settings.message_adapter() != robot::comm::SERIAL_MESSAGE_ADAPTER_UNSPECIFIED ||
-            settings.has_exchange_timeout_ms() || settings.has_frame_policy() ||
-            settings.post_open_settle_ms())
-          return absl::InvalidArgumentError(
-              "Peripheral UART requires raw 8N1 settings without framing/reset settling");
-        if (host) {
-          robot::comm::Comm serial;
-          serial.set_comm_type(robot::comm::SERIAL);
-          serial.set_transport_type(robot::comm::BYTE_STREAM);
-          *serial.mutable_serial_config() = settings;
-          ABSL_RETURN_IF_ERROR(robot::comm::ValidateSerialCommConfig(serial));
-        }
         ABSL_RETURN_IF_ERROR(pin(p.tx(), PinFunction::kUart, {}));
         ABSL_RETURN_IF_ERROR(pin(p.rx(), PinFunction::kUart, {}));
         break;
@@ -158,6 +122,10 @@ absl::StatusOr<std::vector<PeripheralResource>> ResolveBoardPeripherals(const Bo
       bool found = false;
       for (const auto& route : profile->peripheral_routes) {
         if (route.function != function || route.pins != physical) continue;
+        const auto& controller = c.has_spi()   ? c.spi().settings().controller()
+                                 : c.has_i2c() ? c.i2c().settings().controller()
+                                               : c.uart().controller();
+        if (route.controller != controller) continue;
         if (c.has_spi() &&
             (!route.chip_select || *route.chip_select != c.spi().settings().chip_select_index()))
           continue;
@@ -165,7 +133,7 @@ absl::StatusOr<std::vector<PeripheralResource>> ResolveBoardPeripherals(const Bo
       }
       if (!found)
         return absl::InvalidArgumentError(
-            "Peripheral signals are not a documented executable header route");
+            "Peripheral signals are not a documented header route for this controller");
     }
     result.push_back(std::move(resource));
   }

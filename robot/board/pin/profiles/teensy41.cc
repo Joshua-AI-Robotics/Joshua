@@ -83,6 +83,12 @@ PinProfile Teensy41() {
            Gpio("RIGHT", 24, 33)},
           {"https://www.pjrc.com/teensy/card11a_rev4_web.pdf",
            "https://www.pjrc.com/teensy/td_pulse.html"},
-          PinBackend::kMcu};
+          PinBackend::kMcu,
+          BiasPolicy::kMcuInput,
+          "TEENSY41",
+          1,
+          2,
+          3,
+          8};
 }
 }  // namespace robot::board::profiles

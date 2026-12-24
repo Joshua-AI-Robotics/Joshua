@@ -64,7 +64,7 @@ TEST(PinResourceTest, AliasAndPositionResolveToSameClaim) {
   c.mutable_host_gpio_config()->mutable_pins(1)->set_name("alias");
   EXPECT_FALSE(ResolveHostGpioPins(c).ok());
 }
-TEST(PinResourceTest, OnlyPiAcceptsExplicitBias) {
+TEST(PinResourceTest, HostBiasFollowsControllerCapabilities) {
   auto pi = FindPinProfile("raspberrypi/pi5", 1);
   auto orin = FindPinProfile("nvidia/orin-nano-p3768", 1);
   ASSERT_TRUE(pi.ok());
