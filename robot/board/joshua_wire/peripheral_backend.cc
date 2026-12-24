@@ -3,6 +3,7 @@
 #include <cmath>
 #include <mutex>
 
+#include "robot/board/joshua_wire/peripheral_codec.h"
 #include "utils/status_macros.h"
 namespace robot::board {
 namespace {
@@ -161,12 +162,11 @@ std::shared_ptr<PeripheralBackend> MakeJoshuaWirePeripheralBackend(PeripheralExc
   return std::make_shared<Backend>(std::move(e));
 }
 absl::StatusOr<std::shared_ptr<DigitalPin>> MakeJoshuaWireDigitalPin(const PeripheralResource& r,
-                                                                     const PinProfile& p,
                                                                      PeripheralExchange exchange) {
   Endpoint e{
       std::move(exchange), static_cast<uint8_t>(r.config.function_id()), JW_PERIPHERAL_DIGITAL};
-  ABSL_ASSIGN_OR_RETURN(auto pin, ResolvePin(p, r.config.digital()));
+  if (!r.digital) return absl::InvalidArgumentError("Missing resolved digital pin");
   ABSL_RETURN_IF_ERROR(e.Configure(r));
-  return std::make_shared<Digital>(std::move(e), std::move(pin));
+  return std::make_shared<Digital>(std::move(e), *r.digital);
 }
 }  // namespace robot::board

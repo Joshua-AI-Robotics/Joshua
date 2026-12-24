@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,15 @@ struct PinResource {
 };
 
 absl::StatusOr<const PinInfo*> ResolvePinReference(const PinProfile& profile, const PinRef& ref);
+
+// Drive-specific normalization publishes only physical output claims to other consumers.
+struct McuWiring {
+  Board config;
+  const PinProfile* profile = nullptr;
+  std::set<uint32_t> outputs;
+};
+absl::StatusOr<McuWiring> ResolveMcuWiring(const Board& config);
+
 // Idempotent, hardware-free normalization to the existing firmware numeric IDs.
 absl::StatusOr<Board> ResolveMcuBoardPins(const Board& config);
 
