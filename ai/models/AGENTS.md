@@ -40,7 +40,7 @@ uses the same runtime. For ROS 2, supply [choice inputs](../inference/AGENTS.md#
 to `InferenceHost` and open the session on its runtime. A skill binds the
 sources and command sink. The host never sends a label to a scalar publisher.
 
-The model environment pins `openai==3.57.0` for the [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
+The Decisions Bazel locks pin `openai==3.57.0` for the [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
 A live caller supplies `OPENAI_API_KEY` through its environment. An injected
 SDK client with a mock HTTP transport exercises the same request and decode
 path offline. The session records sample and request IDs, provider outcomes,
@@ -328,28 +328,13 @@ class SmootherAdapter(InferenceAdapter):
 
 ### Step 3 — proto catalog
 
-In `ai/proto/ai_model.proto`:
-
-```protobuf
-import "ai/models/smoother/smoother_config.proto";
-
-enum ModelType {
-  MODEL_TYPE_INVALID = 0;
-  RANDOM_NOISE = 1;
-  reserved 2;
-  SMOOTHER = 3;
-}
-
-message SingleModel {
-  reserved 6;
-  oneof model_config {
-    RandomNoiseConfig random_noise_config = 5;
-    SmootherConfig smoother_config = 7;
-  }
-}
-```
-
-Add in `ai/proto/BUILD`: `"//ai/models/smoother:smoother_config_proto"`.
+Import `ai/models/smoother/smoother_config.proto` in
+[`ai_model.proto`](../proto/ai_model.proto). Keep all existing identifiers
+and choose unused numbers for the new model and configuration.
+For this example, add `SMOOTHER = 4;` to `ModelType` and
+`SmootherConfig smoother_config = 8;` to `SingleModel.model_config`.
+Add `//ai/models/smoother:smoother_config_proto` to the dependencies in
+[`ai/proto/BUILD`](../proto/BUILD).
 
 ### Step 4 — model `BUILD`
 
