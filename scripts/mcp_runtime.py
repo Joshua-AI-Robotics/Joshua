@@ -31,6 +31,7 @@ BINARIES = (
 )
 IMAGE_OBSERVER = "tools/mcp/image_observer"
 DECISIONS_BINARY = "tools/mcp/decisions_server"
+TRACKING_BINARY = "demos/decisions_tracking/tracking_server"
 PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER, DECISIONS_BINARY)
 ROOT_LABEL = "io.joshua.mcp.root"
 
@@ -1064,11 +1065,16 @@ class Runtime:
         service = "mcp-serve" if mode == "serve" else "mcp-decisions"
         command, env = self.compose_command(state, service, extra, camera=camera)
         if service == "mcp-decisions":
-            if not (self.state_dir / state["generation"] / DECISIONS_BINARY).is_file():
+            binary = TRACKING_BINARY if tracking_bag is not None else DECISIONS_BINARY
+            if not (self.state_dir / state["generation"] / binary).is_file():
+                if tracking_bag is not None:
+                    raise McpError(
+                        "Run prepare with the Decisions tracking demo present."
+                    )
                 raise McpError("Run prepare to build the Decisions tool.")
             if not self.environ.get("OPENAI_API_KEY"):
                 raise McpError("Set OPENAI_API_KEY for the Decisions MCP server.")
-            command.append("/opt/joshua-mcp/" + DECISIONS_BINARY)
+            command.append("/opt/joshua-mcp/" + binary)
             if tracking_bag is not None:
                 bag = tracking_bag.resolve(strict=True)
                 if not bag.is_dir() or ":" in str(bag):

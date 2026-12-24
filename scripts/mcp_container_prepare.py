@@ -58,9 +58,12 @@ def main():
         "--@rules_python//python/config_settings:python_version="
         + ("3.10" if args.stack == "u22" else "3.12"),
     ]
+    binaries = BINARIES
+    if Path("/workspace/demos/decisions_tracking/BUILD").is_file():
+        binaries += ("demos/decisions_tracking/tracking_server",)
     targets = [
         "//" + name.rsplit("/", 1)[0] + ":" + name.rsplit("/", 1)[1]
-        for name in BINARIES
+        for name in binaries
     ]
     subprocess.run(["bazel", "build", *flags, *targets], check=True, stdout=sys.stderr)
     output_base = Path(
@@ -74,7 +77,7 @@ def main():
         ).strip()
     ).resolve()
     allowed = [Path("/workspace").resolve(), output_base]
-    for name in BINARIES:
+    for name in binaries:
         executable = bazel_bin / name
         copy_tree(executable, output / name, allowed)
         runfiles = executable.with_name(executable.name + ".runfiles")

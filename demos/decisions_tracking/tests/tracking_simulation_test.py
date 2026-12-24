@@ -1,6 +1,8 @@
 import asyncio
 import json
+import math
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 import httpx2
@@ -10,24 +12,30 @@ from robot.action.proto.action_packet_pb2 import JointCommand
 
 from ai.inference.manifest import repo_root
 from ai.inference.named_action_policy import (
+    ChoiceAnswer,
+    MeasuredTarget,
     NoCommand,
     PolicyResult,
     RequestId,
-    bind_question,
+    map_answer,
 )
 from ai.inference.policy_session import Evaluation, PolicyEvent
 from config.proto.config_pb2 import General
+from demos.decisions_tracking.pan_policy import bind_pan_question
+from demos.decisions_tracking.pan_tracking import load_tracking_config
+from demos.decisions_tracking.replay.tracking_replay import run_demo
+from demos.decisions_tracking.simulation.simulation_chat import (
+    SimulationGoalSession,
+    simulation_chat,
+)
 from simulation.mujoco.engine import MuJoCoEngine
-from tools.decisions.pan_tracking import load_tracking_config
-from tools.decisions.simulation_chat import SimulationGoalSession, simulation_chat
-from tools.decisions.tracking_replay import run_demo
 
 
 class PanMotionTest(unittest.TestCase):
     def setUp(self):
         config = load_tracking_config(
             repo_root()
-            / "config/config_preset/example/decisions_tracking_simulation.pbtxt"
+            / "demos/decisions_tracking/config/decisions_tracking_simulation.pbtxt"
         )
         self.engine = MuJoCoEngine(config.simulation)
         self.addCleanup(self.engine.close)
@@ -66,27 +74,92 @@ class PanMotionTest(unittest.TestCase):
             self.runner.step()
         return self.engine.data.ctrl[self.runner.actuator]
 
-    def test_zone_projection_uses_scene_calibration_for_achromatic_frames(self):
+    def frame_request(self, sequence, gray):
         runner = self.runner
         stamp = runner.now()
-        position = runner.packet(1, "joint_source", "rad", stamp)
+        position = runner.packet(sequence, "joint_source", "rad", stamp)
         position.position.position = 0
         runner.position(position)
+        frame = runner.packet(sequence, "camera_source", "rgb8", stamp)
+        frame.image.width = 3
+        frame.image.height = 1
+        frame.image.channels = 3
+        frame.image.encoding = "rgb8"
+        frame.image.data = bytes([gray]) * 9
+        return runner.frame(Mock(), 0, frame)
+
+    def test_zone_projection_uses_scene_calibration_for_achromatic_frames(self):
+        runner = self.runner
         for sequence, gray in enumerate((0, 127, 255), 1):
-            frame = runner.packet(sequence, "camera_source", "rgb8", stamp)
-            frame.image.width = 3
-            frame.image.height = 1
-            frame.image.channels = 3
-            frame.image.encoding = "rgb8"
-            frame.image.data = bytes([gray]) * 9
-            request = runner.frame(Mock(), 0, frame)
+            request = self.frame_request(sequence, gray)
             self.assertEqual(request.evidence[0].payload.description, "")
             self.assertEqual(request.measured_targets, ())
-            bound = bind_question(runner.settings.policy, request)
+            bound = bind_pan_question(runner.settings.policy, request)
             choices = {c.label: c for c in bound.choices}
             self.assertAlmostEqual(
                 choices["far_right"].position, np.arctan(0.25 / runner.focal_widths)
             )
+
+    def test_tracking_zones_project_from_the_sample_and_cannot_reverse(self):
+        policy = self.runner.settings.policy
+        question = self.runner.question
+        sample = self.frame_request(1, 127)
+        request = replace(
+            sample, tracking_focal_widths=1.08, action_range_rad=(-0.15, 0.15)
+        )
+        bound = bind_pan_question(policy, request)
+        question.tracking.horizontal_focal_length_widths = 1.08
+        self.assertEqual(bind_pan_question(policy, request).choices, bound.choices)
+        self.assertEqual(
+            bind_pan_question(policy, replace(request, tracking_focal_widths=0.1)),
+            NoCommand.INVALID_EVIDENCE,
+        )
+
+        def answer(label, latest):
+            return map_answer(
+                policy,
+                request,
+                bound,
+                ChoiceAnswer(request.id, question.id, label),
+                latest=replace(
+                    request.measured,
+                    id=replace(request.measured.id, sequence=2),
+                    value=latest,
+                ),
+                now_ns=sample.measured.received_monotonic_ns + 1,
+                max_age_ns=10,
+            )
+
+        for side, sign in (("left", -1), ("right", 1)):
+            for zone, offset in (("near", 0.04), ("pan", 0.11), ("far", 0.25)):
+                label = f"{zone}_{side}"
+                delta = min(0.15, math.atan(offset / 1.08))
+                self.assertAlmostEqual(
+                    answer(label, sign * 0.01).position, sign * delta
+                )
+                self.assertEqual(answer(label, sign * 0.15), NoCommand.NO_COMMAND)
+        self.assertEqual(answer("hold", 0), NoCommand.NO_COMMAND)
+        self.assertEqual(answer("stop", 0), NoCommand.GOAL_COMPLETE)
+        self.assertEqual(answer("fine_left", 0), NoCommand.UNKNOWN_CHOICE)
+        for focal in (0, -1, float("nan"), float("inf"), True):
+            self.assertEqual(
+                bind_pan_question(
+                    policy, replace(request, tracking_focal_widths=focal)
+                ),
+                NoCommand.INVALID_EVIDENCE,
+            )
+        for edge, side in ((-0.15, "left"), (0.15, "right")):
+            at_limit = replace(request, measured=replace(request.measured, value=edge))
+            choices = bind_pan_question(policy, at_limit).choices
+            for choice in choices:
+                if choice.label.endswith(side):
+                    self.assertTrue(choice.HasField("no_command"))
+        injected = replace(
+            request, measured_targets=(MeasuredTarget("pan_left", 0.4, "left"),)
+        )
+        self.assertEqual(
+            bind_pan_question(policy, injected), NoCommand.INVALID_EVIDENCE
+        )
 
     def test_pan_renews_smoothly_and_reverses_to_the_full_target(self):
         first = self.decide(0.1)
@@ -154,7 +227,7 @@ class PanMotionTest(unittest.TestCase):
 class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
     async def test_chat_observes_then_executes_one_step_on_the_simulated_joint(self):
         root = repo_root()
-        presets = root / "config/config_preset/example"
+        presets = root / "demos/decisions_tracking/config"
         config = load_tracking_config(presets / "decisions_tracking_simulation.pbtxt")
         config.robot.SetInParent()
         with self.assertRaisesRegex(ValueError, "hardware-free"):
@@ -162,7 +235,9 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
         config.ClearField("robot")
         goals = simulation_chat(config)
         answers = []
-        trace = json.loads((root / "tools/decisions/tracking_trace.json").read_text())
+        trace = json.loads(
+            (root / "demos/decisions_tracking/replay/tracking_trace.json").read_text()
+        )
 
         def answer(request):
             body = json.loads(request.content)
@@ -219,7 +294,7 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
     async def test_bounded_steps_can_center_or_reframe_the_same_mug(self):
         root = repo_root()
         config = load_tracking_config(
-            root / "config/config_preset/example/decisions_tracking_simulation.pbtxt"
+            root / "demos/decisions_tracking/config/decisions_tracking_simulation.pbtxt"
         )
         self.assertEqual(config.general.operation_mode, General.MODE_SIMULATION)
         self.assertFalse(config.HasField("robot"))
@@ -258,7 +333,9 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(goal=goal):
                 engine.reset()
                 trace = json.loads(
-                    (root / "tools/decisions/tracking_trace.json").read_text()
+                    (
+                        root / "demos/decisions_tracking/replay/tracking_trace.json"
+                    ).read_text()
                 )
                 trace["goal"] = goal
                 trace["events"] = trace["events"][:4]

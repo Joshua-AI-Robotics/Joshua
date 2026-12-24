@@ -90,7 +90,10 @@ class RuntimeTest(unittest.TestCase):
                 code = 1
             else:
                 stage = Path(kwargs["env"]["JOSHUA_MCP_ARTIFACTS"])
-                for name in runtime.PREPARED_BINARIES:
+                binaries = runtime.PREPARED_BINARIES
+                if (self.root / "demos/decisions_tracking/BUILD").is_file():
+                    binaries += (runtime.TRACKING_BINARY,)
+                for name in binaries:
                     if name.endswith("/image_observer") and self.missing_camera_helper:
                         continue
                     target = stage / name
@@ -750,7 +753,29 @@ class RuntimeTest(unittest.TestCase):
             ):
                 runtime.main(["serve-decisions", option, str(self.root)])
 
+    def test_decisions_without_demo_supports_chat_and_rejects_tracking(self):
+        state = self.prepare()
+        self.runtime.environ["OPENAI_API_KEY"] = "test"
+        with mock.patch.object(runtime, "require_host"), mock.patch.object(
+            runtime, "source_manifest", return_value=state["source"]
+        ), mock.patch.object(runtime.subprocess, "Popen") as launch:
+            launch.return_value.wait.return_value = 0
+            self.runtime.serve(mode="serve-decisions")
+            self.assertIn(
+                "/opt/joshua-mcp/" + runtime.DECISIONS_BINARY, launch.call_args.args[0]
+            )
+            with self.assertRaisesRegex(runtime.McpError, "tracking demo"):
+                self.runtime.serve(
+                    mode="serve-decisions",
+                    tracking_bag=self.root,
+                    tracking_preset=self.root,
+                )
+            launch.assert_called_once()
+
     def test_tracking_recording_and_custom_preset_mount_read_only(self):
+        demo = self.root / "demos/decisions_tracking"
+        demo.mkdir(parents=True)
+        (demo / "BUILD").touch()
         state = self.prepare()
         bag = self.root / "simulation recording"
         bag.mkdir()
@@ -765,6 +790,7 @@ class RuntimeTest(unittest.TestCase):
                 mode="serve-decisions", tracking_bag=bag, tracking_preset=preset
             )
         command = launch.call_args.args[0]
+        self.assertIn("/opt/joshua-mcp/" + runtime.TRACKING_BINARY, command)
         self.assertIn(f"{bag}:/tracking-bag:ro", command)
         self.assertIn(f"{preset}:/tracking-preset.pbtxt:ro", command)
         self.assertEqual(
@@ -1273,9 +1299,18 @@ class PackagingTest(unittest.TestCase):
         self.root = Path(self.temp.name)
 
     def test_prepare_retains_all_binaries_and_image_observer_runfiles(self):
+        self.check_package(runtime.PREPARED_BINARIES)
+
+    def test_prepare_includes_replay_only_with_demo(self):
+        demo = self.root / "workspace/demos/decisions_tracking"
+        demo.mkdir(parents=True)
+        (demo / "BUILD").touch()
+        self.check_package((*runtime.PREPARED_BINARIES, runtime.TRACKING_BINARY))
+
+    def check_package(self, binaries):
         bazel = self.root / "bazel"
         binary_root = bazel / "bin"
-        for name in runtime.PREPARED_BINARIES:
+        for name in binaries:
             target = binary_root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("executable")
@@ -1285,6 +1320,8 @@ class PackagingTest(unittest.TestCase):
         output = self.root / "output"
 
         def path(value):
+            if str(value).startswith("/workspace/"):
+                return self.root / str(value).lstrip("/")
             return output if value == "/artifacts" else Path(value)
 
         def info(args, **_kwargs):
@@ -1298,7 +1335,7 @@ class PackagingTest(unittest.TestCase):
             "sys.argv", ["mcp_container_prepare.py", "--stack", "u22"]
         ):
             self.assertEqual(packager.main(), 0)
-        for name in runtime.PREPARED_BINARIES:
+        for name in binaries:
             package, binary = name.rsplit("/", 1)
             self.assertIn(f"//{package}:{binary}", build.call_args.args[0])
             self.assertEqual((output / name).read_text(), "executable")

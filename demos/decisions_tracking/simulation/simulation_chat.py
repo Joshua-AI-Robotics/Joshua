@@ -12,11 +12,11 @@ from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 from ai.inference.manifest import repo_root
 from ai.inference.named_action_policy import NoCommand
 from config.proto.config_pb2 import General
+from demos.decisions_tracking.goal_chat import GoalChat
+from demos.decisions_tracking.pan_tracking import PanTracking, load_tracking_config
 from simulation.mujoco.engine import MuJoCoEngine
 from simulation.proto import simulation_pb2
-from tools.decisions.pan_tracking import PanTracking, load_tracking_config
 from tools.mcp.chat_server import serve_chat
-from tools.mcp.goal_chat import GoalChat
 
 
 class SimulationGoalSession(PanTracking):
@@ -181,7 +181,7 @@ if __name__ == "__main__":
         "--config",
         type=Path,
         default=repo_root()
-        / "config/config_preset/example/decisions_tracking_simulation.pbtxt",
+        / "demos/decisions_tracking/config/decisions_tracking_simulation.pbtxt",
     )
     args = parser.parse_args()
     asyncio.run(serve_chat(goals=simulation_chat(load_tracking_config(args.config))))

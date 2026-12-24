@@ -8,7 +8,10 @@ from contextlib import asynccontextmanager
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ai.inference.manifest import repo_root
-from tools.decisions.sample_validation import require_same_clock, tracking_topics
+from demos.decisions_tracking.sample_validation import (
+    require_same_clock,
+    tracking_topics,
+)
 
 
 async def _read_message(stream):
@@ -34,7 +37,7 @@ async def bag_trace(config, path):
     (question,) = model.openai_decisions_config.policy.questions
     camera, encoder = tracking_topics(model)
     reader = await asyncio.create_subprocess_exec(
-        repo_root() / "tools/decisions/bag_reader",
+        repo_root() / "demos/decisions_tracking/bag_reader",
         path,
         camera,
         encoder,

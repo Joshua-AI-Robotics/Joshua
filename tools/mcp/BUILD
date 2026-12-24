@@ -20,6 +20,7 @@ py_library(
         "interfaces.py",
         "snapshot_observer.py",
     ],
+    visibility = ["//visibility:public"],
     deps = [
         ":observation_source",
     ] + mcp_requirement("mcp"),
@@ -205,7 +206,7 @@ ros2_cpp_binary(
 py_library(
     name = "decisions_request",
     srcs = ["decisions_chat_router.py"],
-    visibility = ["//tools/decisions:__pkg__"],
+    visibility = ["//visibility:public"],
     deps = [
         "//ai/inference:agent",
         "//ai/models/openai_decisions:adapter",
@@ -214,20 +215,9 @@ py_library(
 )
 
 py_library(
-    name = "goal_chat",
-    srcs = ["goal_chat.py"],
-    visibility = ["//tools/decisions:__pkg__"],
-    deps = [
-        "//ai/inference:agent",
-        "//ai/inference:goals",
-        "//ai/inference:named_action_policy",
-    ],
-)
-
-py_library(
     name = "chat_server",
     srcs = ["chat_server.py"],
-    visibility = ["//tools/decisions:__pkg__"],
+    visibility = ["//visibility:public"],
     deps = [
         ":decisions_request",
     ] + model_requirement("openai_decisions", "openai") + mcp_requirement("mcp"),
@@ -238,30 +228,30 @@ py_binary(
     srcs = ["decisions_server.py"],
     deps = [
         ":chat_server",
-        ":goal_chat",
         ":observation_server_lib",
-        "//tools/decisions:bag",
-        "//tools/decisions:pan_tracking",
-        "//tools/decisions:tracking_replay",
     ],
+)
+
+py_library(
+    name = "decisions_fixture",
+    testonly = True,
+    srcs = ["decisions_fixture.py"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":chat_server",
+        ":decisions_request",
+        ":observation_server_lib",
+    ] + model_requirement("openai_decisions", "httpx2") + model_requirement("openai_decisions", "openai"),
 )
 
 py_test(
     name = "decisions_request_test",
     srcs = ["decisions_chat_router_test.py"],
-    data = [
-        "//config/config_preset:example/decisions_tracking_simulation.pbtxt",
-        "//tools/decisions:tracking_trace.json",
-    ],
     main = "decisions_chat_router_test.py",
     deps = [
         ":chat_server",
+        ":decisions_fixture",
         ":decisions_request",
-        ":goal_chat",
         ":observation_server_lib",
-        "//ai/inference:agent",
-        "//ai/inference:manifest",
-        "//tools/decisions:pan_tracking",
-        "//tools/decisions:tracking_replay",
     ] + mcp_requirement("mcp") + model_requirement("openai_decisions", "httpx2") + model_requirement("openai_decisions", "openai"),
 )

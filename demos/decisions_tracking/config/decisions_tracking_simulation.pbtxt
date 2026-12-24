@@ -1,0 +1,85 @@
+general {
+  operation_mode: MODE_SIMULATION
+  robot_type: ROBOT_TYPE_MANIPULATOR_ARM
+  name: "decisions_tracking_simulation"
+}
+simulation {
+  backend: SIM_BACKEND_MUJOCO
+  model_path: "demos/decisions_tracking/simulation/scene.xml"
+  mode: MODE_OFFSCREEN
+  offscreen { camera_name: "head" width: 480 height: 320 num_steps: 1 }
+}
+ai {
+  models {
+    single_models {
+      model_type: OPENAI_DECISIONS
+      node {
+        subscriptions { topic: "/tracking/frame" ros2_data_type: UINT8_MULTI_ARRAY }
+        subscriptions { topic: "/tracking/pan" ros2_data_type: UINT8_MULTI_ARRAY }
+      }
+      openai_decisions_config {
+        model: "gpt-6-luna"
+        min_route_confidence: 0.7
+        min_confidence: 0.5
+        max_receipt_age_ms: 500
+        deadline_ms: 450
+        max_attempts: 1
+        policy {
+          requirements {
+            version: 1
+            evidence { name: "frame" kind: RGB8 }
+            evidence { name: "goal" kind: JSON }
+            joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -0.5 maximum: 0.5 }
+          }
+          questions {
+            id: "next_action"
+            operator_goal { directional_tracking: true }
+            tracking {
+              max_sample_skew_ms: 30
+            }
+            inputs: "frame"
+            inputs: "goal"
+            joint_name: "pan"
+            choices {
+              label: "pan_left"
+              description: "Pan left by a full step. Shifts the subject right about 10% of the image width."
+              position_delta: -0.1
+            }
+            choices {
+              label: "pan_right"
+              description: "Pan right by a full step. Shifts the subject left about 10% of the image width."
+              position_delta: 0.1
+            }
+            choices {
+              label: "half_left"
+              description: "Pan left by half a step. Shifts the subject right about 5% of the image width."
+              position_delta: -0.05
+            }
+            choices {
+              label: "half_right"
+              description: "Pan right by half a step. Shifts the subject left about 5% of the image width."
+              position_delta: 0.05
+            }
+            choices {
+              label: "fine_left"
+              description: "Pan slightly left. Shifts the subject right about 2.5% of the image width."
+              position_delta: -0.025
+            }
+            choices {
+              label: "fine_right"
+              description: "Pan slightly right. Shifts the subject left about 2.5% of the image width."
+              position_delta: 0.025
+            }
+            choices {
+              label: "hold"
+              description: "Hold when the subject is missing or uncertain, or the requested framing is satisfied. For centering, hold only if even a fine pan would not improve alignment of the body centerline."
+              no_command {}
+            }
+            choices { label: "finished" description: "End a completed one-time task." no_command { goal_effect: COMPLETE_GOAL } }
+            choices { label: "ask_operator" description: "Pause for clarification when the instruction or subject is ambiguous." no_command { goal_effect: ASK_OPERATOR } }
+          }
+        }
+      }
+    }
+  }
+}

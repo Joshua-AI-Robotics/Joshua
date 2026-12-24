@@ -67,6 +67,7 @@ class PolicyRequest:
     action_range_rad: tuple[float, float] | None = None
     measured_targets: tuple[MeasuredTarget, ...] = ()
     tracking_focal_widths: float | None = None
+    instructions: str | None = None
 
     @property
     def directional(self) -> bool:
@@ -172,12 +173,16 @@ def sample_ids(request: PolicyRequest) -> tuple[SampleId, ...]:
     return ids if request.measured is None else (*ids, request.measured.id)
 
 
+def _joint_limits(joint, action_range_rad):
+    if action_range_rad is None:
+        return joint.minimum, joint.maximum
+    lower, upper = action_range_rad
+    return max(lower, joint.minimum), min(upper, joint.maximum)
+
+
 def goal_capabilities(policy, question, action_range_rad=None, measured_rad=None):
     joint = next(j for j in policy.requirements.joints if j.name == question.joint_name)
-    lower, upper = joint.minimum, joint.maximum
-    if action_range_rad is not None:
-        lower = max(lower, action_range_rad[0])
-        upper = min(upper, action_range_rad[1])
+    lower, upper = _joint_limits(joint, action_range_rad)
     actions = {}
     for choice in question.choices:
         if choice.HasField("position_delta"):
@@ -204,44 +209,29 @@ def goal_capabilities(policy, question, action_range_rad=None, measured_rad=None
     }
 
 
-def question_instructions(question):
+def question_instructions(question, request=None):
     if question.HasField("operator_goal"):
-        if question.operator_goal.directional_tracking:
-            return (
-                "Locate the subject specified by the operator in this image. "
-                "Choose the horizontal zone containing the center of its main body, "
-                "excluding handles. Measure x from 0% at the left edge to 100% at "
-                "the right edge. Hold if centered, missing, clipped or ambiguous. "
-                "Keep tracking active when the subject disappears."
-            )
         return (
-            "For centering, align the requested subject's main body centerline "
-            "with the frame center. Hold when missing or ambiguous. For other "
-            "goals, select the action that best fulfills the instruction."
-        )
+            request.instructions if request is not None else None
+        ) or "Select the action that best fulfills the operator's instruction."
     return question.prompt
 
 
-def _valid_target(target, request, joint):
+def _valid_target(target, lower, upper):
     return (
         isinstance(target, MeasuredTarget)
         and isinstance(target.label, str)
         and bool(target.label.strip())
         and type(target.position) in (int, float)
-        and joint.minimum <= target.position <= joint.maximum
-        and (
-            request.action_range_rad is None
-            or request.action_range_rad[0]
-            <= target.position
-            <= request.action_range_rad[1]
-        )
+        and lower <= target.position <= upper
     )
 
 
-def _direction_question(question, request, joint):
+def _direction_question(question, request, lower, upper, directional_choices):
     focal = request.tracking_focal_widths
     if (
-        not question.operator_goal.directional_tracking
+        directional_choices is None
+        or not question.operator_goal.directional_tracking
         or not question.HasField("tracking")
         or request.measured_targets
         or type(focal) not in (int, float)
@@ -253,50 +243,26 @@ def _direction_question(question, request, joint):
         )
     ):
         return NoCommand.INVALID_EVIDENCE
-    lower, upper = joint.minimum, joint.maximum
-    if request.action_range_rad is not None:
-        lower = max(lower, request.action_range_rad[0])
-        upper = min(upper, request.action_range_rad[1])
     origin = request.measured.value
-    if not lower <= origin <= upper:
-        return NoCommand.INVALID_MEASURED_POSITION
     bound = NamedActionPolicy.Question()
     bound.CopyFrom(question)
     bound.ClearField("choices")
-    for label, start, end, center in (
-        ("far_left", 0, 32, 25),
-        ("pan_left", 32, 43, 39),
-        ("near_left", 43, 48, 46),
-        ("near_right", 52, 57, 54),
-        ("pan_right", 57, 68, 61),
-        ("far_right", 68, 100, 75),
-    ):
-        choice = bound.choices.add(
-            label=label,
-            description=f"Subject center at x between {start}% and {end}%.",
-        )
-        offset = math.atan((center - 50) / (100 * focal))
-        target = min(upper, max(lower, origin + offset))
-        if target == origin:
-            choice.no_command.SetInParent()
-        else:
-            choice.position = target
-    bound.choices.add(
-        label="hold",
-        description="Center at x from 48% to 52%, missing, clipped or ambiguous.",
-    ).no_command.SetInParent()
-    bound.choices.add(
-        label="stop",
-        description=(
-            "End the goal if the operator requests a stop or a one-time task "
-            "is complete."
-        ),
-    ).no_command.goal_effect = NamedActionPolicy.NoCommand.COMPLETE_GOAL
+    bound.choices.extend(directional_choices(origin, focal, lower, upper))
+    labels = {choice.label for choice in bound.choices}
+    if not 2 <= len(labels) == len(bound.choices) <= 255:
+        return NoCommand.INVALID_EVIDENCE
+    for choice in bound.choices:
+        if not choice.label.strip():
+            return NoCommand.INVALID_EVIDENCE
+        if not choice.HasField("no_command") and (
+            not choice.HasField("position") or not lower <= choice.position <= upper
+        ):
+            return NoCommand.INVALID_EVIDENCE
     return bound
 
 
 def bind_question(
-    policy: NamedActionPolicy, request: PolicyRequest
+    policy: NamedActionPolicy, request: PolicyRequest, *, directional_choices=None
 ) -> NamedActionPolicy.Question | NoCommand:
     if (
         type(request.version) is not int
@@ -326,13 +292,14 @@ def bind_question(
         return NoCommand.INVALID_EVIDENCE
 
     joint = next(j for j in policy.requirements.joints if j.name == question.joint_name)
+    lower, upper = _joint_limits(joint, request.action_range_rad)
     measured = request.measured
     if measured is not None:
         if (
             measured.joint_name != joint.name
             or measured.unit != joint.unit
             or type(measured.value) not in (int, float)
-            or not joint.minimum <= measured.value <= joint.maximum
+            or not lower <= measured.value <= upper
         ):
             return NoCommand.INVALID_MEASURED_POSITION
     if measured is None and any(c.HasField("position_delta") for c in question.choices):
@@ -347,7 +314,7 @@ def bind_question(
         if max(stamps) - min(stamps) > question.tracking.max_sample_skew_ms * 1_000_000:
             return NoCommand.MISALIGNED
     if request.directional:
-        return _direction_question(question, request, joint)
+        return _direction_question(question, request, lower, upper, directional_choices)
     if question.operator_goal.directional_tracking:
         fixed = NamedActionPolicy.Question()
         fixed.CopyFrom(question)
@@ -365,7 +332,7 @@ def bind_question(
         bound.CopyFrom(question)
         for target in request.measured_targets:
             if (
-                not _valid_target(target, request, joint)
+                not _valid_target(target, lower, upper)
                 or target.label in labels
                 or not isinstance(target.description, str)
                 or not target.description.strip()
@@ -452,12 +419,8 @@ def map_answer(
         target = measured.value + choice.position_delta
     else:
         target = choice.position
-    if (
-        request.action_range_rad is not None
-        and not request.action_range_rad[0] <= target <= request.action_range_rad[1]
-    ):
-        return NoCommand.TARGET_OUT_OF_BOUNDS
-    if not joint.minimum <= target <= joint.maximum:
+    lower, upper = _joint_limits(joint, request.action_range_rad)
+    if not lower <= target <= upper:
         return NoCommand.TARGET_OUT_OF_BOUNDS
     return JointCommand(
         joint_name=joint.name,

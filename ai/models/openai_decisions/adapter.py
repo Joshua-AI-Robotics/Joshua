@@ -117,6 +117,7 @@ def _request_content(settings, request, question):
 
 
 async def _predict(settings, api, request, question):
+    min_confidence = settings.min_confidence
     details = {"model": settings.model}
 
     encoding = asyncio.create_task(
@@ -134,7 +135,7 @@ async def _predict(settings, api, request, question):
             api,
             model=settings.model,
             name=question.id,
-            instructions=question_instructions(question),
+            instructions=question_instructions(question, request),
             choices=choices,
             content=body,
         )
@@ -150,7 +151,7 @@ async def _predict(settings, api, request, question):
         api_request_id=decision.request_id,
         tokens=decision.tokens,
     )
-    if decision.confidence < settings.min_confidence:
+    if decision.confidence < min_confidence:
         return Prediction(NoCommand.LOW_CONFIDENCE, details)
     return Prediction(ChoiceAnswer(request.id, question.id, decision.choice), details)
 

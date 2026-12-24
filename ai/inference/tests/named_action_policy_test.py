@@ -1,5 +1,4 @@
 import copy
-import math
 import os
 import subprocess
 import unittest
@@ -91,6 +90,17 @@ class NamedActionPolicyTest(unittest.TestCase):
             lambda q, req: ChoiceAnswer(req.id, q.id, label),
         )
 
+    def test_measured_position_must_be_inside_the_action_range(self):
+        request = replace(self.request, action_range_rad=(0.4, 0.6))
+        for value in (0.39, 0.4, 0.6, 0.61):
+            with self.subTest(value=value):
+                measured = replace(self.measured, value=value)
+                bound = bind_question(self.policy, replace(request, measured=measured))
+                if 0.4 <= value <= 0.6:
+                    self.assertEqual(bound.id, request.question_id)
+                else:
+                    self.assertEqual(bound, NoCommand.INVALID_MEASURED_POSITION)
+
     def test_measured_targets_require_opt_in_and_cannot_override_policy(self):
         policy = copy.deepcopy(self.policy)
         question = next(q for q in policy.questions if q.id == self.request.question_id)
@@ -121,7 +131,7 @@ class NamedActionPolicyTest(unittest.TestCase):
                 NoCommand.INVALID_EVIDENCE,
             )
 
-    def test_tracking_zones_project_from_the_sample_and_cannot_reverse(self):
+    def test_directional_request_requires_a_trusted_binding(self):
         policy = copy.deepcopy(self.policy)
         question = next(q for q in policy.questions if q.id == self.request.question_id)
         question.tracking.max_sample_skew_ms = 10
@@ -136,53 +146,23 @@ class NamedActionPolicyTest(unittest.TestCase):
         )
         self.assertEqual(bind_question(policy, request), NoCommand.INVALID_EVIDENCE)
         question.operator_goal.directional_tracking = True
-        bound = bind_question(policy, request)
-        question.tracking.horizontal_focal_length_widths = 1.08
-        self.assertEqual(bind_question(policy, request).choices, bound.choices)
-        self.assertEqual(
-            bind_question(policy, replace(request, tracking_focal_widths=0.1)),
-            NoCommand.INVALID_EVIDENCE,
-        )
+        self.assertEqual(bind_question(policy, request), NoCommand.INVALID_EVIDENCE)
 
-        def answer(label, latest):
-            return map_answer(
-                policy,
-                request,
-                bound,
-                ChoiceAnswer(request.id, question.id, label),
-                latest=replace(
-                    request.measured, id=SampleId("encoder", 3, 9), value=latest
-                ),
-                now_ns=6,
-                max_age_ns=10,
-            )
+        def bind(target):
+            def directions(origin, focal, lower, upper):
+                return (NamedActionPolicy.Choice(label="stay", position=origin), target)
 
-        for side, sign in (("left", -1), ("right", 1)):
-            for zone, offset in (("near", 0.04), ("pan", 0.11), ("far", 0.25)):
-                label = f"{zone}_{side}"
-                delta = min(0.15, math.atan(offset / 1.08))
-                self.assertAlmostEqual(
-                    answer(label, 0.5 + sign * 0.01).position, 0.5 + sign * delta
-                )
-                self.assertEqual(answer(label, 0.5 + sign * 0.15), NoCommand.NO_COMMAND)
-        self.assertEqual(answer("hold", 0.5), NoCommand.NO_COMMAND)
-        self.assertEqual(answer("stop", 0.5), NoCommand.GOAL_COMPLETE)
-        self.assertEqual(answer("fine_left", 0.5), NoCommand.UNKNOWN_CHOICE)
-        for focal in (0, -1, float("nan"), float("inf"), True):
-            self.assertEqual(
-                bind_question(policy, replace(request, tracking_focal_widths=focal)),
-                NoCommand.INVALID_EVIDENCE,
-            )
-        for edge, side in ((0.35, "left"), (0.65, "right")):
-            at_limit = replace(request, measured=replace(request.measured, value=edge))
-            choices = bind_question(policy, at_limit).choices
-            for choice in choices:
-                if choice.label.endswith(side):
-                    self.assertTrue(choice.HasField("no_command"))
-        injected = replace(
-            request, measured_targets=(MeasuredTarget("pan_left", 0.4, "left"),)
-        )
-        self.assertEqual(bind_question(policy, injected), NoCommand.INVALID_EVIDENCE)
+            return bind_question(policy, request, directional_choices=directions)
+
+        valid = NamedActionPolicy.Choice(label="move", position=0.6)
+        self.assertEqual(bind(valid).choices[1], valid)
+        for invalid in (
+            NamedActionPolicy.Choice(label="stay", position=0.6),
+            NamedActionPolicy.Choice(label=" ", position=0.6),
+            NamedActionPolicy.Choice(label="move", position=0.7),
+            NamedActionPolicy.Choice(label="move", position_delta=0.1),
+        ):
+            self.assertEqual(bind(invalid), NoCommand.INVALID_EVIDENCE)
 
     def test_non_head_replay(self):
         sink = []

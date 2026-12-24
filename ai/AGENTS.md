@@ -119,9 +119,9 @@ ROS 2 policy execution
 
 The [registry](models/registry.py) imports the entrypoint from the selected
 model’s manifest. The ROS 2 entry point runs numeric adapters such as
-RandomNoise. A skill can start the same host with explicit packet bindings
-for named actions. Applications without a ROS node can use the
-[runtime contract](inference/AGENTS.md) directly.
+RandomNoise. Skills can use the same host with explicit packet
+bindings for named actions. Simulation and replay use the same
+[runtime contract](inference/AGENTS.md) directly without a ROS node.
 
 Agents are supplied by the calling application. For example, the chat router
 uses [OpenAIDecisionsAgent](models/openai_decisions/agent.py) by default. An application can

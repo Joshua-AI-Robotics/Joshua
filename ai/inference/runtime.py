@@ -8,7 +8,6 @@ from abc import abstractmethod
 from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from functools import partial
 
 from ai.inference.adapter import InferenceAdapter
 from ai.inference.named_action_policy import (
@@ -51,14 +50,18 @@ class ChoicePolicyAdapter(InferenceAdapter):
         return PolicyRuntime(self).session(**bindings)
 
 
-async def _evaluate(settings, predict, latest_feedback, clock, request):
+async def _evaluate(
+    settings, predict, latest_feedback, clock, request, directional_choices
+):
     def finish(outcome, details, choice=None):
         return Evaluation(
             PolicyResult(request.id, sample_ids(request), outcome, choice=choice),
             details,
         )
 
-    question = bind_question(settings.policy, request)
+    question = bind_question(
+        settings.policy, request, directional_choices=directional_choices
+    )
     if isinstance(question, NoCommand):
         return finish(question, {})
     prediction = await predict(request, copy.deepcopy(question))
@@ -211,6 +214,8 @@ class PolicyRuntime:
         clock=None,
         latest_feedback=None,
         schedule_at=None,
+        directional_choices=None,
+        configure=None,
     ):
         if clock is None:
             clock = self._clock
@@ -221,17 +226,27 @@ class PolicyRuntime:
             settings = copy.deepcopy(self.adapter.settings)
             if settings.policy.requirements != spec.named_action_policy:
                 raise ValueError("Policy requirements changed after initialization")
-            async with self.adapter.predictor(
-                copy.deepcopy(settings), client
-            ) as predict:
+            provider = copy.deepcopy(settings)
+            async with self.adapter.predictor(provider, client) as predict:
+
+                def evaluate(request):
+                    if configure is not None:
+                        configure(settings, provider)
+                    return _evaluate(
+                        settings,
+                        predict,
+                        latest_feedback,
+                        clock,
+                        request,
+                        directional_choices,
+                    )
+
                 session = PolicySession(
                     run=run,
                     config=config_id,
                     deadline_ms=settings.deadline_ms,
                     max_receipt_age_ms=settings.max_receipt_age_ms,
-                    evaluate=partial(
-                        _evaluate, settings, predict, latest_feedback, clock
-                    ),
+                    evaluate=evaluate,
                     record=record,
                     sink=sink,
                     clock=clock,

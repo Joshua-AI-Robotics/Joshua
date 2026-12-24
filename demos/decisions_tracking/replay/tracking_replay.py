@@ -9,10 +9,13 @@ from openai import AsyncOpenAI
 from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
 
 from ai.inference.named_action_policy import NoCommand
-from tools.decisions.pan_tracking import PanTracking
-from tools.decisions.sample_validation import require_same_clock, validate_sample
+from demos.decisions_tracking.goal_chat import GoalChat
+from demos.decisions_tracking.pan_tracking import PanTracking
+from demos.decisions_tracking.sample_validation import (
+    require_same_clock,
+    validate_sample,
+)
 from tools.mcp.decisions_chat_router import DecisionsRequests
-from tools.mcp.goal_chat import GoalChat
 
 
 def _packet(record, kind, clock_id):

@@ -17,11 +17,8 @@
 
 This plan owns the camera-head task, A/B hardware, calibration, and controller
 comparison protocol. Section 3 onward specifies the R2S2R learning variant.
-The [Decisions API plan](OPENAI_DECISIONS_CAMERA_HEAD_DEMO.md) adds its adapter
-and D gates to the same head; it can use the C0/C1 head preparation without
-waiting for R2S2R model fitting, training, or transfer gates.
-
-Both variants inherit the nervous-system plan's
+The [Decisions tracking demo](../demos/decisions_tracking/AGENTS.md#camera-head-demo-presets) and
+the trained controller inherit the nervous-system plan's
 [runtime contract](ROBOT_NERVOUS_SYSTEM_DEMO.md#4-shared-interfaces-and-simulator-behavior),
 [measurement rules](ROBOT_NERVOUS_SYSTEM_DEMO.md#5-reliability-and-integration-evidence),
 and [evidence record](ROBOT_NERVOUS_SYSTEM_DEMO.md#evidence-record).
@@ -100,7 +97,7 @@ through the shared control contract; keep the rig and application interfaces sta
 | --- | --- | --- |
 | Conventional controller | Local detector-derived bearing/validity and measured joint state feed a fixed controller. | Reference tracking behavior and local latency; no policy training. |
 | R2S2R | The same state-based observation contract feeds a simulation-trained checkpoint. | Compare nominal-simulation and calibrated/randomized-simulation policies with equal training budgets. Preserve model, training, and real-transfer provenance. |
-| [Decisions API](OPENAI_DECISIONS_CAMERA_HEAD_DEMO.md) | Recent image, target description, and measured state produce a fixed choice, mapped locally to bounded pan movement. | Pin prompt/model/preprocessing and record API delay, usage/cost, accepted/rejected answers, and physical results; no task-specific training run. |
+| [Decisions API](../demos/decisions_tracking/AGENTS.md#camera-head-demo-presets) | Recent image, target description, and measured state produce a fixed choice, mapped locally to bounded pan movement. | Pin prompt/model/preprocessing and record API delay, usage/cost, accepted/rejected answers, and physical results; no task-specific training run. |
 
 Freeze the target trajectories and speed range, lighting, angular envelope, trial
 duration, tracking-error tolerance, target-loss allowance, smoothness limit, and
@@ -121,7 +118,7 @@ versus command-to-measured-response delay. API runs additionally report request
 latency percentiles/maxima, timeouts, request/token counts, and actual cost.
 
 The R2S2R C4/C6 target is 45/50 held-out successful trials on each A/B configuration;
-it remains proposed until qualified. API acceptance bounds are frozen at D0.
+it remains proposed until qualified.
 Neither approach is required to outperform the conventional controller. The
 integration claim is supported by measured setup/change effort and artifacts.
 

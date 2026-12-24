@@ -74,6 +74,12 @@ evidence workflow and the outstanding physical qualification gates.
 | MuJoCo engine | [simulation/AGENTS.md](../simulation/AGENTS.md) |
 | Standalone Xbox controller input and ROS interface | [Xbox controller README](../tools/teleop/xbox_controller/README.md) |
 
+## Runnable demos
+
+The Decisions camera-head application, replay and offline tests live in
+`demos/decisions_tracking/`. Its `AGENTS.md` covers the entry points,
+device checks, test fixtures and recording workflow.
+
 ## Temporary demo plans — planned for removal
 
 These documents were moved from `doc/` to keep documentation under `docs/`.
