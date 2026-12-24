@@ -156,11 +156,20 @@ class LinuxBackend final : public PeripheralBackend {
     ABSL_RETURN_IF_ERROR(system_->Write(chip + "/export", channel));
     const uint64_t period = 1000000000ull / r.config.pwm().frequency_hz();
     auto output = std::make_shared<robot::board::Pwm>(system_, chip, map.channel, period);
-    // Export creates a disabled channel; initialize duty to zero before changing
-    // period, then apply the configured duty while it remains disabled.
-    auto status = system_->Write(path + "/enable", "0");
-    if (status.ok()) status = system_->Write(path + "/duty_cycle", "0");
-    if (status.ok()) status = system_->Write(path + "/period", std::to_string(period));
+    auto initialize = [&]() -> absl::Status {
+      ABSL_ASSIGN_OR_RETURN(auto enabled, system_->Read(path + "/enable"));
+      ABSL_ASSIGN_OR_RETURN(auto current, system_->Read(path + "/period"));
+      // A freshly exported channel can have period zero. Even a no-op
+      // disable is invalid until the first nonzero period is installed.
+      const bool fresh =
+          (enabled == "0" || enabled == "0\n") && (current == "0" || current == "0\n");
+      if (!fresh) {
+        ABSL_RETURN_IF_ERROR(system_->Write(path + "/enable", "0"));
+        ABSL_RETURN_IF_ERROR(system_->Write(path + "/duty_cycle", "0"));
+      }
+      return system_->Write(path + "/period", std::to_string(period));
+    };
+    auto status = initialize();
     if (status.ok()) status = output->SetDutyCycle(r.config.pwm().initial_duty_cycle());
     if (!status.ok()) {
       auto cleanup = output->Close();

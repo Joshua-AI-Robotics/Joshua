@@ -176,6 +176,42 @@ TEST_F(HostStepDirTest, ReversalFinishesPulseThenHoldsAndSetsDirection) {
   EXPECT_EQ(pulse->position(), -1);
 }
 
+TEST_F(HostStepDirTest, ReenableRetainsRateLimitAfterCompletedPulse) {
+  Start(1);
+  ASSERT_TRUE(Tick(1000).ok());
+  ASSERT_TRUE(Tick(2000).ok());
+  ASSERT_TRUE(Tick(3000).ok());
+  ASSERT_TRUE(pulse->Disable().ok());
+  Start(2);
+  for (auto t : {4000, 5000, 11999}) {
+    ASSERT_TRUE(Tick(t).ok());
+    EXPECT_EQ(Rises(), 1);
+  }
+  ASSERT_TRUE(Tick(12000).ok());
+  EXPECT_EQ(Rises(), 2);
+}
+
+TEST_F(HostStepDirTest, ForcedFallRestartsLowHoldWithoutWaitingToDisable) {
+  resource.config.set_step_pulse_width_us(5000);
+  Reset();
+  Start(1);
+  ASSERT_TRUE(Tick(1000).ok());
+  ASSERT_TRUE(Tick(2000).ok());
+  ASSERT_TRUE(step->value);
+  now = At(10000);  // No service since the rise.
+  ASSERT_TRUE(pulse->Disable().ok());
+  EXPECT_FALSE(step->value);
+  EXPECT_FALSE(enable->value);
+  Start(2);
+  for (auto t : {11000, 12000, 14999}) {
+    ASSERT_TRUE(Tick(t).ok());
+    EXPECT_EQ(Rises(), 1);
+  }
+  ASSERT_TRUE(Tick(15000).ok());
+  ASSERT_TRUE(Tick(16000).ok());
+  EXPECT_EQ(Rises(), 2);
+}
+
 TEST_F(HostStepDirTest, DisableStopsEnableFirstAndDoesNotResumeOldTarget) {
   Start(100);
   ASSERT_TRUE(Tick(0).ok());

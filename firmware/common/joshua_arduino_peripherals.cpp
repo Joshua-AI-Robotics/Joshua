@@ -12,6 +12,16 @@
 #include <esp_arduino_version.h>
 #endif
 namespace {
+void ConfigureOutput(uint8_t pin, bool high) {
+#ifdef ESP32
+  digitalWrite(pin, high);
+#else
+  // On Teensy 4, digitalWrite on an input changes its pull resistor.
+  // digitalWriteFast writes the output latch before the pad starts driving.
+  digitalWriteFast(pin, high);
+#endif
+  pinMode(pin, OUTPUT);
+}
 struct Slot {
   jw_peripheral_config_t config;
   bool configured, enabled;
@@ -75,8 +85,7 @@ jw_status_t Configure(void*, unsigned i, const jw_peripheral_config_t* c) {
   switch (c->kind) {
     case JW_PERIPHERAL_DIGITAL:
       if (c->flags & 1) {
-        digitalWrite(p, ((c->flags & 4) != 0) ^ ((c->flags & 2) != 0));
-        pinMode(p, OUTPUT);
+        ConfigureOutput(p, ((c->flags & 4) != 0) ^ ((c->flags & 2) != 0));
       } else {
         const unsigned bias = (c->flags >> 4) & 3;
         pinMode(p, bias == 2 ? INPUT_PULLUP : bias == 3 ? INPUT_PULLDOWN : INPUT);
@@ -97,8 +106,7 @@ jw_status_t Configure(void*, unsigned i, const jw_peripheral_config_t* c) {
       PwmWrite(i, 0);
       break;
     case JW_PERIPHERAL_SPI:
-      digitalWrite(c->pins[3], HIGH);
-      pinMode(c->pins[3], OUTPUT);
+      ConfigureOutput(c->pins[3], HIGH);
       if (!Other(i, c->kind, c->bus)) {
 #ifdef ESP32
         Spi(c->bus)->begin(p, c->pins[2], c->pins[1], -1);

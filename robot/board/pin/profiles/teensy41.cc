@@ -17,7 +17,7 @@ PinInfo Gpio(const char* header, uint32_t position, uint32_t native) {
   if (native == 16 || native == 17 || native == 18 || native == 19 || native == 24 || native == 25)
     pin.functions.push_back(PinFunction::kI2c);
   if (native == 0 || native == 1 || (native >= 10 && native <= 13) ||
-      (native >= 26 && native <= 27) || native == 38 || native == 39)
+      (native >= 26 && native <= 27) || (native >= 36 && native <= 39))
     pin.functions.push_back(PinFunction::kSpi);
   return pin;
 }

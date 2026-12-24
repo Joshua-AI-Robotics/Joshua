@@ -58,6 +58,7 @@ absl::StatusOr<HostStepDirPulse::TimePoint> HostStepDirPulse::Now() {
 }
 
 absl::Status HostStepDirPulse::StopOutputs() {
+  const bool falling = high_;
   enabled_ = false;
   high_ = false;
   direction_known_ = false;
@@ -65,6 +66,13 @@ absl::Status HostStepDirPulse::StopOutputs() {
   deadline_.reset();
   auto result = Write(enable_, false);
   result.Update(Write(step_, false));
+  if (falling && result.ok()) {
+    const auto completed = Now();
+    if (!completed.ok()) return completed.status();
+    low_ready_ = *completed + std::chrono::microseconds(resource_.config.step_pulse_width_us());
+    direction_hold_ready_ =
+        *completed + std::chrono::microseconds(resource_.timing.direction_setup_us());
+  }
   return result;
 }
 
@@ -90,8 +98,10 @@ absl::Status HostStepDirPulse::Enable() {
   high_ = false;
   direction_known_ = false;
   target_ = position_;
-  low_ready_ = *now + std::chrono::microseconds(resource_.timing.direction_setup_us());
-  next_rise_ = low_ready_;
+  // Re-arming clears the target, but cannot shorten a prior edge's
+  // minimum low time or the interval between consecutive rising edges.
+  low_ready_ =
+      std::max(low_ready_, *now + std::chrono::microseconds(resource_.timing.direction_setup_us()));
   deadline_.reset();
   return absl::OkStatus();
 }
