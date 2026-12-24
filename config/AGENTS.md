@@ -538,10 +538,8 @@ variables. Conflicting `RMW_IMPLEMENTATION`, `ROS_DISCOVERY_SERVER`,
 `ROS_SUPER_CLIENT`, `ROS_STATIC_PEERS`, or DDS profile files produce an error
 asking you to unset the variable or select `INHERIT`. Identical inherited Joshua
 profiles are reused. Generated profiles live until their owning launcher or
-standalone C++ node exits. The launcher and standalone C++ runner use the same
-preparation component. Python nodes launched by
-`NodeManager` inherit its settings. For standalone Python nodes, source the
-exported environment described below.
+standalone C++ node exits. Python nodes launched by `NodeManager` inherit its settings.
+Configure external ROS tools separately in their own environment.
 
 Participant IDs belong to DDS processes/contexts, not Joshua `node_id` values.
 Include ROS CLI processes in the scan range. Ports follow Fast DDS's standard
@@ -549,34 +547,3 @@ mapping (`7410 + 250 * domain_id + 2 * participant_id` for discovery); changing
 the domain or scan range regenerates the profile. The scan range determines
 which remote participants can be contacted, not the maximum number of nodes
 Joshua will launch.
-
-### ROS CLI and external applications
-
-The export command reads only networking settings from a preset. It never
-constructs nodes or opens robot hardware. Inside a Docker development shell:
-
-```bash
-mkdir -p /workspace/.cache/ros-network
-bazel run --config=u22 --config=x86-base \
-  --@rules_python//python/config_settings:python_version=3.10 \
-  //config:ros2_network_export -- \
-  --config=/workspace/config/config_preset/<robot>/<preset>.pbtxt \
-  --output_parent=/workspace/.cache/ros-network \
-  > /workspace/.cache/ros-network/env.sh
-source /workspace/.cache/ros-network/env.sh
-ros2 daemon stop
-ros2 topic list
-```
-
-Use `u24` and Python `3.12` for Jazzy. Source the exported file in each terminal
-that starts a publisher, subscriber, or external ROS application. Restart an
-existing ROS CLI daemon after changing settings; changing a terminal's environment
-does not reconfigure already running nodes. Exported profiles persist until you
-remove them. Re-export after changing the config, first unsetting both
-`FASTRTPS_DEFAULT_PROFILES_FILE` and `FASTDDS_DEFAULT_PROFILES_FILE` if they refer
-to the old settings.
-
-Joshua's Linux Compose services use host networking. For another container,
-share the exported directory at the **same absolute path** and use host
-networking. Generate the export separately on each computer. Environment exports
-alone cannot bypass a firewall blocking unicast traffic.

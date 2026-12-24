@@ -14,7 +14,7 @@ namespace config {
 // module; factories retain defensive checks at construction boundaries.
 absl::Status ValidateConfig(const config::Config& config);
 
-// The export tool validates just this section, without inspecting hardware.
+// Shared by preset validation and runtime checks of the inherited domain.
 absl::Status ValidateRos2Network(const Ros2NetworkConfig& config);
 
 inline uint32_t ParticipantScanCount(const Ros2NetworkConfig& config) {

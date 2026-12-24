@@ -36,7 +36,9 @@ TEST_F(NetworkTest, InheritLeavesMiddlewareAloneAndRestoresExplicitDomain) {
   ASSERT_EQ(setenv("ROS_DOMAIN_ID", "12", 1), 0);
   auto inherited = Ros2NetworkEnvironment::Prepare(settings);
   ASSERT_TRUE(inherited.ok());
-  EXPECT_TRUE((*inherited)->variables().empty());
+  ASSERT_TRUE((*inherited)->Apply().ok());
+  EXPECT_STREQ(getenv("ROS_DOMAIN_ID"), "12");
+  EXPECT_EQ(getenv("FASTDDS_DEFAULT_PROFILES_FILE"), nullptr);
   settings.set_domain_id(0);
   {
     auto env = Ros2NetworkEnvironment::Prepare(settings);
@@ -72,7 +74,8 @@ TEST_F(NetworkTest, StaticProfileUsesInheritedDomainAndLivesUntilOwnerExits) {
     auto owner = Ros2NetworkEnvironment::Prepare(settings);
     ASSERT_TRUE(owner.ok()) << owner.status();
     ASSERT_TRUE((*owner)->Apply().ok());
-    path = (*owner)->variables().at("FASTDDS_DEFAULT_PROFILES_FILE");
+    ASSERT_NE(getenv("FASTDDS_DEFAULT_PROFILES_FILE"), nullptr);
+    path = getenv("FASTDDS_DEFAULT_PROFILES_FILE");
     EXPECT_STREQ(getenv("FASTRTPS_DEFAULT_PROFILES_FILE"), path.c_str());
     EXPECT_STREQ(getenv("ROS_AUTOMATIC_DISCOVERY_RANGE"), "SYSTEM_DEFAULT");
     std::ifstream file(path);
@@ -83,31 +86,14 @@ TEST_F(NetworkTest, StaticProfileUsesInheritedDomainAndLivesUntilOwnerExits) {
     {
       auto child = Ros2NetworkEnvironment::Prepare(settings);
       ASSERT_TRUE(child.ok());
-      EXPECT_EQ((*child)->variables().at("FASTDDS_DEFAULT_PROFILES_FILE"), path);
+      ASSERT_TRUE((*child)->Apply().ok());
+      EXPECT_STREQ(getenv("FASTDDS_DEFAULT_PROFILES_FILE"), path.c_str());
     }
     EXPECT_TRUE(std::filesystem::exists(path));
     settings.set_domain_id(3);
     EXPECT_FALSE(Ros2NetworkEnvironment::Prepare(settings).ok());
   }
   EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(path).parent_path()));
-}
-
-TEST_F(NetworkTest, ExportKeepsAnIndependentProfileWithoutApplyingIt) {
-  settings.set_discovery(Network::AUTOMATIC);
-  auto owner = Ros2NetworkEnvironment::Prepare(settings);
-  ASSERT_TRUE(owner.ok());
-  ASSERT_TRUE((*owner)->Apply().ok());
-  const auto original = (*owner)->variables().at("FASTDDS_DEFAULT_PROFILES_FILE");
-  std::filesystem::path exported;
-  {
-    auto env = Ros2NetworkEnvironment::Prepare(settings, std::getenv("TEST_TMPDIR"), false);
-    ASSERT_TRUE(env.ok());
-    exported = (*env)->variables().at("FASTDDS_DEFAULT_PROFILES_FILE");
-    EXPECT_NE(exported, std::filesystem::path(original));
-    (*env)->KeepFiles();
-  }
-  EXPECT_TRUE(std::filesystem::is_regular_file(exported));
-  EXPECT_STREQ(getenv("FASTDDS_DEFAULT_PROFILES_FILE"), original.c_str());
 }
 
 TEST_F(NetworkTest, RejectsIncompatibleEnvironmentBeforeApplying) {

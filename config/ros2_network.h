@@ -17,21 +17,12 @@ namespace config {
 class Ros2NetworkEnvironment {
  public:
   static absl::StatusOr<std::unique_ptr<Ros2NetworkEnvironment>> Prepare(
-      const Ros2NetworkConfig& config,
-      const std::string& output_parent = "",
-      bool reuse_profile = true);
+      const Ros2NetworkConfig& config);
   ~Ros2NetworkEnvironment();
   Ros2NetworkEnvironment(const Ros2NetworkEnvironment&) = delete;
   Ros2NetworkEnvironment& operator=(const Ros2NetworkEnvironment&) = delete;
 
   absl::Status Apply();
-  const std::map<std::string, std::string>& variables() const {
-    return variables_;
-  }
-  // Export tools transfer file lifetime to the caller; no environment is applied.
-  void KeepFiles() {
-    directory_.clear();
-  }
 
  private:
   Ros2NetworkEnvironment() = default;

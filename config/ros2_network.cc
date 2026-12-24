@@ -59,7 +59,7 @@ std::string Profile(const Network& config, uint32_t domain) {
 }  // namespace
 
 absl::StatusOr<std::unique_ptr<Ros2NetworkEnvironment>> Ros2NetworkEnvironment::Prepare(
-    const Network& config, const std::string& output_parent, bool reuse_profile) {
+    const Network& config) {
   const auto valid = ValidateRos2Network(config);
   if (!valid.ok()) return valid;
   auto result = std::unique_ptr<Ros2NetworkEnvironment>(new Ros2NetworkEnvironment);
@@ -104,11 +104,9 @@ absl::StatusOr<std::unique_ptr<Ros2NetworkEnvironment>> Ros2NetworkEnvironment::
     profile_path = std::filesystem::absolute(path, path_error).string();
     if (path_error) return Invalid("cannot resolve inherited profile path: " + path);
   }
-  if (!reuse_profile) profile_path.clear();
   if (profile_path.empty()) {
     std::error_code error;
-    auto parent = output_parent.empty() ? std::filesystem::temp_directory_path(error)
-                                        : std::filesystem::absolute(output_parent, error);
+    const auto parent = std::filesystem::temp_directory_path(error);
     if (error)
       return absl::InternalError("Cannot resolve network profile directory: " + error.message());
     auto pattern = (parent / "joshua-ros2-XXXXXX").string();

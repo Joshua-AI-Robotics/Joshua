@@ -144,19 +144,6 @@ cc_library(
     ],
 )
 
-cc_binary(
-    name = "ros2_network_export",
-    srcs = ["ros2_network_main.cc"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":config_utils",
-        ":ros2_network",
-        "@gflags",
-        "@glog",
-        "@protobuf",
-    ],
-)
-
 cc_test(
     name = "ros2_network_test",
     srcs = ["ros2_network_test.cc"],
