@@ -22,6 +22,14 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+LAUNCHER_DEPS = [
+    ":version",
+    "//launcher/node_manager",
+    "//utils:joshua_runtime",
+    "@gflags",
+    "@glog",
+]
+
 cc_binary(
     name = "joshua_main",
     srcs = ["joshua_main.cc"],
@@ -37,13 +45,7 @@ cc_binary(
         "//ros2:trajectory_publisher",
     ],
     visibility = ["//visibility:public"],
-    deps = [
-        ":version",
-        "//launcher/node_manager",
-        "//utils:joshua_runtime",
-        "@gflags",
-        "@glog",
-    ],
+    deps = LAUNCHER_DEPS,
 )
 
 py_test(
@@ -65,5 +67,32 @@ pkg_tar(
     include_runfiles = True,
     mode = "0755",
     package_dir = "joshua_main",
+    visibility = ["//visibility:public"],
+)
+
+cc_binary(
+    name = "joshua_stepper",
+    srcs = ["joshua_main.cc"],
+    data = [
+        "//config/config_preset:config_presets",
+        "//ros2:actuator_subscriber",
+        "//ros2:trajectory_publisher",
+    ],
+    visibility = ["//visibility:public"],
+    deps = LAUNCHER_DEPS,
+)
+
+pkg_tar(
+    name = "joshua_stepper_pkg",
+    srcs = [
+        ":joshua_stepper",
+        "//:VERSION",
+        "//config/config_preset:config_presets",
+        "//ros2:ros2_node_wrapper.sh",
+    ],
+    extension = "tar.gz",
+    include_runfiles = True,
+    mode = "0755",
+    package_dir = "joshua_stepper",
     visibility = ["//visibility:public"],
 )

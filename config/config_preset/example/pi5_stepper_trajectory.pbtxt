@@ -1,0 +1,132 @@
+general {
+  operation_mode: MODE_TEST
+  robot_type: ROBOT_TYPE_MANIPULATOR_ARM
+  name: "pi5_stepper_trajectory"
+  id: 205
+}
+robot {
+  boards {
+    name: "pi5_stepper_gpio"
+    board_type: HOST_GPIO
+    host_gpio_config {
+      profile_id: "raspberrypi/pi5"
+      profile_version: 1
+      software_step_dir { direction_setup_us: 20 maximum_lateness_us: 50000 }
+    }
+    channels {
+      index: 0
+      drive: STEP_DIR
+      step_dir {
+        max_pulse_rate_hz: 4000
+        step_pulse_width_us: 20
+        invert_dir: false
+        enable_active_low: true
+      }
+      step_dir_wiring {
+        step { header_pin: 11 }
+        direction { header_pin: 13 }
+        enable { header_pin: 15 }
+      }
+    }
+  }
+  actions {
+    single_actions {
+      node {
+        id: 1
+        node_type: ACTUATOR_SUBSCRIBER
+        qos_setting { depth: 10 }
+        subscriptions { ros2_data_type: JOINT_STATE topic: "pi5_stepper_1/joint_state" }
+      }
+      action_type: ACTUATOR
+      actuator {
+        actuator_name: "pi5_stepper_1"
+        id: 1
+        motor_type: MOTOR_STEPPER_NEMA17
+        board_name: "pi5_stepper_gpio"
+        channel: 0
+        physical_lower_limit: 0
+        physical_upper_limit: 360
+        operational_lower_limit: 0
+        operational_upper_limit: 360
+        stepper_config {
+          steps_per_degree: 8.888889
+          gear_ratio: 1
+          idle_position: 0
+          require_explicit_enable: true
+        }
+      }
+    }
+  }
+  trajectories {
+    single_trajectories {
+      node {
+        id: 2
+        node_type: TRAJECTORY_PUBLISHER
+        qos_setting { depth: 10 }
+        publishers { ros2_data_type: JOINT_STATE topic: "pi5_stepper_1/joint_state" }
+      }
+      trajectory {
+        waypoints {
+          timestamp_sec: 0.0
+          topic: "pi5_stepper_1/joint_state"
+          action {
+            joint {
+              joint_name: "pi5_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 0.0
+            }
+          }
+        }
+        waypoints {
+          timestamp_sec: 0.5
+          topic: "pi5_stepper_1/joint_state"
+          action {
+            joint {
+              joint_name: "pi5_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 1.5707963267948966
+            }
+          }
+        }
+        waypoints {
+          timestamp_sec: 1.0
+          topic: "pi5_stepper_1/joint_state"
+          action {
+            joint {
+              joint_name: "pi5_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 3.141592653589793
+            }
+          }
+        }
+        waypoints {
+          timestamp_sec: 1.5
+          topic: "pi5_stepper_1/joint_state"
+          action {
+            joint {
+              joint_name: "pi5_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 1.5707963267948966
+            }
+          }
+        }
+        waypoints {
+          timestamp_sec: 2
+          topic: "pi5_stepper_1/joint_state"
+          action {
+            joint {
+              joint_name: "pi5_stepper_1"
+              position_encoding: POSITION_SI
+              units: SI
+              position: 0.0
+            }
+          }
+        }
+      }
+    }
+  }
+}

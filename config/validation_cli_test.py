@@ -85,6 +85,17 @@ class ValidationCliTest(unittest.TestCase):
                 self.assertEqual(process.returncode, 0)
                 self.assertEqual(report["result"], "valid")
 
+    def test_host_stepper_presets_validate_without_opening_hardware(self):
+        root = BINARY.parent / "config_preset/example"
+        for board in ("pi5", "orin_nano"):
+            path = root / f"{board}_stepper_trajectory.pbtxt"
+            with self.subTest(board=board):
+                process, report = self.run_validator(
+                    "--config", str(path), input_path=path
+                )
+                self.assertEqual(process.returncode, 0, report)
+                self.assertEqual(report["result"], "valid")
+
     def test_camera_pixel_format_is_checked_before_launch(self):
         config = """robot { perceptions { single_perceptions {
           sensor_name: "camera" sensor_type: IMAGE
