@@ -69,14 +69,14 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             tracking.ClearField(field)
         self.assertEqual(tracker.settings.jpeg_quality, 90)
         tracker.settings.ClearField("jpeg_quality")
-        sim_settings = simulation.ai.models.single_models[0].decisions_config
+        sim_settings = simulation.ai.models.single_models[0].openai_decisions_config
         (sim_joint,) = sim_settings.policy.requirements.joints
         joint.minimum, joint.maximum = sim_joint.minimum, sim_joint.maximum
         self.assertEqual(self.config.ai, simulation.ai)
 
     def test_injected_runtime_must_match_policy_and_actuator_configuration(self):
         other = copy.deepcopy(self.config)
-        settings = other.ai.models.single_models[0].decisions_config
+        settings = other.ai.models.single_models[0].openai_decisions_config
         calibration = settings.policy.questions[0].tracking.calibration
         calibration.radians_per_unit *= -1
         motor = Mock()
@@ -498,7 +498,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
             motor.publish.assert_not_called()
 
     async def test_target_crossed_before_retarget_cancels_the_longer_pan(self):
-        settings = self.config.ai.models.single_models[0].decisions_config
+        settings = self.config.ai.models.single_models[0].openai_decisions_config
         settings.policy.questions[0].tracking.horizontal_focal_length_widths = 2.0
         motor = Mock(enable=AsyncMock(), disable=AsyncMock())
         async with self.tracking_frame(motor, "near_right", 2048) as state:
@@ -621,7 +621,7 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
     async def test_only_fresh_goal_steps_reach_the_servo(self):
         config, trace = self.config, self.trace
         config.robot.actions.single_actions[0].actuator.operational_upper_limit = 2373
-        settings = config.ai.models.single_models[0].decisions_config
+        settings = config.ai.models.single_models[0].openai_decisions_config
         settings.deadline_ms = settings.max_receipt_age_ms = 1000
         tracker = LivePanTracking(config, trace)
         clock = ReplayClock()

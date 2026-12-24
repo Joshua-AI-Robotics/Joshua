@@ -123,7 +123,7 @@ py_test(
     data = [
         "testdata/pan_bus.pbtxt",
         ":hardware_demo",
-        "//ai/models/decisions:model.textproto",
+        "//ai/models/openai_decisions:model.textproto",
         "//config/config_preset:example/decisions_tracking_hardware.pbtxt",
         "//config/config_preset:example/decisions_tracking_simulation.pbtxt",
         "//ros2:actuator_subscriber",
@@ -139,11 +139,11 @@ py_test(
         "//ai/inference:named_action_policy",
         "//ai/inference/proto:named_action_policy_py_proto",
         "//ai/models:registry",
-        "//ai/models/decisions:adapter",
+        "//ai/models/openai_decisions:adapter",
         "//config/proto:config_py_proto",
         "//robot/perception/proto:perception_packet_py_proto",
         "//ros2/utils:ros_python_paths_py",
-    ] + _AV + requirement("aiohttp") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+    ] + _AV + requirement("aiohttp") + requirement("protobuf") + model_requirement("openai_decisions", "httpx2") + model_requirement("openai_decisions", "openai"),
 )
 
 py_library(
@@ -175,7 +175,7 @@ py_test(
         "//ai/inference:manifest",
         "//config/proto:config_py_proto",
         "//robot/perception/proto:perception_packet_py_proto",
-    ] + requirement("pillow") + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+    ] + requirement("pillow") + requirement("protobuf") + model_requirement("openai_decisions", "httpx2") + model_requirement("openai_decisions", "openai"),
 )
 
 py_binary(
@@ -193,7 +193,7 @@ py_binary(
         "//ros2/utils:ros_python_paths_py",
         "//tools/mcp:decisions_request",
         "//tools/mcp:goal_chat",
-    ] + requirement("aiohttp") + requirement("numpy") + model_requirement("decisions", "openai"),
+    ] + requirement("aiohttp") + requirement("numpy") + model_requirement("openai_decisions", "openai"),
 )
 
 py_binary(

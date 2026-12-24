@@ -72,12 +72,12 @@ robot {
 ai {
   models {
     single_models {
-      model_type: DECISIONS
+      model_type: OPENAI_DECISIONS
       node {
         subscriptions { topic: "/tracking/frame" ros2_data_type: UINT8_MULTI_ARRAY }
         subscriptions { topic: "/tracking/pan" ros2_data_type: UINT8_MULTI_ARRAY }
       }
-      decisions_config {
+      openai_decisions_config {
         model: "gpt-6-luna"
         min_route_confidence: 0.7
         min_confidence: 0.5

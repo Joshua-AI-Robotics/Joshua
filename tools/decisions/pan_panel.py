@@ -60,7 +60,7 @@ def panel(node, config, port, *, run=None, maximum=None, record_dir=None):
     from std_msgs.msg import UInt8MultiArray
 
     (model,) = config.ai.models.single_models
-    settings = model.decisions_config
+    settings = model.openai_decisions_config
     defaults = asdict(TrackingThresholds.from_settings(settings))
     (question,) = settings.policy.questions
     action = tracking_action(config, question.joint_name)

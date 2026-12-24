@@ -41,7 +41,7 @@ def pan_endpoint(config, board_node):
     ):
         raise ValueError("Select a hardware tracking preset in MODE_TEST")
     (model,) = config.ai.models.single_models
-    (question,) = model.decisions_config.policy.questions
+    (question,) = model.openai_decisions_config.policy.questions
     action = tracking_action(config, question.joint_name)
     (command,) = action.node.subscriptions
     if (
@@ -110,7 +110,7 @@ async def connect_pan(node, config, board_node, stop, resources, cli_args=None):
     def ready():
         return motor.ready() and node.count_publishers(camera.topic_name) == 1
 
-    age = model.decisions_config.max_receipt_age_ms * 1_000_000
+    age = model.openai_decisions_config.max_receipt_age_ms * 1_000_000
     deadline = time.monotonic() + 6
     while time.monotonic() < deadline:
         if stop.is_set():

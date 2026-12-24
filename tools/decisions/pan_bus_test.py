@@ -160,7 +160,7 @@ class PanBusFixture(unittest.IsolatedAsyncioTestCase):
             Config(),
         )
         model = self.config.ai.models.single_models[0]
-        self.settings = model.decisions_config
+        self.settings = model.openai_decisions_config
         self.settings.deadline_ms = 5000
         self.settings.max_receipt_age_ms = 5000
         self.adapter = create_adapter(model, self.config)
