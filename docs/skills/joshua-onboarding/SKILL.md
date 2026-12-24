@@ -1,6 +1,6 @@
 ---
 name: joshua-onboarding
-description: Use when onboarding a new user or coding agent to Joshua for any use case (environment setup, simulation, hardware configuration, adding new hardware/drivers/firmware, AI models, ROS 2, UI, docs, or observing a running robot) without requiring MCP.
+description: Use when onboarding a new user or coding agent to Joshua for any use case (environment setup, simulation, hardware configuration, adding new hardware/drivers/firmware, AI models, ROS 2, docs, or observing a running robot) without requiring MCP.
 ---
 
 # Joshua onboarding
@@ -52,9 +52,8 @@ the matching entry point:
 | **Add or run AI models / policies** | [AI contract](../../../ai/AGENTS.md) | Register adapter/manifest in `ai/models/`, validate preset |
 | **Add simulation scene or backend** | [Simulation contract](../../../simulation/AGENTS.md) | Add scene/adapter under `simulation/`, validate preset |
 | **Add ROS 2 nodes, messages, or launcher logic** | [ROS 2 contract](../../../ros2/AGENTS.md), [launcher contract](../../../launcher/AGENTS.md) | Implement node/contract + unit tests |
-| **Develop the Web UI** | [UI guide](../../../ui/README.md) | Follow `ui/README.md` local dev and test commands |
 | **Add or update subsystem `AGENTS.md`** | [Add subsystem doc](../joshua-add-subsystem-doc/SKILL.md), [doc contract](../../AGENTS.md) | Update doc + run `./hooks/agents_doc_check.sh` |
-| **Observe a running robot or sim (zero-MCP)** | [ROS 2 contract](../../../ros2/AGENTS.md), [UI guide](../../../ui/README.md) | Use `ros2 topic list/echo`, `rosbag2`, or Web UI inside the runtime stack |
+| **Observe a running robot or sim without MCP** | [ROS 2 contract](../../../ros2/AGENTS.md) | Run `ros2 topic list` in the runtime container, then `ros2 topic echo <topic>` to inspect messages. Use `rosbag2` to record them. |
 | **Observe a running robot from an AI IDE (opt-in MCP)** | [MCP setup](../../MCP_SETUP.md) | `./scripts/joshua_mcp.sh setup` (strictly opt-in, read-only runtime observation) |
 
 ## 3. Core verification loop (no hardware touched)

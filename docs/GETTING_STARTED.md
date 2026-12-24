@@ -5,7 +5,7 @@ Joshua is Docker-first and GPU-first for development. The host should provide Do
 ## Host Bootstrap
 
 For AI-assisted onboarding across any Joshua use case (simulation, hardware
-configuration, adding new hardware/drivers, AI models, ROS 2, UI, or docs),
+configuration, adding new hardware/drivers, AI models, ROS 2, or docs),
 run `./scripts/install-skills.sh` and follow
 [joshua-onboarding](skills/joshua-onboarding/SKILL.md) — no MCP setup is
 required. For opt-in read-only AI observation of a running Joshua runtime or
