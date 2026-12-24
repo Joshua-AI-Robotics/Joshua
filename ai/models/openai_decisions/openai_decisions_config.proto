@@ -4,7 +4,7 @@ package ai.models;
 
 import "ai/inference/proto/named_action_policy.proto";
 
-message DecisionsConfig {
+message OpenAIDecisionsConfig {
   ai.inference.NamedActionPolicy policy = 1;
   string model = 2;
   // Inclusive probability threshold, required even when it is zero.

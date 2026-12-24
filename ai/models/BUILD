@@ -6,7 +6,7 @@ package(default_visibility = ["//visibility:public"])
 filegroup(
     name = "sources",
     srcs = glob(["*.py"]) + [
-        "//ai/models/decisions:adapter",
+        "//ai/models/openai_decisions:adapter",
         "//ai/models/random_noise:adapter",
     ],
 )
@@ -14,7 +14,7 @@ filegroup(
 filegroup(
     name = "manifests",
     srcs = [
-        "//ai/models/decisions:model.textproto",
+        "//ai/models/openai_decisions:model.textproto",
         "//ai/models/random_noise:model.textproto",
     ],
 )
@@ -22,8 +22,8 @@ filegroup(
 filegroup(
     name = "locks",
     srcs = [
-        "//ai/models/decisions:requirements.lock",
-        "//ai/models/decisions:requirements_3.12.lock",
+        "//ai/models/openai_decisions:requirements.lock",
+        "//ai/models/openai_decisions:requirements_3.12.lock",
         "//ai/models/smolvla:requirements.lock",
         "//ai/models/smolvla:requirements_3.12.lock",
     ],

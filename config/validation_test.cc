@@ -285,31 +285,33 @@ TEST(ValidationTest, ValidatesOperatorGoalActions) {
   });
 }
 
-TEST(ValidationTest, ReportsTheFailingDecisionsPolicyPath) {
+TEST(ValidationTest, ReportsTheFailingOpenAIDecisionsPolicyPath) {
   Config config;
   auto* models = config.mutable_ai()->mutable_models();
   models->add_single_models()->set_model_type(ai::models::RANDOM_NOISE);
   auto* model = models->add_single_models();
-  model->set_model_type(ai::models::DECISIONS);
-  auto* settings = model->mutable_decisions_config();
+  model->set_model_type(ai::models::OPENAI_DECISIONS);
+  auto* settings = model->mutable_openai_decisions_config();
   settings->set_model("gpt-6-luna");
   settings->set_min_confidence(0);
   settings->set_deadline_ms(1);
   settings->set_max_receipt_age_ms(1);
   settings->set_max_attempts(1);
-  EXPECT_EQ(ValidateConfig(config).message(),
-            "ai.models.single_models[1].decisions_config.policy.requirements.version must be 1");
+  EXPECT_EQ(
+      ValidateConfig(config).message(),
+      "ai.models.single_models[1].openai_decisions_config.policy.requirements.version must be 1");
   settings->mutable_policy()->mutable_requirements()->set_version(1);
   EXPECT_EQ(ValidateConfig(config).message(),
-            "ai.models.single_models[1].decisions_config.policy.questions must contain a question");
+            "ai.models.single_models[1].openai_decisions_config.policy.questions must contain a "
+            "question");
 }
 
-TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
+TEST(ValidationTest, ValidatesOpenAIDecisionsProviderAndBudgets) {
   Config config;
   auto* model = config.mutable_ai()->mutable_models()->add_single_models();
-  model->set_model_type(ai::models::DECISIONS);
+  model->set_model_type(ai::models::OPENAI_DECISIONS);
   EXPECT_FALSE(ValidateConfig(config).ok());
-  auto* settings = model->mutable_decisions_config();
+  auto* settings = model->mutable_openai_decisions_config();
   ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
       R"pb(
         model: "gpt-6-luna"
@@ -380,7 +382,7 @@ TEST(ValidationTest, ValidatesDecisionsProviderAndBudgets) {
     change(*candidate.mutable_ai()
                 ->mutable_models()
                 ->mutable_single_models(0)
-                ->mutable_decisions_config());
+                ->mutable_openai_decisions_config());
     EXPECT_FALSE(ValidateConfig(candidate).ok());
   };
   invalid([](auto& s) { s.set_jpeg_quality(0); });

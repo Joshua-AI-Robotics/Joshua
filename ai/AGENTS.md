@@ -124,7 +124,7 @@ for named actions. Applications without a ROS node can use the
 [runtime contract](inference/AGENTS.md) directly.
 
 Agents are supplied by the calling application. For example, the chat router
-uses [DecisionsAgent](models/decisions/agent.py) by default. An application can
+uses [OpenAIDecisionsAgent](models/openai_decisions/agent.py) by default. An application can
 supply another agent without changing policy registration. A new skill needs
 a source of observations, a command binding and a way to report progress.
 

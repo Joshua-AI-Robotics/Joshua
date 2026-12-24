@@ -18,7 +18,7 @@ from ai.inference.named_action_policy import (
 )
 from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 from ai.inference.runtime import ChoicePolicyAdapter, Prediction
-from ai.models.decisions.client import DecisionError, ask_choice
+from ai.models.openai_decisions.client import DecisionError, ask_choice
 
 
 def rgb_image_url(frame, *, jpeg_quality=None):
@@ -155,10 +155,10 @@ async def _predict(settings, api, request, question):
     return Prediction(ChoiceAnswer(request.id, question.id, decision.choice), details)
 
 
-class DecisionsAdapter(ChoicePolicyAdapter):
+class OpenAIDecisionsAdapter(ChoicePolicyAdapter):
     @property
     def settings(self):
-        return self._single_model.decisions_config
+        return self._single_model.openai_decisions_config
 
     @asynccontextmanager
     async def predictor(self, settings, client):

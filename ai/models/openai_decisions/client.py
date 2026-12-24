@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 
-from ai.models.decisions.choice import decode_choice
+from ai.models.openai_decisions.choice import decode_choice
 
 
 class DecisionError(ValueError):

@@ -609,37 +609,39 @@ absl::Status ValidateConfig(const config::Config& config) {
   const auto& models = config.ai().models();
   for (int i = 0; i < models.single_models_size(); ++i) {
     const auto& model = models.single_models(i);
-    if ((model.model_type() == ai::models::DECISIONS) != model.has_decisions_config())
-      return absl::InvalidArgumentError("DECISIONS requires a matching decisions_config");
-    if (!model.has_decisions_config()) continue;
-    const auto& settings = model.decisions_config();
+    if ((model.model_type() == ai::models::OPENAI_DECISIONS) != model.has_openai_decisions_config())
+      return absl::InvalidArgumentError(
+          "OPENAI_DECISIONS requires a matching openai_decisions_config");
+    if (!model.has_openai_decisions_config()) continue;
+    const auto& settings = model.openai_decisions_config();
     if (settings.model() != "gpt-6-luna")
-      return absl::InvalidArgumentError("decisions_config.model must be gpt-6-luna");
+      return absl::InvalidArgumentError("openai_decisions_config.model must be gpt-6-luna");
     if (!settings.has_min_confidence() || !std::isfinite(settings.min_confidence()) ||
         settings.min_confidence() < 0 || settings.min_confidence() > 1)
-      return absl::InvalidArgumentError("decisions_config.min_confidence must be in [0,1]");
+      return absl::InvalidArgumentError("openai_decisions_config.min_confidence must be in [0,1]");
     if (settings.has_jpeg_quality() &&
         (settings.jpeg_quality() < 1 || settings.jpeg_quality() > 100))
-      return absl::InvalidArgumentError("decisions_config.jpeg_quality must be in [1,100]");
+      return absl::InvalidArgumentError("openai_decisions_config.jpeg_quality must be in [1,100]");
     if (settings.has_min_route_confidence() &&
         (!std::isfinite(settings.min_route_confidence()) || settings.min_route_confidence() < 0 ||
          settings.min_route_confidence() > 1))
-      return absl::InvalidArgumentError("decisions_config.min_route_confidence must be in [0,1]");
+      return absl::InvalidArgumentError(
+          "openai_decisions_config.min_route_confidence must be in [0,1]");
     if (!settings.max_receipt_age_ms() || !settings.deadline_ms() || settings.max_attempts() < 1 ||
         settings.max_attempts() > 3)
       return absl::InvalidArgumentError(
-          "Decisions requires positive age and deadline, and 1..3 attempts");
+          "OpenAI Decisions requires positive age and deadline, and 1..3 attempts");
     ABSL_RETURN_IF_ERROR(ValidateNamedActionPolicy(
         settings.policy(),
-        absl::StrCat("ai.models.single_models[", i, "].decisions_config.policy"),
+        absl::StrCat("ai.models.single_models[", i, "].openai_decisions_config.policy"),
         simulation_only));
     for (const auto& question : settings.policy().questions()) {
       if (question.choices_size() < 2 || question.choices_size() > 255)
-        return absl::InvalidArgumentError("A Decisions question requires 2..255 choices");
+        return absl::InvalidArgumentError("An OpenAI Decisions question requires 2..255 choices");
       static const RE2 non_whitespace(R"([^\p{Z}\x09-\x0D\x1C-\x1F\x{85}])");
       for (const auto& choice : question.choices()) {
         if (!RE2::PartialMatch(choice.label(), non_whitespace))
-          return absl::InvalidArgumentError("A Decisions choice requires a nonblank label");
+          return absl::InvalidArgumentError("An OpenAI Decisions choice requires a nonblank label");
       }
     }
   }

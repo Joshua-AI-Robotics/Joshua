@@ -3,20 +3,22 @@ from dataclasses import asdict
 from unittest.mock import Mock, patch
 
 from ai.inference.agent import AgentError, AgentRequest, GoalFeedback, select_capability
-from ai.models.decisions.agent import DecisionsAgent
-from ai.models.decisions.client import Decision
+from ai.models.openai_decisions.agent import OpenAIDecisionsAgent
+from ai.models.openai_decisions.client import Decision
 
 
-class DecisionsAgentTest(unittest.IsolatedAsyncioTestCase):
+class OpenAIDecisionsAgentTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.api = Mock()
-        self.agent = DecisionsAgent(self.api, "gpt-6-luna")
+        self.agent = OpenAIDecisionsAgent(self.api, "gpt-6-luna")
 
     async def test_feedback_is_independent_of_capabilities(self):
         feedback = GoalFeedback("active", "Track the cup", revision=7)
         routes = {"status": "Report progress", "stop": "Stop tracking"}
         answer = Decision("status", 1.0, None, {}, {"status": 1.0, "stop": 0.0})
-        with patch("ai.models.decisions.agent.ask_choice", return_value=answer) as ask:
+        with patch(
+            "ai.models.openai_decisions.agent.ask_choice", return_value=answer
+        ) as ask:
             for capabilities in (None, {}):
                 with self.subTest(capabilities=capabilities):
                     request = AgentRequest(

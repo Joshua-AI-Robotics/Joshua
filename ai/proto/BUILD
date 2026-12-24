@@ -7,7 +7,7 @@ proto_library(
     name = "ai_model_proto",
     srcs = ["ai_model.proto"],
     deps = [
-        "//ai/models/decisions:decisions_config_proto",
+        "//ai/models/openai_decisions:openai_decisions_config_proto",
         "//ai/models/random_noise:random_noise_config_proto",
         "//ai/models/smolvla:smolvla_config_proto",
         "//ros2/proto:node_proto",

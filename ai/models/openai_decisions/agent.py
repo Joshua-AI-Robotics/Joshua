@@ -1,10 +1,10 @@
 from dataclasses import asdict
 
 from ai.inference.agent import AgentDecision, AgentError, AgentRequest
-from ai.models.decisions.client import DecisionError, ask_choice
+from ai.models.openai_decisions.client import DecisionError, ask_choice
 
 
-class DecisionsAgent:
+class OpenAIDecisionsAgent:
     def __init__(self, api, model):
         self.api = api
         self.model = model

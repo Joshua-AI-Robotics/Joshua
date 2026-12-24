@@ -23,17 +23,18 @@ from ai.inference.named_action_policy import (
     Rgb8,
     SampleId,
 )
-from ai.models.decisions import adapter as decisions
-from ai.models.decisions.client import ask_choice
+from ai.models.openai_decisions import adapter as decisions
+from ai.models.openai_decisions.client import ask_choice
 from ai.models.registry import create_adapter
 from config.proto.config_pb2 import Config
 
 
-class DecisionsTest(unittest.IsolatedAsyncioTestCase):
+class OpenAIDecisionsTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"]
         path = (
-            root / "ai/models/decisions/tests/testdata/decisions_indexer_replay.pbtxt"
+            root
+            / "ai/models/openai_decisions/tests/testdata/decisions_indexer_replay.pbtxt"
         )
         subprocess.run(
             [root / "config/joshua_validate_config", "--config", path],
@@ -42,7 +43,7 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
         )
         cfg = text_format.Parse(path.read_text(), Config())
         model = cfg.ai.models.single_models[0]
-        settings = model.decisions_config
+        settings = model.openai_decisions_config
         self.config = cfg
         self.adapter = create_adapter(model, cfg)
         self.settings = settings
@@ -134,7 +135,7 @@ class DecisionsTest(unittest.IsolatedAsyncioTestCase):
         preset = copy.deepcopy(self.config)
         model = preset.ai.models.single_models[0]
         self.assertTrue(self.adapter.matches_config(model, preset))
-        model.decisions_config.min_confidence = 0.95
+        model.openai_decisions_config.min_confidence = 0.95
         self.assertFalse(self.adapter.matches_config(model, self.config))
         model.CopyFrom(self.config.ai.models.single_models[0])
         preset.general.id = 42

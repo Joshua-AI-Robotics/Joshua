@@ -13,8 +13,8 @@ exports_files([
 ])
 
 proto_library(
-    name = "decisions_config_proto",
-    srcs = ["decisions_config.proto"],
+    name = "openai_decisions_config_proto",
+    srcs = ["openai_decisions_config.proto"],
     deps = ["//ai/inference/proto:named_action_policy_proto"],
 )
 
@@ -26,7 +26,7 @@ py_library(
 py_library(
     name = "client",
     srcs = ["client.py"],
-    deps = [":choice"] + model_requirement("decisions", "openai"),
+    deps = [":choice"] + model_requirement("openai_decisions", "openai"),
 )
 
 py_library(
@@ -46,7 +46,7 @@ py_library(
         "//ai/inference:named_action_policy",
         "//ai/inference:runtime",
         "//ai/inference/proto:named_action_policy_py_proto",
-    ] + requirement("pillow") + model_requirement("decisions", "openai"),
+    ] + requirement("pillow") + model_requirement("openai_decisions", "openai"),
 )
 
 py_test(
@@ -76,5 +76,5 @@ py_test(
         "//ai/models:registry",
         "//config/proto:config_py_proto",
         "//robot/action/proto:action_packet_py_proto",
-    ] + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+    ] + requirement("protobuf") + model_requirement("openai_decisions", "httpx2") + model_requirement("openai_decisions", "openai"),
 )
