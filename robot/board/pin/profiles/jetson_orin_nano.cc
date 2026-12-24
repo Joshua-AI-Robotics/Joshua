@@ -82,6 +82,6 @@ PinProfile JetsonOrinNanoP3768() {
            "https://github.com/NVIDIA/jetson-gpio/blob/v2.1.12/lib/python/Jetson/GPIO/"
            "gpio_pin_data.py"},
           PinBackend::kLinux,
-          /*supports_bias_config=*/false};
+          BiasPolicy::kPreserve};
 }
 }  // namespace robot::board::profiles

@@ -90,5 +90,37 @@ TEST(McuPinResourceTest, CatalogIncludesCompleteOuterConnectorsAndInputOnlyFacts
   EXPECT_TRUE((*input)->Supports(PinFunction::kDigitalInput));
   EXPECT_FALSE((*input)->Supports(PinFunction::kDigitalOutput));
 }
+
+TEST(McuPinResourceTest, InputBiasDependsOnPinAndDirection) {
+  DigitalPinConfig pin;
+  pin.set_name("switch");
+  pin.set_purpose("test");
+  pin.set_direction(DIGITAL_INPUT);
+  for (auto type : {TEENSY41, ESP32}) {
+    auto b = Config(type);
+    auto profile = FindPinProfile(b.pin_profile().id(), 1);
+    ASSERT_TRUE(profile.ok());
+    pin.mutable_pin()->set_firmware_pin(18);
+    pin.set_bias(DIGITAL_BIAS_AS_IS);
+    EXPECT_FALSE(ResolvePin(**profile, pin).ok());
+    for (auto bias : {DIGITAL_BIAS_DISABLED, DIGITAL_BIAS_PULL_UP, DIGITAL_BIAS_PULL_DOWN}) {
+      pin.set_bias(bias);
+      EXPECT_TRUE(ResolvePin(**profile, pin).ok());
+    }
+    if (type == ESP32) {
+      pin.mutable_pin()->set_firmware_pin(34);
+      EXPECT_FALSE(ResolvePin(**profile, pin).ok());
+      pin.set_bias(DIGITAL_BIAS_DISABLED);
+      EXPECT_TRUE(ResolvePin(**profile, pin).ok());
+    }
+    auto output = pin;
+    output.mutable_pin()->set_firmware_pin(18);
+    output.set_direction(DIGITAL_OUTPUT);
+    output.set_initial_value(false);
+    output.set_shutdown_value(false);
+    output.set_bias(DIGITAL_BIAS_PULL_UP);
+    EXPECT_FALSE(ResolvePin(**profile, output).ok());
+  }
+}
 }  // namespace
 }  // namespace robot::board

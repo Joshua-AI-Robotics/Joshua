@@ -8,6 +8,7 @@ PinInfo Gpio(const char* header, uint32_t position, uint32_t native) {
   const bool reserved = native == 0 || native == 1 || native == 2 || native == 3 || native == 5 ||
                         native == 12 || native == 15 || (native >= 6 && native <= 11);
   auto pin = McuPin(header, position, native, output, reserved);
+  if (!output) pin.input_bias = BiasPolicy::kMcuExternalOnly;
   if (output && !reserved) {
     pin.functions.insert(
         pin.functions.end(),
@@ -65,6 +66,12 @@ PinProfile Esp32DevKitC() {
            Gpio("J3", 19, 6)},
           {"https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/"
            "user_guide.html"},
-          PinBackend::kMcu};
+          PinBackend::kMcu,
+          BiasPolicy::kMcuInput,
+          "ESP32",
+          2,
+          2,
+          2,
+          2};
 }
 }  // namespace robot::board::profiles

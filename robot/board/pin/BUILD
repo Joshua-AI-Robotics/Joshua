@@ -23,7 +23,10 @@ cc_library(
 
 cc_library(
     name = "pin_resource",
-    srcs = ["pin_resource.cc"],
+    srcs = [
+        "mcu_wiring.cc",
+        "pin_resource.cc",
+    ],
     hdrs = ["pin_resource.h"],
     visibility = ["//visibility:public"],
     deps = [
