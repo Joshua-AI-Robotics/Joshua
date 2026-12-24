@@ -372,7 +372,7 @@ evidence; configured components do not imply a verified composed task.
 An MCP client sends each whole Joshua turn to `request_decision(text, sequence)`.
 The [chat router](decisions_chat_router.py) offers the session’s routes to an
 [injected agent](../../ai/inference/AGENTS.md#agents-and-goals). The default
-[Decisions agent](../../ai/models/decisions/agent.py) receives capability
+[OpenAI Decisions agent](../../ai/models/openai_decisions/agent.py) receives capability
 descriptions and goal feedback including the current goal, revision, state
 and outcome. Raw tracking records stay with the skill. The router applies
 the confidence threshold, dispatches the accepted route and returns the

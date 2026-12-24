@@ -8,7 +8,7 @@ from ai.inference.named_action_policy import goal_capabilities
 class GoalChat(GoalController):
     def __init__(self, open_tracking, config):
         (model,) = config.ai.models.single_models
-        policy = model.decisions_config.policy
+        policy = model.openai_decisions_config.policy
         (question,) = policy.questions
         if not question.HasField("operator_goal"):
             raise ValueError("Chat requires an operator goal policy")
@@ -16,7 +16,7 @@ class GoalChat(GoalController):
         if question.operator_goal.directional_tracking:
             capabilities["center_subject"] = True
         super().__init__(open_tracking, capabilities)
-        settings = model.decisions_config
+        settings = model.openai_decisions_config
         self.model = settings.model
         self.min_route_confidence = (
             settings.min_route_confidence

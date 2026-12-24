@@ -208,9 +208,9 @@ py_library(
     visibility = ["//tools/decisions:__pkg__"],
     deps = [
         "//ai/inference:agent",
-        "//ai/models/decisions:adapter",
-        "//ai/models/decisions:agent",
-    ] + model_requirement("decisions", "openai"),
+        "//ai/models/openai_decisions:adapter",
+        "//ai/models/openai_decisions:agent",
+    ] + model_requirement("openai_decisions", "openai"),
 )
 
 py_library(
@@ -230,7 +230,7 @@ py_library(
     visibility = ["//tools/decisions:__pkg__"],
     deps = [
         ":decisions_request",
-    ] + model_requirement("decisions", "openai") + mcp_requirement("mcp"),
+    ] + model_requirement("openai_decisions", "openai") + mcp_requirement("mcp"),
 )
 
 py_binary(
@@ -263,5 +263,5 @@ py_test(
         "//ai/inference:manifest",
         "//tools/decisions:pan_tracking",
         "//tools/decisions:tracking_replay",
-    ] + mcp_requirement("mcp") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+    ] + mcp_requirement("mcp") + model_requirement("openai_decisions", "httpx2") + model_requirement("openai_decisions", "openai"),
 )

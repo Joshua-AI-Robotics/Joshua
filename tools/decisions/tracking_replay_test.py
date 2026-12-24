@@ -48,7 +48,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         if calibrated:
             tracking = (
                 config.ai.models.single_models[0]
-                .decisions_config.policy.questions[0]
+                .openai_decisions_config.policy.questions[0]
                 .tracking
             )
             tracking.horizontal_focal_length_widths = 1.0
@@ -67,9 +67,10 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(tracker.adapter, runtime.adapter)
         tracker.settings.min_confidence = 0.9
         self.assertEqual(
-            runtime.adapter.settings, preset.ai.models.single_models[0].decisions_config
+            runtime.adapter.settings,
+            preset.ai.models.single_models[0].openai_decisions_config,
         )
-        preset.ai.models.single_models[0].decisions_config.deadline_ms += 1
+        preset.ai.models.single_models[0].openai_decisions_config.deadline_ms += 1
         with self.assertRaisesRegex(ValueError, "does not match"):
             PanTracking(preset, trace, runtime=runtime)
 
@@ -156,7 +157,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_timed_playback_uses_provider_answer_and_newest_feedback(self):
         config, trace = self.inputs()
-        settings = config.ai.models.single_models[0].decisions_config
+        settings = config.ai.models.single_models[0].openai_decisions_config
         settings.deadline_ms = 3000
         settings.max_receipt_age_ms = 3500
         first_position, frame, newer_position, scripted_reply = trace["events"][:4]
@@ -193,7 +194,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(route=route):
                 config, trace = self.inputs(calibrated=True)
                 trace["events"] = trace["events"][:2]
-                settings = config.ai.models.single_models[0].decisions_config
+                settings = config.ai.models.single_models[0].openai_decisions_config
                 settings.max_receipt_age_ms = settings.deadline_ms = 3000
                 offered = {}
 
@@ -246,7 +247,7 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         from std_msgs.msg import UInt8MultiArray
 
         config, fixture = self.inputs(calibrated=True)
-        settings = config.ai.models.single_models[0].decisions_config
+        settings = config.ai.models.single_models[0].openai_decisions_config
         settings.deadline_ms = 3000
         settings.max_receipt_age_ms = 3500
         positions = [fixture["events"][i]["packet"] for i in (0, 2)]
@@ -295,9 +296,11 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 async with bag_trace(swapped, path):
                     self.fail("Swapped topics were accepted")
             uncalibrated = copy.deepcopy(config)
-            uncalibrated.ai.models.single_models[0].decisions_config.policy.questions[
+            uncalibrated.ai.models.single_models[
                 0
-            ].tracking.ClearField("calibration")
+            ].openai_decisions_config.policy.questions[0].tracking.ClearField(
+                "calibration"
+            )
             with self.assertRaisesRegex(ValueError, "encoder_count.*on /tracking/pan"):
                 async with bag_trace(uncalibrated, path):
                     self.fail("An uncalibrated encoder was accepted")
@@ -582,7 +585,9 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
         for limit in (0.0, 0.03):
             with self.subTest(limit=limit):
                 config, trace = self.inputs()
-                policy = config.ai.models.single_models[0].decisions_config.policy
+                policy = config.ai.models.single_models[
+                    0
+                ].openai_decisions_config.policy
                 policy.questions[0].tracking.max_displacement_rad = limit
                 trace["events"] = trace["events"][:4]
                 trace["events"][2]["packet"]["position"]["position"] = 0.16

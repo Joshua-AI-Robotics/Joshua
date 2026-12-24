@@ -226,7 +226,7 @@ class TrackingSimulationTest(unittest.IsolatedAsyncioTestCase):
         engine = MuJoCoEngine(config.simulation)
         self.addCleanup(engine.close)
         (model,) = config.ai.models.single_models
-        (question,) = model.decisions_config.policy.questions
+        (question,) = model.openai_decisions_config.policy.questions
         joint = question.joint_name
         camera = engine.data.camera(config.simulation.offscreen.camera_name)
         mug = engine.data.body("red_mug")

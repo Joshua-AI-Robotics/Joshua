@@ -39,7 +39,7 @@ py_library(
     name = "pan_tracking",
     srcs = ["pan_tracking.py"],
     data = [
-        "//ai/models/decisions:model.textproto",
+        "//ai/models/openai_decisions:model.textproto",
         "//config:joshua_validate_config",
     ],
     visibility = ["//tools/mcp:__pkg__"],
@@ -50,7 +50,7 @@ py_library(
         "//ai/inference:runtime",
         "//ai/inference/proto:named_action_policy_py_proto",
         "//ai/models:registry",
-        "//ai/models/decisions:adapter",
+        "//ai/models/openai_decisions:adapter",
         "//config/proto:config_py_proto",
     ] + requirement("protobuf") + requirement("pillow"),
 )
@@ -66,7 +66,7 @@ py_library(
         "//robot/perception/proto:perception_packet_py_proto",
         "//tools/mcp:decisions_request",
         "//tools/mcp:goal_chat",
-    ] + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+    ] + requirement("protobuf") + model_requirement("openai_decisions", "httpx2") + model_requirement("openai_decisions", "openai"),
 )
 
 py_binary(
@@ -96,7 +96,7 @@ py_test(
         "//config/proto:config_py_proto",
         "//robot/perception/proto:perception_packet_py_proto",
         "//ros2/utils:ros_python_paths_py",
-    ] + requirement("protobuf") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+    ] + requirement("protobuf") + model_requirement("openai_decisions", "httpx2") + model_requirement("openai_decisions", "openai"),
 )
 
 py_binary(
@@ -137,5 +137,5 @@ py_test(
         "//config/proto:config_py_proto",
         "//robot/action/proto:action_packet_py_proto",
         "//simulation/mujoco:engine",
-    ] + requirement("numpy") + model_requirement("decisions", "httpx2") + model_requirement("decisions", "openai"),
+    ] + requirement("numpy") + model_requirement("openai_decisions", "httpx2") + model_requirement("openai_decisions", "openai"),
 )

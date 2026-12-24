@@ -141,7 +141,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         config = load_tracking_config(
             root / "config/config_preset/example/decisions_tracking_simulation.pbtxt"
         )
-        settings = config.ai.models.single_models[0].decisions_config
+        settings = config.ai.models.single_models[0].openai_decisions_config
         settings.deadline_ms = 3000
         settings.max_receipt_age_ms = 3500
         trace = json.loads((root / "tools/decisions/tracking_trace.json").read_text())
@@ -514,7 +514,9 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(row["command_rad"] is None for row in replay.rows.values()))
 
     async def test_centering_and_custom_framing_renew_the_same_skill(self):
-        policy = self.goal_config.ai.models.single_models[0].decisions_config.policy
+        policy = self.goal_config.ai.models.single_models[
+            0
+        ].openai_decisions_config.policy
         policy.questions[0].tracking.horizontal_focal_length_widths = 1.0
         trace = json.loads(
             (repo_root() / "tools/decisions/tracking_trace.json").read_text()
@@ -650,7 +652,7 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         replay.set_goal.assert_called_with(None)
 
     async def test_goal_routing_uses_its_configured_inclusive_threshold(self):
-        settings = self.goal_config.ai.models.single_models[0].decisions_config
+        settings = self.goal_config.ai.models.single_models[0].openai_decisions_config
         settings.min_route_confidence = 0.7
         requests = DecisionsRequests(
             self.api, self.observer, goals=GoalChat(None, self.goal_config)

@@ -31,7 +31,7 @@ async def _read_message(stream):
 @asynccontextmanager
 async def bag_trace(config, path):
     (model,) = config.ai.models.single_models
-    (question,) = model.decisions_config.policy.questions
+    (question,) = model.openai_decisions_config.policy.questions
     camera, encoder = tracking_topics(model)
     reader = await asyncio.create_subprocess_exec(
         repo_root() / "tools/decisions/bag_reader",

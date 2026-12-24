@@ -6,8 +6,8 @@ import time
 from openai import APIError, APITimeoutError
 
 from ai.inference.agent import AgentError, AgentRequest, select_capability
-from ai.models.decisions.adapter import rgb_image_url
-from ai.models.decisions.agent import DecisionsAgent
+from ai.models.openai_decisions.adapter import rgb_image_url
+from ai.models.openai_decisions.agent import OpenAIDecisionsAgent
 
 ROUTES = {
     "answer": "Explain robotics or the available robot capabilities.",
@@ -40,7 +40,9 @@ class DecisionsRequests:
         self.agent = (
             agent
             if agent is not None
-            else DecisionsAgent(api, goals.model if goals is not None else "gpt-6-luna")
+            else OpenAIDecisionsAgent(
+                api, goals.model if goals is not None else "gpt-6-luna"
+            )
         )
         self.min_route_confidence = (
             goals.min_route_confidence
