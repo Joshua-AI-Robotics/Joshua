@@ -4,10 +4,6 @@ Follow the repository [AGENTS.md](../AGENTS.md) and
 [coding guidelines](../AGENTS.md#coding-guidelines). This file owns the rules and architecture
 contract for `ai/`; child directories inherit it unless they add local rules.
 
-The ROS executable starts `host_main` directly with Bazel Python.
-The previous environment launcher and recording pipeline have been retired.
-Use [the adapter guide](models/AGENTS.md) for registration.
-
 ## Architecture contract
 
 - A policy adapter owns its weights or client, model-specific preprocessing,
@@ -16,7 +12,7 @@ Use [the adapter guide](models/AGENTS.md) for registration.
 - `InferenceHost` connects one policy runtime to ROS 2. It publishes scalar
   commands and hands decoded packets to the skill for named actions. The
   skill supplies the choice session's command sink. Keep device ownership
-  in the robot stack and recording in the data pipeline.
+  in the robot stack. Use ROS 2 interfaces for recording.
 
 Use the existing registry, manifest and spec to select policies. The protobuf
 preset remains authoritative for robot setup.
@@ -29,8 +25,8 @@ must work without a model SDK, checkpoint or chat server.
 1. **Directory** — Add a config proto, adapter, BUILD targets and a manifest
    under `ai/models/<model>/`.
 
-2. **Dependencies** — Declare imports through Bazel. Runtime manifests specify
-   the entrypoint and model identity only.
+2. **Dependencies** — Declare imports on the adapter’s Bazel target. The
+   manifest identifies the model and its entrypoint.
 
 3. **Catalog** — in `ai/proto/ai_model.proto`:
    - new `ModelType` enum value
@@ -85,8 +81,7 @@ must work without a model SDK, checkpoint or chat server.
    ./hooks/lint_check.sh --fix
    ```
 
-See [`random_noise/`](models/random_noise/) for a model using only the base environment.
-
+See the [RandomNoise adapter](models/random_noise/) for a single-step example.
 
 Run adapter/host tests and build the changed adapter plus `//ros2:inference` in
 Docker. Loading a model or replaying data does not authorize motor commands.
@@ -96,27 +91,6 @@ Docker. Loading a model or replaying data does not authorize motor commands.
 The entry point is [ros2/inference.py](../ros2/inference.py). It starts
 [host_main](inference/host_main.py) in the same interpreter. The host reads
 the model configuration and loads the registered adapter. It never runs pip.
-
-<details>
-<summary>Previous architecture, retained for migration from older presets</summary>
-
-## AI stack
-
-Joshua's AI code is organized around a **model-agnostic inference engine** and
-**per-model plug-ins**. Config presets select which model runs on which node;
-the engine never imports model-specific libraries directly.
-
-| Package | Role |
-| --- | --- |
-| [`inference/`](inference/) | Policy runtime, ROS host and launcher |
-| [`models/`](models/) | Policy adapters, config protos, manifests and locks |
-| [`proto/`](proto/) | Shared catalog (`ModelType`, `SingleModel`) |
-
-**Related docs**
-
-- Model plug-ins (adapter contract, worked example): [`models/AGENTS.md`](models/AGENTS.md)
-
----
 
 ## Inference architecture
 
@@ -130,24 +104,10 @@ ROS 2 policy execution
 ```
 
 The [registry](models/registry.py) imports the entrypoint from the selected
-model's manifest. The ROS launcher prepares the model environment and starts
-`InferenceHost` for single-step adapters such as SmolVLA and RandomNoise. A skill
-can start the same host with explicit packet bindings. Applications without
-a ROS node can use the [runtime contract](inference/AGENTS.md) directly.
-
-## Per-model dependencies
-
-The ROS inference launcher re-execs into a cached model environment with
-two layers. Standalone Bazel tools use their declared dependencies.
-
-</details>
-
----
-
-## Bazel vs runtime deps
-
-Declare dependencies on the adapter target. The runtime uses the Python
-interpreter and dependencies packaged by Bazel.
+model’s manifest. The ROS 2 entry point runs numeric adapters such as
+RandomNoise. A skill can start the same host with explicit packet bindings
+for named actions. Applications without a ROS node can use the
+[runtime contract](inference/AGENTS.md) directly.
 
 ## Directory navigation
 

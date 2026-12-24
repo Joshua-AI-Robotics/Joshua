@@ -54,12 +54,10 @@ For numeric policies subclass `ai.inference.adapter.InferenceAdapter`.
 Tick-driven policies may also return a bounded
 [action sequence](../inference/AGENTS.md#trigger-modes).
 
-Queue ownership follows the adapter output. The [SmolVLA adapter](smolvla/adapter.py)
-calls `select_action()`, so LeRobot queues the predicted steps and Joshua
-receives one step at a time. When an adapter returns an
-`ActionSequence` from a full prediction such as `predict_action_chunk()`,
-`PolicyRuntime` owns the queue and handles scheduling, replacement, expiry
-and cancellation.
+A model can predict a chunk and keep its own queue. If the adapter returns
+only the current step, the model owns any remaining steps. When a tick-driven
+adapter returns an `ActionSequence`, `PolicyRuntime` owns the queue and
+handles scheduling, replacement, expiry and cancellation.
 
 | Method | Required | Called | Purpose |
 | --- | --- | --- | --- |
@@ -126,6 +124,7 @@ Defined in `ai/inference/proto/inference.proto` and `ai/inference/types.py`.
 | `tick_hz` | `float` | `0.0` | Required `> 0` when `TICK`. |
 | `min_subscriptions` | `uint32` | `0` | Host fails if node has fewer. |
 | `min_publishers` | `uint32` | `0` | Host fails if node has fewer. |
+| `named_action_policy` | `NamedActionPolicy.Requirements` | absent | Presence requires an event-driven choice session with explicit input bindings. |
 
 Use `make_adapter_spec()` in `types.py` to default min subs/pubs to `1`.
 

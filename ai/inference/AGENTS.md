@@ -46,16 +46,13 @@ no command. For example, the gripper fixture maps `close` to a step of
   adapter. The runtime maps each predicted label against its own snapshot of
   the policy and checks feedback before calling the skill's command sink.
   Shutdown cancels pending predictions. Exit the session to finish cleanup
-  before destroying the host. The default launcher rejects unbound choices.
+  before destroying the host. The default ROS entry point rejects unbound choices.
 
 ## Key files
 
-The ROS binary imports `host_main.py` directly. It now sets up ROS imports in
-the original interpreter, replacing the former post-re-exec stage.
-
 | File | Role |
 | --- | --- |
-| `host_main.py` | Post-re-exec entry: ROS paths + `InferenceHost` |
+| `host_main.py` | Set up ROS imports and run `InferenceHost` in Bazel Python |
 | `runtime.py` | Policy lifecycle, action sequences and named actions |
 | `named_action_policy.py` | Evidence validation and choice-to-command mapping |
 | `policy_session.py` | Asynchronous scheduling, deadlines and receipts |
