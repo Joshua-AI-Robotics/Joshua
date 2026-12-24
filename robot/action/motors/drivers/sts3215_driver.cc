@@ -134,6 +134,11 @@ absl::Status Sts3215Driver::SetTorque(float torque) {
     return absl::Status(absl::StatusCode::kInvalidArgument, "STS3215 torque must be non-negative");
   }
   if (torque > 0.0f) {
+    if (action_config_.sts3215_config().hold_position_on_enable()) {
+      return channel_->EnableAtPresentPosition(operational_lower_limit_,
+                                               operational_upper_limit_,
+                                               action_config_.sts3215_config().move_speed());
+    }
     return channel_->Enable();
   }
   return channel_->Disable();

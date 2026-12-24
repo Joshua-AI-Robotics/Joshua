@@ -6,41 +6,51 @@ contract for `tools/mcp/`; child directories inherit it unless they add local ru
 
 ## Architecture contract
 
-This directory owns bounded stdio adapters and read-only observation readers.
-C++ parsing/`ValidateConfig` owns config acceptance; factory tables own software
-discovery; curated model support and historical test records remain distinct.
-NodeManager owns runtime processes and snapshot publication. MCP consumes those
-contracts through thin adapters and never initializes drivers, commands devices,
-launches/stops a robot, or turns missing/stale observations into permission to move.
+This directory owns bounded, read-only stdio adapters for **opt-in live runtime
+observation** (`get_runtime_status`, `get_recent_logs`, `get_feedback`, and
+opt-in `get_camera_image`). Onboarding, hardware/component discovery, and offline
+config validation live in repo skills (`docs/skills/`) and standalone CLIs
+(`//config:joshua_validate_config`, `//config:joshua_inspect_config`,
+`//tools:hardware_catalog_cli`) rather than MCP.
 
-Keep tool-selected paths confined to the configured root. Tool arguments cannot
-choose helper executables or metadata sources. Preserve bounded input/output,
-helper deadlines, cancellation/reaping, and one-helper admission behavior.
-Runtime snapshots preserve source identity, receipt freshness, and provenance
-limitations. Do not equate process readiness, protocol acknowledgment, historical
-hardware evidence, or publication timestamps with current physical readiness.
+NodeManager owns runtime processes and snapshot publication; the launcher and
+configured ROS node own camera execution. MCP consumes those contracts through
+thin read-only readers and never initializes drivers, commands devices,
+launches/stops a robot, or turns missing/stale observations into permission to
+move.
+
+Keep operator-selected `--ros-config` paths confined to `--config-root`. Tool
+arguments cannot choose helper executables, arbitrary ROS topics, or filesystem
+paths. Preserve bounded input/output, helper deadlines, cancellation/reaping,
+and one-helper admission behavior. Runtime snapshots preserve source identity,
+receipt freshness, and provenance limitations. Do not equate process readiness,
+protocol acknowledgment, or publication timestamps with current physical
+readiness.
 
 ## Verification
 
-Use the existing SDK stdio, helper-process, path-confinement, observation, and
-catalog tests in [BUILD](BUILD). Exercise malformed/oversized data, cancellation,
-missing/stale sources, and independent model/test-history failures. Run the
+Use the existing SDK stdio, helper-process, path-confinement, snapshot
+observation, and image observer tests in [BUILD](BUILD). Exercise
+malformed/oversized data, cancellation, and missing/stale sources. Run the
 changed `//tools/mcp:..._test` targets in both Docker test stacks. Follow the
-AGENTS.md for setup smoke checks; do not launch an operator's robot to test an adapter.
+AGENTS.md for setup smoke checks; do not launch an operator's robot to test an
+adapter.
 
-## Read-only inspection MCP tools
+## Read-only runtime observation MCP tools
 
 ## Local preparation and launch
 
-Start with `./scripts/joshua_mcp.sh setup` for guided preparation and AI IDE
-registration. See [MCP setup](../../docs/MCP_SETUP.md) for prerequisites, generic
-client settings and recovery. The commands below remain useful for development.
+Joshua MCP is opt-in for live runtime observation. Start with
+`./scripts/joshua_mcp.sh setup` for guided preparation and AI IDE registration.
+See [MCP setup](../../docs/MCP_SETUP.md) for prerequisites, generic client
+settings and recovery. The commands below remain useful for development.
 
 Run `./scripts/joshua_mcp.sh prepare`, then `./scripts/joshua_mcp.sh check`
 from the repository root. Use the absolute path to `scripts/joshua_mcp.sh` with
 argument `serve` as a stdio client command. `--stack u24` selects Jazzy;
-`--config-root /absolute/workspace/config` selects the actual configuration
-directory to inspect. The default is this checkout's `config/config_preset`.
+`--config-root /absolute/workspace/config` selects the read-only config root
+mounted for opt-in camera `--ros-config` binding. The default is this checkout's
+`config/config_preset`.
 
 This CPU-only launcher retains complete artifacts and pins their image and
 local Docker daemon. It needs no GPU, host ROS/Bazel, hardware mounts or robot
@@ -48,144 +58,35 @@ launch. Client connection never compiles or installs dependencies. Use `doctor`
 for diagnostics; after source changes, prepare again and reconnect the client.
 The manual Bazel commands below remain available for development.
 
-`config_validation_server` exposes ten read-only tools over stdio when started
-with `--inspector`. `list_supported_components()` discovers factory-owned build
-metadata without a config. `list_supported_hardware(kind=None, usb_id=None, query=None)`
-searches curated model support metadata. `list_hardware_test_records(hardware_id=None)`
-retrieves separate historical test runs. Neither requires a candidate config.
-`validate_config(config_path)`,
-`list_devices(config_path)` and `describe_device(config_path, device_id)` inspect
-candidate protobuf files beneath an operator-selected root. One session can
-inspect several candidates. For example:
-
-```json
-{"config_path":"so100/teleoperate.pbtxt"}
-```
+`observation_server` exposes three read-only runtime tools by default over
+stdio: `get_runtime_status()`, `get_recent_logs(cursor=None, limit=50, min_level="WARN")`,
+and `get_feedback(sensor_id)`. Adding `--image-observer`, `--camera-id`,
+`--ros-config`, and `--config-root` enables the opt-in `get_camera_image(camera_id)`
+tool. All text reports are capped at 64 KiB (including Unicode escaping); larger
+reports return `RESOURCE_EXHAUSTED` while keeping the session usable.
 
 Build in the checkout on Ubuntu 22/Humble:
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.cpu.yml run --rm -T joshua-u22 bazel build --config=u22 --config=x86-base --@rules_python//python/config_settings:python_version=3.10 //config:joshua_validate_config //config:joshua_inspect_config //tools/mcp:config_validation_server
+docker compose -f docker-compose.yml -f docker-compose.cpu.yml run --rm -T joshua-u22 bazel build --config=u22 --config=x86-base --@rules_python//python/config_settings:python_version=3.10 //tools/mcp:observation_server //tools/mcp:image_observer
 ```
 
 Set the MCP client's command to `docker`, working directory to this checkout,
 and arguments equivalent to:
 
 ```sh
-compose -f docker-compose.yml -f docker-compose.cpu.yml run --rm -T -e ENABLE_MOCK_SERIAL_PORTS=false joshua-u22 /workspace/bazel-bin/tools/mcp/config_validation_server --validator /workspace/bazel-bin/config/joshua_validate_config --inspector /workspace/bazel-bin/config/joshua_inspect_config --config-root /workspace/config/config_preset
+compose -f docker-compose.yml -f docker-compose.cpu.yml run --rm -T -e ENABLE_MOCK_SERIAL_PORTS=false joshua-u22 /workspace/bazel-bin/tools/mcp/observation_server --observation-dir /path/to/observation-dir
 ```
 
-`--validator` is required. The executable paths cannot be overridden by a tool
-call. Starting without `--inspector` and `--observation-dir` preserves the
-validation-only one-tool interface.
-`--config-root` is optional and defaults to the server's startup working
-directory. The server opens and pins the root directory at startup, so renaming
-or replacing its original pathname does not redirect subsequent calls. The
-server need not find any particular config until that config is requested.
-Use `joshua-u24`, `u24`, and Python `3.12` for the Jazzy stack.
-
-`config_path` is exactly one UTF-8 string of at most 4096 bytes. It must be a
-relative POSIX path with nonempty components, no `.` or `..`, and no NUL.
-Requests cannot select the validator or root. The helper rejects symlinks in
-any requested component, even when they point back inside the root. Missing or
-inaccessible files return bounded input errors; malformed protobuf returns a
-completed validation result with a bounded, one-based parser location. The
-public report keeps the exact accepted relative reference.
-
-The root tree is operator managed. Descriptor-relative nofollow lookup confines
-request traversal; it is not a sandbox against hard links, mount changes,
-operator-controlled directory relocation, or concurrent writes to an already
-opened file. The C++ parser and `ValidateConfig` remain the authorities. The
-tool does not launch Joshua, initialize ROS, open devices declared by a config,
-or certify implementation support or hardware readiness. An empty config
-retains the current validator's valid result.
-
-The adapter permits one helper at a time, caps each stdout and stderr pipe at
-64 KiB, and enforces a ten-second helper deadline including process creation
-and file access. It kills and reaps ordinary local children on failure,
-cancellation, and shutdown. If cleanup cannot finish within its two-second
-budget, the service refuses further validation with `UNAVAILABLE` and an
-operator restart instruction; an ordinary overlapping request receives
-`RESOURCE_EXHAUSTED`. A completed invalid config is a tool result
-(`isError=false`); missing input, adapter errors, timeouts, and output failures
-are errors. The tests exercise the actual SDK stdio exchange in both ROS stacks.
-
-## Catalog and device reports
-
-`query_hardware_catalog(view="history", hardware_id="ti-lp-am243", limit=20)`
-reads complete inline tests from the [device catalog](../../docs/hardware_catalog/AGENTS.md).
-The default view is bounded device summaries; `view="history"` returns tests with
-embedded setups, criteria, results, evidence and attribution. Optional filters are
-`hardware_id`, `kind`, `query`, `result` (history only), and `validated_by` (history
-only). Continue with `next_cursor` and the same filters. A large entry returns an
-explicit size error; its complete device source remains available.
-
-Each device/board has one authoritative JSON file. Add a device by adding that
-file; append tests in that same file. No separate metadata or generated pages need
-updating. The original two APIs below preserve their v1 camera compatibility views
-by projecting from the same device files at query time.
-
-`list_supported_hardware` reads the bundled
-[device catalog](../../docs/hardware_catalog/), linked from
-the [supported hardware guide](../../docs/SUPPORTED_HARDWARE.md). It requires no selected config root, factory enumeration, or runtime
-observations. Call with `{}` for all models,
-`{"kind":"camera","query":"XWF-1080P"}` for the
-Sunplus camera, or `{"query":"SPCA2281"}` for an alias search.
-`usb_id` is a case-insensitive, exact USB VID:PID match for records containing
-that identifier; the Sunplus record uses model and aliases instead.
-`query` is a case-insensitive substring of model, manufacturer, aliases, record
-ID, driver, or identifier values. `kind` is an exact match. Filters combine
-with AND. Omit unused filters; nulls and unknown arguments are rejected.
-No match is an OK report with an empty `hardware` list. Model results use the
-`hardware_catalog` scope and include a stable hardware ID, aliases, driver,
-example preset, and intended support scope. No measurements are embedded in
-model entries. Absence does not prove incompatibility with an existing driver.
-
-`list_hardware_test_records` derives separate query results from
-[device validation history](../../docs/hardware_catalog/), rendered as the
-[test history guide](../../docs/TESTED_HARDWARE.md). Call with `{}` for legacy camera runs
-or `{"hardware_id":"sunplus-spca2281-xwf-1080p"}` for the model's history.
-`hardware_id` is an exact match. Results use the `hardware_test_history` scope,
-with a `records` list containing run IDs, hardware references, dates,
-Joshua commits, environments, evidence paths, measurements, and limitations.
-Unknown IDs and models without tests return an empty list. Multiple runs can
-reference one model; model metadata is not copied into individual runs. A new
-test does not automatically add a model or change its intended support scope.
-Broken model references produce `DATA_LOSS` rather than an apparent test result.
-
-Both operations read metadata only and do not scan devices or establish current
-connectivity, readiness, or compatibility of every revision. Encoded v1 reports
-are bounded to 64 KiB and 128 entries. The shared device loader admits at most
-256 KiB per device and 32 MiB overall. Oversized reports return
-`RESOURCE_EXHAUSTED`, malformed data returns `DATA_LOSS`, and missing data returns
-`UNAVAILABLE`. Default projections validate the same device sources, so malformed
-history can also prevent model discovery. Requests cannot select metadata paths.
-The software catalog below and existing validation/inspection report schemas
-retain their meanings.
-
-Factory implementation metadata comes from the same fixed C++ tables used to construct boards,
-transports, motors and sensors. Enumeration calls no creator or driver.
-`installed`, `test_only`, `demo_only` and `unimplemented` describe software
-selection, with transport configuration requirements attached to each entry.
-They do not certify a particular combination or physical hardware. `MOCK` is
-only C++ test infrastructure. The retired TI-demo motor and standalone EtherCAT
-cyclic transport are not listed; JoshuaWire EtherCAT exposes paired message and
-cyclic transport with explicit endpoint and timing requirements.
-
-Device identities are `board:<name>`, `actuator:<name>` or `sensor:<name>`.
-Inventory includes at most 128 entries with identities of at most 512 UTF-8
-bytes and reports the omitted count. A description searches the complete
-candidate and rejects an absent or ambiguous identity. Reports include declared
-configuration, topics, references and limits, with compatibility and hardware
-readiness explicitly unverified. Helper output and each MCP text report are
-capped at 64 KiB, including Unicode escaping; a larger report returns
-`RESOURCE_EXHAUSTED`. The session remains usable for subsequent requests.
+Use `joshua-u24`, `u24`, and Python `3.12` for the Jazzy stack. Without
+`--observation-dir`, the three snapshot tools return structured `UNAVAILABLE`
+reports without failing startup.
 
 ## Typed observation contract
 
 [observation_source.py](observation_source.py) implements the standalone,
 stdlib-only ABC and validated metadata records. The configured image adapter
-implements this contract; the ABC itself adds no MCP tool. Existing setup and runtime-observation tools retain their schemas.
+implements this contract; the ABC itself adds no MCP tool. Existing runtime-observation tools retain their schemas.
 
 ### Reader interface
 
@@ -382,8 +283,8 @@ are independent of this tool.
 
 ## Optional configured camera image
 
-Build `//tools/mcp:image_observer` alongside the MCP/inspection targets above.
-The existing ten tools remain the default; opting in adds
+Build `//tools/mcp:image_observer` alongside `//tools/mcp:observation_server`.
+The three snapshot tools remain the default; opting in adds
 `get_camera_image(camera_id)`. The launcher and configured ROS node remain the
 only owners of camera execution. MCP owns a passive native ROS 2 subscription,
 one bounded sample and its JPEG presentation. No launcher, node, driver or
@@ -402,7 +303,7 @@ MCP separately with these startup arguments:
 existing bounded protobuf inspection loader to resolve a
 unique configured IMAGE sensor and exactly one IMAGE topic on its declared node.
 This confines and parses the candidate; full configuration validation remains
-the separate `validate_config` tool. The reader does not require a particular
+the standalone `//config:joshua_validate_config` CLI. The reader does not require a particular
 camera driver. Cameras may share a node when each owns a distinct IMAGE topic;
 overlapping configured IMAGE-topic ownership is rejected, including relative
 and absolute spellings of the same topic. Requests select only the enabled

@@ -1,6 +1,6 @@
 # Architecture
 
-Joshua is a config-driven robotics stack: one protobuf text config defines hardware, AI policy, and operation mode; the launcher builds and runs the matching ROS 2 nodes. Monitoring and control are available through the React web control panel.
+Joshua is a config-driven robotics stack: one protobuf text config defines hardware, AI policy, and operation mode; the launcher builds and runs the matching ROS 2 nodes.
 
 ![Project Joshua core concept](../assets/images/joshua_summary.png)
 
@@ -29,6 +29,7 @@ initialization, or lifecycle rules. Shared design principles live in
 | Simulators and backend environments | [simulation/AGENTS.md](../simulation/AGENTS.md) |
 | Firmware adapters and portable protocol code | [firmware/AGENTS.md](../firmware/AGENTS.md) |
 | Developer tools and recording | [tools/AGENTS.md](../tools/AGENTS.md) |
+| Standalone Xbox controller input | [tools/teleop/xbox_controller/AGENTS.md](../tools/teleop/xbox_controller/AGENTS.md) |
 | Read-only MCP adapters and observation boundaries | [tools/mcp/AGENTS.md](../tools/mcp/AGENTS.md) |
 | Container tasks, setup, and artifact preparation | [scripts/AGENTS.md](../scripts/AGENTS.md) |
 | Hardware catalog data, validation specifications and evidence | [docs/hardware_catalog/AGENTS.md](hardware_catalog/AGENTS.md) |
@@ -92,7 +93,7 @@ failures through the ROS-independent runtime utility.
 The launcher owns one `NodeManager` in `launcher/node_manager/node_manager.h/.cc`.
 It loads the config, resolves executables, and owns each job's guardian,
 application PID, process group, readiness channels, exit history, and shutdown
-sequence. ROS nodes and simulation share that manager and one registry of plain
+sequence. ROS nodes share that manager and one registry of plain
 node records. Robot drivers and ROS objects remain inside their application
 process. See the [node manager guide](../launcher/node_manager/AGENTS.md) for the
 Linux ownership contract and [ROS runtime guide](../ros2/AGENTS.md#process-runtime-and-failure-handling)
@@ -116,6 +117,13 @@ The normative topology and qualification rules live in
 
 ## Related documentation
 
+The data collection and simulation links below describe the migration from older
+presets. The robot launcher no longer runs recording or simulation jobs. Inference
+uses the Bazel interpreter directly.
+
+
+- [Xbox controller tool](../tools/teleop/xbox_controller/AGENTS.md) — standalone
+  operator input, device ownership, ROS payload, and build/run commands
 - [Getting started](GETTING_STARTED.md) — install and first run
 - [ai/AGENTS.md](../ai/AGENTS.md) — inference engine, model plug-ins, per-model venvs
 - [ai/train/AGENTS.md](../ai/train/AGENTS.md) — data collection (DataStore)

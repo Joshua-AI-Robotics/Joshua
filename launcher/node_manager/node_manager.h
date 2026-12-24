@@ -14,6 +14,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "config/proto/config.pb.h"
+#include "config/ros2_network.h"
 #include "launcher/node_manager/runtime_observation.h"
 #include "ros2/proto/node.pb.h"
 
@@ -74,11 +75,10 @@ class NodeManager {
   absl::Status Initialize();
   absl::Status ConfigureObservation(const std::string& directory, const std::string& sensor);
   absl::Status LaunchAllNodes();
-  absl::Status LaunchSimulation();
   absl::Status StartProcess(const LaunchSpec& spec);
   absl::Status AwaitReady(std::chrono::milliseconds timeout = std::chrono::seconds(30));
   absl::Status PollNodes();
-  // An optional finite job, such as simulation, controls when its graph stops.
+  // An optional finite job controls when its graph stops.
   absl::Status MonitorNodes(const std::string& completion_node = {});
   absl::Status Shutdown(int max_wait_ms = 5000);
   absl::Status Shutdown(const ShutdownPolicy& policy);
@@ -116,7 +116,6 @@ class NodeManager {
   absl::StatusOr<LaunchSpec> BuildNodeLaunchSpec(ros2::node::NodeType type,
                                                  uint32_t id,
                                                  const std::string& name) const;
-  absl::StatusOr<LaunchSpec> BuildSimulationLaunchSpec() const;
   absl::Status GetTopicsForNode(uint32_t id,
                                 std::vector<std::string>& publishers,
                                 std::vector<std::string>& subscribers);
@@ -132,11 +131,12 @@ class NodeManager {
   void PublishObservation(const std::string& phase) noexcept;
 
   pid_t owner_pid_ = -1;
-  struct sigaction old_interrupt_ {};
-  struct sigaction old_terminate_ {};
+  struct sigaction old_interrupt_{};
+  struct sigaction old_terminate_{};
   bool signal_handlers_installed_ = false;
   std::string config_path_;
   ::config::Config config_;
+  std::unique_ptr<::config::Ros2NetworkEnvironment> network_;
   std::map<uint32_t, ros2::node::NodeType> identified_nodes_;
   std::vector<NodeRecord> nodes_;
   std::unique_ptr<RuntimeObservation> observation_;

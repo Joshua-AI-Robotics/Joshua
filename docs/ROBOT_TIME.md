@@ -73,8 +73,7 @@ at exit. Uninstalled clocks close their descriptors when destroyed. Custom
 If native plugins are added later, they must share the owning runtime library;
 statically embedding independent copies in multiple shared objects can duplicate
 the state. The clock implementation and timestamp-source migration cover C++
-only. The existing Python trajectory reader follows the packet field name and
-seconds format; the AI directory retains its existing timestamp behavior.
+only. The AI directory retains its existing timestamp behavior.
 There is no Python RobotTime implementation or binding.
 
 ## Configuration and time domains
@@ -238,7 +237,7 @@ Scalar feedback messages have no timestamp field.
 Incoming JointState stamps are converted to double RobotTime seconds.
 ROS zero becomes `-1750118400.0`; negative ROS stamps remain representable, and
 the epoch translation does not assign scheduling or freshness semantics. The
-Python trajectory publisher applies the same fixed epoch to explicit packet
+C++ trajectory publisher applies the same fixed epoch to explicit packet
 stamps; its existing default-zero convention still uses ROS publish time.
 Both packets changed field 2 from integer `timestamp_ns` to
 double `timestamp`. This changes the protobuf wire type from varint to fixed64;

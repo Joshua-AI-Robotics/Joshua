@@ -19,18 +19,25 @@ Agents may update directory `AGENTS.md` files when needed for the task's local
 architecture, usage, or verification guidance. These files inherit root rules
 and must not override or weaken them.
 
-## Start each session with Joshua MCP
+## Onboarding and repo skills
 
-Check whether Joshua MCP is connected and call `list_supported_components`
-before MCP-dependent configuration work. If unavailable, explain the missing
-connection and prompt the user to run `./scripts/joshua_mcp.sh setup` from the
-repository root, or reconnect their AI IDE if already configured. Independent
-source and documentation work can continue while setup is pending.
+Start onboarding, configuration, hardware discovery, and development directly
+from the repository without requiring MCP. Run `./scripts/install-skills.sh`
+once per environment to link repo skills into your coding agent, or read them
+directly:
 
-Use the [guided integration skill](docs/skills/joshua-guided-integration/SKILL.md)
-for existing-hardware configuration or component development. Read the
-[setup guide](docs/MCP_SETUP.md) when diagnosing a connection. Setup verifies
-inspection; it does not launch robot hardware or bypass client approvals.
+- Use [joshua-onboarding](docs/skills/joshua-onboarding/SKILL.md) to get
+  started with any Joshua use case (environment setup, simulation, hardware,
+  AI models, ROS 2, UI, docs, or observing a running robot).
+- Use [joshua-guided-integration](docs/skills/joshua-guided-integration/SKILL.md)
+  to configure existing hardware, implement a new component/driver, or update
+  `docs/hardware_catalog/` using normal workspace edits and the Docker/Bazel
+  CLIs (`//config:joshua_validate_config`, `//config:joshua_inspect_config`,
+  `//tools:hardware_catalog_cli`).
+- Joshua MCP is **opt-in for passive live runtime observation only**
+  (`get_runtime_status`, `get_recent_logs`, `get_feedback`, and opt-in
+  `get_camera_image`). See [MCP setup](docs/MCP_SETUP.md) only when attaching
+  an AI IDE to an already-running runtime.
 
 ## Hardware safety — read this first
 
@@ -110,16 +117,17 @@ CI tests and normal package builds do not require GPU hardware.
 Before pushing:
 
 ```bash
-./hooks/lint_check.sh --fix   # auto-fix files changed since diverging from develop
+./hooks/lint_check.sh --fix
 ```
 
-Covers `clang-format` (C/C++/proto) and `black`/`isort`/`flake8` (Python). The
-script needs `pre-commit` on the machine you run it from
-(`python3 -m pip install --user pre-commit`); nothing installs a git pre-push
-hook for you, so run it yourself before pushing.
-
-`BUILD`/`BUILD.bazel` files are **not** covered by that script — run
-`buildifier` on them yourself when you edit them.
+Covers changed files since diverging from `develop`: `clang-format`
+(C/C++/proto), `black`/`isort`/`flake8` (Python), YAML syntax, and `buildifier`
+(`BUILD`/`BUILD.bazel`). `ui/` is excluded. CI runs the same pinned Docker tools
+in check mode against the PR base. Missing tools or failed fixes fail the check.
+The script does not require `pre-commit`; no git hook is installed automatically.
+On the host, it discovers changed files with local Git and runs tools in Docker,
+including for linked worktrees. Inside a dev container, it uses the pinned lint
+venv directly without Docker. Rebuild existing dev images to install that venv.
 
 ## Conventions
 
@@ -310,7 +318,7 @@ and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 ### Releases and versioning
 
 [VERSION](VERSION) owns the release version. Keep [MODULE.bazel](MODULE.bazel)
-and [ui/package.json](ui/package.json) in sync. Releases use `vX.Y.Z` tags on
+in sync. Releases use `vX.Y.Z` tags on
 `develop`; pre-1.0 minor releases can contain documented breaking changes.
 Packet/schema changes require affected validation, conversion, preset, and
 compatibility checks. Process-routing changes belong with NodeManager; the
@@ -344,13 +352,13 @@ touches their area:
   encodes the steps — see [docs/skills/](docs/skills/AGENTS.md).
 - **Hardware compatibility or model discovery**: read the
   [hardware catalog](docs/hardware_catalog/AGENTS.md) and its contribution contract,
-  [implemented components](docs/SUPPORTED_COMPONENTS.md) and
-  [supported hardware](docs/SUPPORTED_HARDWARE.md). MCP's
-  `list_supported_components` describes software implementations;
-  `list_supported_hardware` returns curated model information;
-  `list_hardware_test_records` returns separate [historical runs](docs/TESTED_HARDWARE.md)
-  linked by hardware ID. `query_hardware_catalog` exposes the full versioned
-  catalog, including boards, setups, specifications and execution/review provenance.
+  [implemented components](docs/SUPPORTED_COMPONENTS.md), and
+  [supported hardware](docs/SUPPORTED_HARDWARE.md) /
+  [historical runs](docs/TESTED_HARDWARE.md). Inside Docker,
+  `//config:joshua_inspect_config --operation list_supported_components`
+  enumerates compiled factory implementations and
+  `//tools:hardware_catalog_cli -- --query devices|history` queries the full
+  versioned catalog (boards, cameras, setups, specifications, and provenance).
   None establishes current hardware readiness.
 
 ## JOSHUA (**J**oint **O**pen-**S**ource **H**ub for **U**niversal **A**utomation)
@@ -359,25 +367,29 @@ touches their area:
 
 **Version:** see [`VERSION`](VERSION)
 
-Joshua turns a single protobuf config into a running robot stack on ROS 2: hardware (actions and perceptions), AI policy, and operation mode. The launcher builds and runs the right nodes; the React control panel lets you configure, launch, and monitor the system.
+Joshua turns a single protobuf config into a running robot stack on ROS 2: hardware (actions and perceptions), AI policy, and operation mode. The launcher builds and runs the nodes defined by that config.
 
 ![Project Joshua core concept](assets/images/joshua_summary.png)
 
 One config file is the source of truth—for example [`config/config_preset/so100/teleoperate.pbtxt`](config/config_preset/so100/teleoperate.pbtxt) defines the full SO100 teleop setup. See [Architecture](docs/ARCHITECTURE.md) for how config, protobuf packets, and ROS 2 fit together.
 
-## Start with Joshua MCP
+## AI-assisted onboarding & optional runtime MCP
 
-From the repository root, run `./scripts/joshua_mcp.sh setup` to prepare the
-local MCP server and connect your AI IDE. This inspection workflow runs on CPU;
-ROS, Bazel and project libraries stay inside Docker. Setup checks your host,
-guides any missing prerequisites and verifies the first inspection.
+For AI-assisted onboarding across any Joshua use case (simulation, hardware
+configuration, adding new hardware/drivers, AI models, ROS 2, UI, or docs),
+link the repo skills once per environment:
 
-AI assistants should check the Joshua MCP connection when starting a session.
-If it is unavailable, explain what is missing and prompt the user to run setup
-or reconnect their AI IDE. Once connected, use the
-[guided integration workflow](docs/skills/joshua-guided-integration/SKILL.md)
-to configure existing hardware or add a component. See the
-[setup guide](docs/MCP_SETUP.md) for requirements and recovery.
+```bash
+./scripts/install-skills.sh
+```
+
+Then follow [joshua-onboarding](docs/skills/joshua-onboarding/SKILL.md) or
+[joshua-guided-integration](docs/skills/joshua-guided-integration/SKILL.md)
+directly with your AI IDE — no MCP setup is needed.
+
+If you also want an AI IDE to passively observe an already-running Joshua
+runtime or camera over read-only MCP, see [MCP setup](docs/MCP_SETUP.md)
+(`./scripts/joshua_mcp.sh setup`).
 
 ## Quick start
 
@@ -390,7 +402,7 @@ docker compose run --rm joshua-u24      # Ubuntu 24.04 / ROS 2 Jazzy
 CONFIG=config/config_preset/so100/random_noise.pbtxt docker compose run --rm run-u22
 ```
 
-Install options (CPU fallback, ARM64, ROS Jazzy), SO100 teleop, simulation presets, and the web UI: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md). Native Ubuntu development is not a supported entrypoint. The default developer workflow also requires a host NVIDIA driver and NVIDIA Container Toolkit; CPU-only development is explicitly supported. The Makefile provides optional shorthand for the Compose commands.
+Install options (CPU fallback, ARM64, ROS Jazzy), SO100 teleop, and simulation presets: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md). Native Ubuntu development is not a supported entrypoint. The default developer workflow also requires a host NVIDIA driver and NVIDIA Container Toolkit; CPU-only development is explicitly supported. The Makefile provides optional shorthand for the Compose commands.
 
 ## GPU-first development
 
@@ -446,7 +458,6 @@ Output: `dist/u22/x86/joshua_main_pkg-<version>-u22-x86.tar.gz` (version from [`
 | All docs index | [docs/AGENTS.md](docs/AGENTS.md) |
 | Scripts and builds | [scripts/AGENTS.md](scripts/AGENTS.md) |
 | Simulation (MuJoCo, Isaac Sim) | [simulation/AGENTS.md](simulation/AGENTS.md) |
-| Web UI | [ui/README.md](ui/README.md) |
 | AI coding agents | [AGENTS.md](AGENTS.md) |
 | Security | [SECURITY.md](SECURITY.md) |
 
@@ -470,5 +481,4 @@ for dependencies.
 - [third_party/soem/](third_party/soem/AGENTS.md)
 - [third_party/soes/](third_party/soes/AGENTS.md)
 - [tools/](tools/AGENTS.md)
-- [ui/](ui/README.md)
 - [utils/](utils/AGENTS.md)

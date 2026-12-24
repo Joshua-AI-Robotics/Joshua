@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Link Joshua's repo-owned skills into the skill directories your coding agents
-# actually index, so they can be invoked.
+# Install repo-owned skills (docs/skills/joshua-*) into local AI coding agents,
+# such as Codex, Claude Code, Gemini/Antigravity, and ~/.agents, so they can be
+# invoked.
 #
 # docs/skills/ is the single source of truth. A skill placed there is NOT
 # discoverable on its own — each agent reads skills from its own directory
-# (Codex $CODEX_HOME/skills, Claude Code ~/.claude/skills, ...). This script
-# symlinks every docs/skills/joshua-* into those directories. Run it once per
-# environment (and again after adding a skill). See docs/skills/AGENTS.md.
+# (Codex $CODEX_HOME/skills, Claude Code ~/.claude/skills, Gemini/Antigravity
+# ~/.gemini/config/skills, generic ~/.agents/skills). This script symlinks every
+# docs/skills/joshua-* into those directories. Run it once per environment (and
+# again after adding a skill). See docs/skills/AGENTS.md.
 #
 # The link points back at the repo, so editing a skill in docs/skills/ updates
 # what every agent sees — the repo stays the source of truth. This script never
@@ -15,9 +17,10 @@
 # deliberately not offered.
 #
 # Usage:
-#   scripts/install-skills.sh            # symlink into detected agent skill dirs
-#   scripts/install-skills.sh --dry-run  # print what would happen, change nothing
-#   scripts/install-skills.sh --force    # replace a real (non-symlink) dest
+#   scripts/install-skills.sh                      # symlink into detected agent skill dirs
+#   scripts/install-skills.sh --target <name|all>  # explicitly target codex|claude|gemini|agents|all
+#   scripts/install-skills.sh --dry-run            # print what would happen, change nothing
+#   scripts/install-skills.sh --force              # replace a real (non-symlink) dest
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,15 +28,23 @@ SRC="$ROOT/docs/skills"
 
 DRY_RUN=0
 FORCE=0
-for arg in "$@"; do
-  case "$arg" in
-    --dry-run) DRY_RUN=1 ;;
-    --force)   FORCE=1 ;;
+REQUESTED_TARGETS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1; shift ;;
+    --force)   FORCE=1; shift ;;
+    --target)
+      [[ $# -ge 2 ]] || { echo "--target requires a value: codex|claude|gemini|agents|all" >&2; exit 2; }
+      REQUESTED_TARGETS+=("$2")
+      shift 2 ;;
+    --target=*)
+      REQUESTED_TARGETS+=("${1#--target=}")
+      shift ;;
     -h|--help)
-      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
       exit 0 ;;
     *)
-      echo "unknown argument: $arg" >&2
+      echo "unknown argument: $1" >&2
       exit 2 ;;
   esac
 done
@@ -43,14 +54,43 @@ if [[ ! -d "$SRC" ]]; then
   exit 0
 fi
 
-# Candidate agent skill directories. A directory is used only if its parent
-# (the agent's home) already exists, so we never create a skill dir for an agent
-# that is not installed. Add new agents here as their skill paths are confirmed.
+# Candidate agent skill directories. By default a directory is used only if its
+# parent already exists, so we never create a skill dir for an agent that is not
+# installed. Passing --target <name|all> explicitly creates the selected dir(s).
 codex_skill_home="${CODEX_HOME:-$HOME/.codex}"
-TARGETS=(
-  "$codex_skill_home/skills" # Codex
-  "$HOME/.claude/skills"    # Claude Code
+declare -A TARGET_MAP=(
+  [codex]="$codex_skill_home/skills"
+  [claude]="$HOME/.claude/skills"
+  [gemini]="$HOME/.gemini/config/skills"
+  [agents]="$HOME/.agents/skills"
 )
+ALL_TARGET_NAMES=(codex claude gemini agents)
+
+EXPLICIT_MODE=0
+SELECTED_NAMES=()
+if [[ ${#REQUESTED_TARGETS[@]} -gt 0 ]]; then
+  EXPLICIT_MODE=1
+  select_all=0
+  declare -A SEEN_TARGETS=()
+  for req in "${REQUESTED_TARGETS[@]}"; do
+    if [[ "$req" == "all" ]]; then
+      select_all=1
+    elif [[ -n "${TARGET_MAP[$req]+x}" ]]; then
+      if [[ -z "${SEEN_TARGETS[$req]+x}" ]]; then
+        SEEN_TARGETS[$req]=1
+        SELECTED_NAMES+=("$req")
+      fi
+    else
+      echo "unknown target: $req (expected codex|claude|gemini|agents|all)" >&2
+      exit 2
+    fi
+  done
+  if [[ $select_all -eq 1 ]]; then
+    SELECTED_NAMES=("${ALL_TARGET_NAMES[@]}")
+  fi
+else
+  SELECTED_NAMES=("${ALL_TARGET_NAMES[@]}")
+fi
 
 # Collect the skills to install: docs/skills/joshua-* that contain a SKILL.md.
 # An empty list is not an early exit — prune_stale below still needs to run so
@@ -119,10 +159,11 @@ link_one() {
 }
 
 installed_any=0
-for target in "${TARGETS[@]}"; do
+for name in "${SELECTED_NAMES[@]}"; do
+  target="${TARGET_MAP[$name]}"
   parent="$(dirname "$target")"
-  if [[ ! -d "$parent" ]]; then
-    echo "skip: $parent not present (agent not installed here)"
+  if [[ $EXPLICIT_MODE -eq 0 && ! -d "$parent" ]]; then
+    echo "skip ($name): $parent not present (pass --target $name to create)"
     continue
   fi
   installed_any=1
@@ -140,5 +181,6 @@ fi
 if [[ $installed_any -eq 0 ]]; then
   echo "" >&2
   echo "No agent skill directories detected. Skills remain in $SRC/;" >&2
-  echo "install an agent, or extend TARGETS in $0, then re-run." >&2
+  echo "pass --target <codex|claude|gemini|agents|all> to create them explicitly," >&2
+  echo "or ask your assistant to read docs/skills/joshua-onboarding/SKILL.md directly." >&2
 fi

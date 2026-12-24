@@ -82,6 +82,7 @@ PinProfile JetsonOrinNanoP3768() {
        "hardware_spec.html",
        "https://github.com/NVIDIA/jetson-gpio/blob/v2.1.12/lib/python/Jetson/GPIO/"
        "gpio_pin_data.py"}};
+  profile.supports_bias_config = false;
   using Function = PinFunction;
   profile.peripheral_routes = {
       {Function::kSpi, {23, 19, 21, 24}, 0},

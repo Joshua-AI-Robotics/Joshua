@@ -1,20 +1,3 @@
-"""Data contracts for the inference runtime.
-
-These types form the boundary between the ROS2 host (which owns all
-pub/sub, message decoding, and publishing) and model adapters (which own
-only model-specific preprocessing, inference, and postprocessing).
-
-Schema-level contracts (the ``ChannelRole`` and ``TriggerMode`` enums and
-the ``AdapterSpec`` message) are defined in
-``ai/inference/proto/inference.proto`` and re-exported here so call sites have
-a single import surface. The remaining types carry live runtime payloads
-(numpy arrays, scalars) and stay as Python dataclasses since they are not
-serialized and ``Observation.payload`` is not protobuf-representable.
-
-Adapters never import rclpy or ROS message packages; they consume
-``Observation`` objects and return ``ActionCommand`` objects.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -93,3 +76,9 @@ class ActionCommand:
     publisher_index: int
     value: float
     normalized: bool = False
+
+
+@dataclass(frozen=True)
+class ActionSequence:
+    steps: tuple[tuple[ActionCommand, ...], ...]
+    expires_monotonic_ns: int
