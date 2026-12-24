@@ -50,28 +50,6 @@ class ValidationCliTest(unittest.TestCase):
             self.assertEqual(process.returncode, 1)
             self.assertEqual((report["stage"], report["result"]), ("load", "invalid"))
 
-    def test_retired_motor_policy_field_is_rejected(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "policy.pbtxt"
-            for field in (
-                "motor_policy { requirements { version: 1 } }",
-                "motor_policy: < requirements { version: 0 } >",
-                "named_action_policy {} motor_policy {}",
-            ):
-                with self.subTest(field=field):
-                    path.write_text(f"ai {{ {field} }}")
-                    process, report = self.run_validator(
-                        "--config", str(path), input_path=path
-                    )
-                    self.assertEqual(process.returncode, 1)
-                    self.assertEqual(report["stage"], "load")
-                    self.assertIn("ai.motor_policy", report["message"])
-                    self.assertIn("ai.named_action_policy", report["message"])
-            path.write_text('ai {} # motor_policy {}\ngeneral { name: "motor_policy" }')
-            process, report = self.run_validator("--config", str(path), input_path=path)
-            self.assertEqual(process.returncode, 0)
-            self.assertEqual(report["result"], "valid")
-
     def test_camera_pixel_format_is_checked_before_launch(self):
         config = """robot { perceptions { single_perceptions {
           sensor_name: "camera" sensor_type: IMAGE

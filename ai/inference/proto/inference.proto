@@ -27,7 +27,6 @@ enum TriggerMode {
 // The host checks this against the node config at startup and fails fast
 // on mismatch (missing subscriptions/publishers, bad tick rate).
 message AdapterSpec {
-  reserved "motor_policy";
   TriggerMode trigger_mode = 1;
   float tick_hz = 2;
   uint32 min_subscriptions = 3;

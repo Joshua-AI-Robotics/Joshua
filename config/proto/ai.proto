@@ -7,7 +7,6 @@ import "ai/proto/ai_model.proto";
 import "ai/proto/data_store.proto";
 
 message Ai {
-  reserved "motor_policy";
   ai.models.Model models = 1;
   ai.data_store.DataStore data_stores = 2;
   // Optional replay contract. Its presence does not select a model or launch a node.
