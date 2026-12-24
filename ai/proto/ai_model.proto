@@ -2,19 +2,25 @@ syntax = "proto3";
 
 package ai.models;
 
+import "ai/models/openai_decisions/openai_decisions_config.proto";
 import "ai/models/random_noise/random_noise_config.proto";
 import "ai/models/smolvla/smolvla_config.proto";
 import "ros2/proto/node.proto";
 import "ros2/proto/ros2_data_type.proto";
 
 enum ModelType {
+  reserved "DECISIONS";
+
   MODEL_TYPE_INVALID = 0;
   RANDOM_NOISE = 1;
   SMOLVLA = 2;
+  OPENAI_DECISIONS = 3;
   // Add other model types here.
 }
 
 message SingleModel {
+  reserved "decisions_config";
+
   ModelType model_type = 1;
   string pretrained_model_hf_path = 2;
   string pretrained_model_local_path = 3;  // If both are provided, the local path will be used.
@@ -23,6 +29,7 @@ message SingleModel {
   oneof model_config {
     RandomNoiseConfig random_noise_config = 5;
     SmolVLAConfig smolvla_config = 6;
+    OpenAIDecisionsConfig openai_decisions_config = 7;
     // Add other model configs here.
   }
 }

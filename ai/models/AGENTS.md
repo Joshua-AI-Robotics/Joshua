@@ -14,8 +14,42 @@ Implement [Agent](../inference/agent.py) when a provider should choose among
 offered capabilities. Return an `AgentDecision` with a route, confidence and
 optional provider details. For a goal route the agent may propose an instruction.
 The application supplies the agent independently of the policy manifest.
+[OpenAIDecisionsAgent](openai_decisions/agent.py) selects a route and leaves
+the operator's instruction intact. It includes goal feedback even when the
+caller omits capability descriptions. Invalid route choices raise `AgentError`
+with reason `invalid_inputs` before any provider call.
 The [goal controller](../inference/goals.py) manages
 execution after the application admits the result.
+
+## OpenAI Decisions named action adapter
+
+The shared [OpenAI Decisions client](openai_decisions/client.py) takes caller-supplied evidence,
+a named question and allowed choices with optional descriptions. It returns the
+selection, confidence, per-choice probabilities, provider request ID and token usage. The named action adapter
+and Decisions agent both use this function. Each caller applies its own
+confidence threshold and interprets the answer.
+
+Select `OPENAI_DECISIONS` and set the per-instance `openai_decisions_config`
+in `SingleModel`.
+Its [schema](openai_decisions/openai_decisions_config.proto) owns the fixed-choice policy,
+model ID, confidence threshold, freshness, total deadline and attempt budget.
+For input images, setting `jpeg_quality` (1–100) selects JPEG at the
+input dimensions. Omit it to retain lossless PNG. The adapter only encodes
+the supplied pixels and does not select a camera or a tracking target.
+The [rotary indexer test fixture](openai_decisions/tests/testdata/decisions_indexer_replay.pbtxt) uses an in-memory replay sink.
+Validate the complete preset with `joshua_validate_config` before construction.
+The registry loads the [manifest](openai_decisions/model.textproto). Use `PolicyRuntime(adapter).session(...)`
+with named samples and a test sink. The adapter's `session` convenience method
+uses the same runtime. For ROS 2, supply [choice inputs](../inference/AGENTS.md#policy-execution)
+to `InferenceHost` and open the session on its runtime. A skill binds the
+sources and command sink. The host never sends a label to a scalar publisher.
+
+The Decisions Bazel locks pin `openai==3.57.0` for the [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
+A live caller supplies `OPENAI_API_KEY` through its environment. An injected
+SDK client with a mock HTTP transport exercises the same request and decode
+path offline. The session records sample and request IDs, provider outcomes,
+available token counts and admitted commands through the caller's record
+callback. See [session timing and usage](../inference/AGENTS.md#asynchronous-named-action-sessions).
 
 ## Layout
 
@@ -298,28 +332,13 @@ class SmootherAdapter(InferenceAdapter):
 
 ### Step 3 — proto catalog
 
-In `ai/proto/ai_model.proto`:
-
-```protobuf
-import "ai/models/smoother/smoother_config.proto";
-
-enum ModelType {
-  MODEL_TYPE_INVALID = 0;
-  RANDOM_NOISE = 1;
-  reserved 2;
-  SMOOTHER = 3;
-}
-
-message SingleModel {
-  reserved 6;
-  oneof model_config {
-    RandomNoiseConfig random_noise_config = 5;
-    SmootherConfig smoother_config = 7;
-  }
-}
-```
-
-Add in `ai/proto/BUILD`: `"//ai/models/smoother:smoother_config_proto"`.
+Import `ai/models/smoother/smoother_config.proto` in
+[`ai_model.proto`](../proto/ai_model.proto). Keep all existing identifiers
+and choose unused numbers for the new model and configuration.
+For this example, add `SMOOTHER = 4;` to `ModelType` and
+`SmootherConfig smoother_config = 8;` to `SingleModel.model_config`.
+Add `//ai/models/smoother:smoother_config_proto` to the dependencies in
+[`ai/proto/BUILD`](../proto/BUILD).
 
 ### Step 4 — model `BUILD`
 

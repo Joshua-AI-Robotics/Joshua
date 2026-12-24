@@ -1,0 +1,4 @@
+name: "openai_decisions"
+model_type: OPENAI_DECISIONS
+entrypoint: "ai.models.openai_decisions.adapter:OpenAIDecisionsAdapter"
+requirements_lock: "ai/models/openai_decisions/requirements.lock"

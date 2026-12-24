@@ -285,6 +285,149 @@ TEST(ValidationTest, ValidatesOperatorGoalActions) {
   });
 }
 
+TEST(ValidationTest, ReportsTheFailingOpenAIDecisionsPolicyPath) {
+  Config config;
+  auto* models = config.mutable_ai()->mutable_models();
+  models->add_single_models()->set_model_type(ai::models::RANDOM_NOISE);
+  auto* model = models->add_single_models();
+  model->set_model_type(ai::models::OPENAI_DECISIONS);
+  auto* settings = model->mutable_openai_decisions_config();
+  settings->set_model("gpt-6-luna");
+  settings->set_min_confidence(0);
+  settings->set_deadline_ms(1);
+  settings->set_max_receipt_age_ms(1);
+  settings->set_max_attempts(1);
+  EXPECT_EQ(
+      ValidateConfig(config).message(),
+      "ai.models.single_models[1].openai_decisions_config.policy.requirements.version must be 1");
+  settings->mutable_policy()->mutable_requirements()->set_version(1);
+  EXPECT_EQ(ValidateConfig(config).message(),
+            "ai.models.single_models[1].openai_decisions_config.policy.questions must contain a "
+            "question");
+}
+
+TEST(ValidationTest, ValidatesOpenAIDecisionsProviderAndBudgets) {
+  Config config;
+  auto* model = config.mutable_ai()->mutable_models()->add_single_models();
+  model->set_model_type(ai::models::OPENAI_DECISIONS);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  auto* settings = model->mutable_openai_decisions_config();
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        model: "gpt-6-luna"
+        min_confidence: 0
+        deadline_ms: 1
+        max_receipt_age_ms: 1
+        max_attempts: 1
+        policy {
+          requirements {
+            version: 1
+            evidence { name: "part" kind: TEXT }
+            joints { name: "hinge" mode: ABSOLUTE_POSITION unit: RADIANS minimum: 0 maximum: 1 }
+          }
+          questions {
+            id: "pose"
+            prompt: "Move?"
+            inputs: "part"
+            joint_name: "hinge"
+            choices {
+              label: "hold"
+              no_command {}
+            }
+            choices { label: "move" position: 1 }
+          }
+        }
+      )pb",
+      settings));
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  auto* limits = settings->mutable_policy()->mutable_questions(0)->mutable_tracking();
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  limits->set_max_sample_skew_ms(10);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  config.mutable_general()->set_operation_mode(General::MODE_SIMULATION);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  config.mutable_robot();
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  config.clear_robot();
+  limits->set_max_displacement_rad(std::numeric_limits<double>::infinity());
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  limits->set_max_displacement_rad(-0.1);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  config.mutable_general()->set_operation_mode(General::MODE_INFERENCE);
+  limits->set_max_displacement_rad(0);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  for (double invalid_focal_length : {0.,
+                                      -1.,
+                                      std::numeric_limits<double>::infinity(),
+                                      std::numeric_limits<double>::quiet_NaN()}) {
+    limits->set_horizontal_focal_length_widths(invalid_focal_length);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+  }
+  limits->set_horizontal_focal_length_widths(1.08);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  auto* calibration = limits->mutable_calibration();
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  calibration->set_native_unit("ticks");
+  calibration->set_zero(2048);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  calibration->set_radians_per_unit(-0.001);
+  settings->set_min_route_confidence(0);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  settings->set_min_route_confidence(1);
+  settings->set_min_confidence(1);
+  settings->set_max_attempts(3);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  auto invalid = [&](auto change) {
+    Config candidate = config;
+    change(*candidate.mutable_ai()
+                ->mutable_models()
+                ->mutable_single_models(0)
+                ->mutable_openai_decisions_config());
+    EXPECT_FALSE(ValidateConfig(candidate).ok());
+  };
+  invalid([](auto& s) { s.set_jpeg_quality(0); });
+  invalid([](auto& s) { s.set_jpeg_quality(101); });
+  for (unsigned quality : {1u, 100u}) {
+    settings->set_jpeg_quality(quality);
+    EXPECT_TRUE(ValidateConfig(config).ok());
+  }
+  invalid([](auto& s) { s.set_min_route_confidence(-0.1); });
+  invalid([](auto& s) { s.set_min_route_confidence(1.1); });
+  invalid([](auto& s) { s.set_min_route_confidence(std::numeric_limits<double>::quiet_NaN()); });
+  invalid([](auto& s) { s.clear_min_confidence(); });
+  invalid([](auto& s) { s.set_min_confidence(-0.1); });
+  invalid([](auto& s) { s.set_min_confidence(1.1); });
+  invalid([](auto& s) { s.set_min_confidence(std::numeric_limits<double>::quiet_NaN()); });
+  invalid([](auto& s) { s.clear_model(); });
+  invalid([](auto& s) { s.clear_deadline_ms(); });
+  invalid([](auto& s) { s.clear_max_receipt_age_ms(); });
+  invalid([](auto& s) { s.clear_max_attempts(); });
+  invalid([](auto& s) { s.set_max_attempts(4); });
+  invalid([](auto& s) { s.clear_policy(); });
+  invalid(
+      [](auto& s) { s.mutable_policy()->mutable_questions(0)->mutable_choices()->RemoveLast(); });
+  for (const std::string blank : {" \t", "\u00a0\u3000"}) {
+    invalid([&](auto& s) {
+      s.mutable_policy()->mutable_questions(0)->mutable_choices(0)->set_label(blank);
+    });
+  }
+  auto* question = settings->mutable_policy()->mutable_questions(0);
+  question->mutable_choices(0)->set_label("\u3000\u5de6");
+  for (int i = question->choices_size(); i < 255; ++i) {
+    auto* choice = question->add_choices();
+    choice->set_label(std::to_string(i));
+    choice->mutable_no_command();
+  }
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  invalid([](auto& s) {
+    auto* extra = s.mutable_policy()->mutable_questions(0)->add_choices();
+    extra->set_label("extra");
+    extra->mutable_no_command();
+  });
+  model->set_model_type(ai::models::RANDOM_NOISE);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+}
+
 TEST(ValidationTest, ResolvesBoardWithoutOpeningHardware) {
   EXPECT_TRUE(ValidateConfig(MakeConfig()).ok());
 }

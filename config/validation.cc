@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
+#include "re2/re2.h"
 #include "robot/board/factory/board_resolver.h"
 #include "robot/board/feetech_bus/feetech_protocol.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
@@ -462,12 +463,13 @@ absl::Status ValidateEthercatBoards(
 }
 
 absl::Status ValidateNamedActionPolicy(const ai::inference::NamedActionPolicy& policy,
+                                       const std::string& path,
                                        bool simulation_only) {
   using Policy = ai::inference::NamedActionPolicy;
   if (policy.requirements().version() != 1)
-    return absl::InvalidArgumentError("ai.action_policy.named.requirements.version must be 1");
+    return absl::InvalidArgumentError(absl::StrCat(path, ".requirements.version must be 1"));
   if (policy.questions().empty())
-    return absl::InvalidArgumentError("ai.action_policy.named.questions must contain a question");
+    return absl::InvalidArgumentError(absl::StrCat(path, ".questions must contain a question"));
 
   std::map<std::string, Policy::Evidence::Kind> evidence;
   for (const auto& input : policy.requirements().evidence()) {
@@ -602,8 +604,47 @@ absl::Status ValidateConfig(const config::Config& config) {
   const bool simulation_only =
       config.general().operation_mode() == General::MODE_SIMULATION && !config.has_robot();
   if (config.ai().action_policy().has_named())
-    ABSL_RETURN_IF_ERROR(
-        ValidateNamedActionPolicy(config.ai().action_policy().named(), simulation_only));
+    ABSL_RETURN_IF_ERROR(ValidateNamedActionPolicy(
+        config.ai().action_policy().named(), "ai.action_policy.named", simulation_only));
+  const auto& models = config.ai().models();
+  for (int i = 0; i < models.single_models_size(); ++i) {
+    const auto& model = models.single_models(i);
+    if ((model.model_type() == ai::models::OPENAI_DECISIONS) != model.has_openai_decisions_config())
+      return absl::InvalidArgumentError(
+          "OPENAI_DECISIONS requires a matching openai_decisions_config");
+    if (!model.has_openai_decisions_config()) continue;
+    const auto& settings = model.openai_decisions_config();
+    if (settings.model() != "gpt-6-luna")
+      return absl::InvalidArgumentError("openai_decisions_config.model must be gpt-6-luna");
+    if (!settings.has_min_confidence() || !std::isfinite(settings.min_confidence()) ||
+        settings.min_confidence() < 0 || settings.min_confidence() > 1)
+      return absl::InvalidArgumentError("openai_decisions_config.min_confidence must be in [0,1]");
+    if (settings.has_jpeg_quality() &&
+        (settings.jpeg_quality() < 1 || settings.jpeg_quality() > 100))
+      return absl::InvalidArgumentError("openai_decisions_config.jpeg_quality must be in [1,100]");
+    if (settings.has_min_route_confidence() &&
+        (!std::isfinite(settings.min_route_confidence()) || settings.min_route_confidence() < 0 ||
+         settings.min_route_confidence() > 1))
+      return absl::InvalidArgumentError(
+          "openai_decisions_config.min_route_confidence must be in [0,1]");
+    if (!settings.max_receipt_age_ms() || !settings.deadline_ms() || settings.max_attempts() < 1 ||
+        settings.max_attempts() > 3)
+      return absl::InvalidArgumentError(
+          "OpenAI Decisions requires positive age and deadline, and 1..3 attempts");
+    ABSL_RETURN_IF_ERROR(ValidateNamedActionPolicy(
+        settings.policy(),
+        absl::StrCat("ai.models.single_models[", i, "].openai_decisions_config.policy"),
+        simulation_only));
+    for (const auto& question : settings.policy().questions()) {
+      if (question.choices_size() < 2 || question.choices_size() > 255)
+        return absl::InvalidArgumentError("An OpenAI Decisions question requires 2..255 choices");
+      static const RE2 non_whitespace(R"([^\p{Z}\x09-\x0D\x1C-\x1F\x{85}])");
+      for (const auto& choice : question.choices()) {
+        if (!RE2::PartialMatch(choice.label(), non_whitespace))
+          return absl::InvalidArgumentError("An OpenAI Decisions choice requires a nonblank label");
+      }
+    }
+  }
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
   for (const auto& board : robot.boards()) {
