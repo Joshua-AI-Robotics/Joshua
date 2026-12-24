@@ -6,6 +6,15 @@ contract for `ai/`; child directories inherit it unless they add local rules.
 
 ## Architecture contract
 
+A policy can run on its own. An optional agent selects a capability and can
+propose a goal for a configured skill. Keep these responsibilities independent
+so one provider can plan a task while another predicts actions.
+
+- The [agent](inference/agent.py) receives offered routes, capabilities and
+  progress. The application decides which routes to expose and execute.
+- The [goal controller](inference/goals.py) manages one skill's lifetime,
+  goal admission, observations and cancellation. The skill tracks revisions
+  and binds the robot's configured evidence and command sink.
 - A policy adapter owns its weights or client, model-specific preprocessing,
   prediction and output conversion. The [policy runtime](inference/runtime.py)
   owns startup, validation, action scheduling and shutdown.
@@ -15,7 +24,8 @@ contract for `ai/`; child directories inherit it unless they add local rules.
   in the robot stack. Use ROS 2 interfaces for recording.
 
 Use the existing registry, manifest and spec to select policies. The protobuf
-preset remains authoritative for robot setup.
+preset remains authoritative for robot setup. A chat goal can change the task
+within those capabilities. It cannot add joints, publishers or actions.
 
 Keep provider dependencies on that provider's targets and locks. Shared code
 must work without a model SDK, checkpoint or chat server.
@@ -65,7 +75,7 @@ must work without a model SDK, checkpoint or chat server.
    ```
 
    Keep model dependencies on the provider targets that use them, including
-   the adapter and its client.
+   the adapter, optional agent and their shared client.
 
 6. **Aggregate** — in `ai/models/BUILD`:
    - add `//ai/models/<model>:adapter` to `sources`
@@ -95,6 +105,10 @@ the model configuration and loads the registered adapter. It never runs pip.
 ## Inference architecture
 
 ```text
+Goal selection (optional)
+  Agent → application → GoalController → skill
+  Agent ← application ← goal feedback ← skill
+
 ROS 2 policy execution
   InferenceHost → registry → adapter selected by the preset
   InferenceHost owns one PolicyRuntime for that adapter
@@ -108,6 +122,10 @@ model’s manifest. The ROS 2 entry point runs numeric adapters such as
 RandomNoise. A skill can start the same host with explicit packet bindings
 for named actions. Applications without a ROS node can use the
 [runtime contract](inference/AGENTS.md) directly.
+
+Agents are supplied by the calling application. An application can
+supply another agent without changing policy registration. A new skill needs
+a source of observations, a command binding and a way to report progress.
 
 ## Directory navigation
 
