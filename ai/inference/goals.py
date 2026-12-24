@@ -7,6 +7,10 @@ from typing import Protocol
 from ai.inference.agent import Goal, GoalFeedback
 
 
+class _AdmissionCancelled(asyncio.TimeoutError):
+    pass
+
+
 class Skill(Protocol):
     goal: str | None
     goal_revision: int
@@ -67,14 +71,7 @@ class GoalController:
         task = self.task
         error = self.failure
         if error is not None:
-            if (
-                self._stopped
-                and isinstance(error, asyncio.TimeoutError)
-                and self._reset_error is None
-            ):
-                state = "cancelled"
-            else:
-                state = "failed"
+            state = "cancelled" if isinstance(error, _AdmissionCancelled) else "failed"
         elif task is not None and task.cancelled():
             state = "cancelled"
         elif outcome == "clarification_required":
@@ -117,10 +114,7 @@ class GoalController:
             self._stopped = False
             return skill.goal_revision
 
-        before = self._cancellations
-        return await self._use_skill(
-            client, lambda: before == self._cancellations and admissible(), activate
-        )
+        return await self._use_skill(client, admissible, activate)
 
     async def observe(self, client=None, admissible=lambda: True):
         waiter = await self._use_skill(
@@ -135,11 +129,18 @@ class GoalController:
             waiter.cancel()
 
     async def _use_skill(self, client, admissible, admit):
+        generation = self._cancellations
+
+        def check_admission():
+            if generation != self._cancellations:
+                raise _AdmissionCancelled()
+            if not admissible():
+                raise asyncio.TimeoutError()
+
         async with self.start_lock:
             if self.closing:
                 await asyncio.shield(asyncio.gather(self.task, return_exceptions=True))
-            if not admissible():
-                raise asyncio.TimeoutError()
+            check_admission()
             if self.task is not None and not self.task.done():
                 return admit(self.session)
             if self.task is not None and not self.task.cancelled():
@@ -149,7 +150,7 @@ class GoalController:
             self.closing = False
             ready = asyncio.get_running_loop().create_future()
             task = self.task = asyncio.create_task(
-                self._run(client, admissible, ready, admit)
+                self._run(client, check_admission, ready, admit)
             )
             try:
                 await asyncio.wait((task, ready), return_when=asyncio.FIRST_COMPLETED)
@@ -164,10 +165,9 @@ class GoalController:
                 raise ValueError("The observation source closed before admission")
             return ready.result()
 
-    async def _run(self, client, admissible, ready, admit):
+    async def _run(self, client, check_admission, ready, admit):
         async with self.open_skill() as skill:
-            if not admissible():
-                raise asyncio.TimeoutError()
+            check_admission()
             if skill.goal is not None:
                 skill.set_goal(None)
             result = admit(skill)

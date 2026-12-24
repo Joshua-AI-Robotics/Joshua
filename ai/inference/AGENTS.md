@@ -31,10 +31,15 @@ An optional `Goal.capability` selects a skill-specific behavior. Only skills
 that accept that keyword should be offered the corresponding route. The skill
 owns its revision and must invalidate pending actions on a change of capability,
 retarget or stop. A worker that fails during startup propagates its error to the
-caller. A new goal waits for an exiting skill to release its context. Await
-`close()` to cancel the task and release the context even if resetting the
-goal fails. A normal end of input preserves completion or clarification in
-feedback. A failure takes precedence over both outcomes.
+caller. Await `close()` to cancel the task and release the context even if
+resetting the goal fails.
+
+Both `stop()` and `close()` invalidate pending admissions for `activate()` and
+`observe()`. A fresh request can reopen the skill once the previous context
+has exited. A normal end of input preserves completion or clarification in
+feedback. A worker failure, including a timeout, takes precedence over both
+outcomes and remains `failed` after shutdown.
+
 For asynchronous planning, capture `stop_generation` before requesting a
 decision and discard a proposed goal if it changed while awaiting the agent.
 A caller can use feedback for its next decision without MCP or a model SDK.

@@ -23,6 +23,11 @@ class LocalSkill:
         self.goal_revision += 1
         self.last_goal_outcome = None
 
+    def next_observation(self):
+        frame = asyncio.get_running_loop().create_future()
+        frame.set_result("frame")
+        return frame
+
     async def run(self, client):
         await asyncio.Future()
 
@@ -88,6 +93,55 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(task, 1)
         self.assertIsNone(skill.goal)
         self.assertEqual(goals.feedback().state, "cancelled")
+
+    async def test_close_rejects_queued_observation_but_allows_a_new_one(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        opened = []
+
+        @asynccontextmanager
+        async def open_skill():
+            skill = LocalSkill()
+            opened.append(skill)
+            entered.set()
+            await release.wait()
+            yield skill
+
+        goals = GoalController(open_skill, {})
+        self.addAsyncCleanup(goals.close)
+        activation = asyncio.create_task(goals.activate(Goal("Move")))
+        await asyncio.wait_for(entered.wait(), 1)
+        observation = asyncio.create_task(goals.observe())
+        await asyncio.sleep(0)
+        await goals.close()
+        release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await activation
+        with self.assertRaises(asyncio.TimeoutError):
+            await observation
+        self.assertEqual(len(opened), 1)
+        self.assertTrue(goals.task.done())
+        self.assertEqual(await asyncio.wait_for(goals.observe(), 1), "frame")
+        self.assertEqual(len(opened), 2)
+
+    async def test_close_preserves_worker_timeout(self):
+        skill = LocalSkill()
+        fail = asyncio.Event()
+        timeout = asyncio.TimeoutError("skill timed out")
+
+        async def run(client):
+            await fail.wait()
+            raise timeout
+
+        skill.run = run
+        goals = GoalController(lambda: nullcontext(skill), {})
+        await goals.activate(Goal("Move"))
+        fail.set()
+        with self.assertRaises(asyncio.TimeoutError):
+            await goals.task
+        self.assertEqual(goals.feedback().state, "failed")
+        await goals.close()
+        self.assertEqual(goals.feedback().state, "failed")
+        self.assertIs(goals.failure, timeout)
 
     async def test_startup_error_is_not_acknowledged_as_a_goal(self):
         skill = LocalSkill()
