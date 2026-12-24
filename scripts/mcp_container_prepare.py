@@ -12,6 +12,7 @@ BINARIES = (
     "tools/mcp/observation_server",
     "tools/mcp/setup_smoke",
     "tools/mcp/image_observer",
+    "tools/mcp/decisions_server",
 )
 
 
@@ -53,6 +54,7 @@ def main():
     flags = [
         f"--config={args.stack}",
         "--config=x86-base",
+        "--repo_contents_cache=",
         "--@rules_python//python/config_settings:python_version="
         + ("3.10" if args.stack == "u22" else "3.12"),
     ]
