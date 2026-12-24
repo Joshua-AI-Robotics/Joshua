@@ -4,6 +4,7 @@
 #include <glob.h>
 #include <linux/gpio.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <utility>
 
 #include "absl/strings/str_cat.h"
@@ -33,6 +35,16 @@ class LinuxSystem final : public GpioSystem {
   }
   int Open(const std::string& path) override {
     return open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  }
+  int DeviceId(int fd, dev_t* id) override {
+    struct stat info{};
+    if (fstat(fd, &info) < 0) return -1;
+    if (!S_ISCHR(info.st_mode)) {
+      errno = ENODEV;
+      return -1;
+    }
+    *id = info.st_rdev;
+    return 0;
   }
   int Ioctl(int fd, unsigned long operation, void* argument) override {
     int result;
@@ -132,6 +144,8 @@ absl::Status LinuxGpioBackend::CheckPlatform(const PinProfile& profile) {
 }
 
 absl::StatusOr<std::unique_ptr<GpioLine>> LinuxGpioBackend::Request(const PinResource& pin) {
+  std::set<dev_t> inspected;
+  std::unique_ptr<Fd> selected_chip;
   std::string selected;
   uint32_t offset = 0;
   // Complete discovery before acquisition. Neither chip numbering nor global
@@ -139,37 +153,32 @@ absl::StatusOr<std::unique_ptr<GpioLine>> LinuxGpioBackend::Request(const PinRes
   for (const auto& path : system_->Chips()) {
     const int opened = system_->Open(path);
     if (opened < 0) return Error("Inspect GPIO chip " + path);
-    Fd chip(system_, opened);
+    auto chip = std::make_unique<Fd>(system_, opened);
+    dev_t id;
+    if (system_->DeviceId(chip->get(), &id) < 0) return Error(path);
+    if (!inspected.insert(id).second) continue;
+    bool matched = false;
     gpiochip_info info{};
-    if (system_->Ioctl(chip.get(), GPIO_GET_CHIPINFO_IOCTL, &info) < 0) return Error(path);
+    if (system_->Ioctl(chip->get(), GPIO_GET_CHIPINFO_IOCTL, &info) < 0) return Error(path);
     if (pin.info.chip_label != info.label) continue;
     for (uint32_t i = 0; i < info.lines; ++i) {
       gpio_v2_line_info line{};
       line.offset = i;
-      if (system_->Ioctl(chip.get(), GPIO_V2_GET_LINEINFO_IOCTL, &line) < 0) return Error(path);
+      if (system_->Ioctl(chip->get(), GPIO_V2_GET_LINEINFO_IOCTL, &line) < 0) return Error(path);
       if (pin.info.line_name != line.name) continue;
-      if (!selected.empty())
+      if (selected_chip || matched)
         return absl::FailedPreconditionError("Ambiguous GPIO controller/line " + pin.identity());
       if (line.flags & GPIO_V2_LINE_FLAG_USED)
         return absl::AlreadyExistsError("GPIO line already claimed: " + pin.identity());
+      matched = true;
       selected = path;
       offset = i;
     }
+    // Keep the verified descriptor so an alias cannot change targets before acquisition.
+    if (matched) selected_chip = std::move(chip);
   }
-  if (selected.empty())
+  if (!selected_chip)
     return absl::NotFoundError("GPIO controller/line not found: " + pin.identity());
-  const int opened = system_->Open(selected);
-  if (opened < 0) return Error(selected);
-  Fd chip(system_, opened);
-  // Recheck identity on the actual descriptor used for the exclusive request.
-  gpiochip_info info{};
-  gpio_v2_line_info line{};
-  line.offset = offset;
-  if (system_->Ioctl(chip.get(), GPIO_GET_CHIPINFO_IOCTL, &info) < 0 ||
-      system_->Ioctl(chip.get(), GPIO_V2_GET_LINEINFO_IOCTL, &line) < 0)
-    return Error(selected);
-  if (pin.info.chip_label != info.label || pin.info.line_name != line.name)
-    return absl::FailedPreconditionError("GPIO identity changed during acquisition");
   gpio_v2_line_request request{};
   request.num_lines = 1;
   request.offsets[0] = offset;
@@ -196,7 +205,7 @@ absl::StatusOr<std::unique_ptr<GpioLine>> LinuxGpioBackend::Request(const PinRes
     request.config.attrs[0].attr.values = pin.config.initial_value() ? 1 : 0;
     request.config.attrs[0].mask = 1;
   }
-  if (system_->Ioctl(chip.get(), GPIO_V2_GET_LINE_IOCTL, &request) < 0)
+  if (system_->Ioctl(selected_chip->get(), GPIO_V2_GET_LINE_IOCTL, &request) < 0)
     return Error(selected + " " + pin.identity());
   return std::unique_ptr<GpioLine>(
       new LinuxLine(system_, request.fd, selected + " " + pin.identity(), output));

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <sys/types.h>
+
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,6 +18,7 @@ class GpioSystem {
   virtual std::vector<std::string> Chips() = 0;
   virtual std::string Compatible() = 0;  // NUL-separated device-tree tokens.
   virtual int Open(const std::string& path) = 0;
+  virtual int DeviceId(int fd, dev_t* id) = 0;
   virtual int Ioctl(int fd, unsigned long operation, void* argument) = 0;
   virtual void Close(int fd) = 0;
 };

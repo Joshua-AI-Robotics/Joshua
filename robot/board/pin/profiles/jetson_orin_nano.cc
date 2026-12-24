@@ -80,6 +80,7 @@ PinProfile JetsonOrinNanoP3768() {
           {"https://developer.nvidia.com/embedded/learn/jetson-orin-nano-devkit-user-guide/"
            "hardware_spec.html",
            "https://github.com/NVIDIA/jetson-gpio/blob/v2.1.12/lib/python/Jetson/GPIO/"
-           "gpio_pin_data.py"}};
+           "gpio_pin_data.py"},
+          /*supports_bias_config=*/false};
 }
 }  // namespace robot::board::profiles

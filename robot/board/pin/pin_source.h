@@ -49,6 +49,7 @@ struct PinProfile {
   std::vector<std::string> compatible;  // Exact device-tree compatible tokens.
   std::vector<PinInfo> pins;            // Every physical connector position.
   std::vector<std::string> sources;
+  bool supports_bias_config = false;  // Linux bias requests are best effort.
 
   // Supply/ground/reserved positions remain inspectable. RequirePin additionally
   // checks the requested function and rejects reserved positions for drivers.

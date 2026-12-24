@@ -467,10 +467,19 @@ absl::Status ValidateConfig(const config::Config& config) {
   ABSL_RETURN_IF_ERROR(joshua::ValidateRobotClockConfig(config.general().robot_clock()));
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
+  const robot::board::HostGpioBoardConfig* gpio_profile = nullptr;
   std::set<std::string> gpio_claims;
   for (const auto& board : robot.boards()) {
     if (board.board_type() == robot::board::HOST_GPIO) {
+      ABSL_RETURN_IF_ERROR(
+          robot::board::ResolveBoardConfig(robot.boards(), "HOST_GPIO", board.name()).status());
       ABSL_ASSIGN_OR_RETURN(auto pins, robot::board::ResolveHostGpioPins(board));
+      const auto& gpio = board.host_gpio_config();
+      if (gpio_profile && (gpio_profile->profile_id() != gpio.profile_id() ||
+                           gpio_profile->profile_version() != gpio.profile_version()))
+        return absl::InvalidArgumentError(
+            "HOST_GPIO boards must share one host profile and version");
+      gpio_profile = &gpio;
       for (const auto& pin : pins)
         if (!gpio_claims.insert(pin.identity()).second)
           return absl::InvalidArgumentError("Multiple boards claim GPIO " + pin.identity());

@@ -29,6 +29,10 @@ absl::StatusOr<PinResource> ResolvePin(const PinProfile& profile, const DigitalP
     return absl::InvalidArgumentError("Digital pin needs name and purpose");
   if (!DigitalBias_IsValid(config.bias()))
     return absl::InvalidArgumentError("Unknown digital bias");
+  if (!profile.supports_bias_config && config.bias() != DIGITAL_BIAS_AS_IS)
+    return absl::InvalidArgumentError(absl::StrCat(
+        profile.id,
+        " requires DIGITAL_BIAS_AS_IS. Configure pulls via pinmux or external resistors."));
   if (config.direction() == DIGITAL_OUTPUT && found->Supports(PinFunction::kDigitalOutput)) {
     if (!config.has_initial_value() || !config.has_shutdown_value())
       return absl::InvalidArgumentError(
