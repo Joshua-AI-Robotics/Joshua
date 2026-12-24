@@ -18,14 +18,14 @@ The original camera-only [model list](SUPPORTED_HARDWARE.md) and
 A test does not automatically add a model or broaden its support scope; an absent model is not necessarily
 incompatible with an existing driver.
 
-For LLM discovery, [MCP](../tools/mcp/AGENTS.md) exposes
-`query_hardware_catalog(view="history", hardware_id="ti-lp-am243")` for the
-full catalog with bounded pagination,
-`list_supported_components()` for factory implementations,
-`list_supported_hardware(kind="camera", query="XWF-1080P")` for model discovery,
-and `list_hardware_test_records(hardware_id="sunplus-spca2281-xwf-1080p")` for
-the model's historical runs. These queries do not establish readiness of a
-connected device.
+For CLI and agent discovery inside Docker, use
+`bazel run //tools:hardware_catalog_cli -- --query devices` (or
+`--query history --hardware-id ti-lp-am243`) for the hardware validation
+catalog and `bazel run //config:joshua_inspect_config -- --operation
+list_supported_components` for compiled factory implementations, or inspect
+`docs/hardware_catalog/*.json` directly via
+[joshua-guided-integration](skills/joshua-guided-integration/SKILL.md). These
+queries do not establish readiness of a connected device.
 
 ## Hardware path
 

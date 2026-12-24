@@ -100,11 +100,7 @@ services:
   mcp-serve:
     <<: *runtime
     command:
-      - /opt/joshua-mcp/tools/mcp/config_validation_server
-      - --validator
-      - /opt/joshua-mcp/config/joshua_validate_config
-      - --inspector
-      - /opt/joshua-mcp/config/joshua_inspect_config
+      - /opt/joshua-mcp/tools/mcp/observation_server
       - --config-root
       - /configs
   mcp-check:

@@ -1,4 +1,4 @@
-"""Bounded SDK stdio smoke for the prepared local inspection MCP server."""
+"""Bounded SDK stdio smoke for the prepared local runtime observation MCP server."""
 
 import argparse
 import asyncio
@@ -13,30 +13,19 @@ from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 EXPECTED_TOOLS = {
-    "list_supported_components",
-    "list_supported_hardware",
-    "list_hardware_test_records",
-    "query_hardware_catalog",
-    "validate_config",
-    "list_devices",
-    "describe_device",
     "get_runtime_status",
     "get_recent_logs",
     "get_feedback",
 }
 
 
-async def smoke(artifacts, config_root, config=None):
+async def smoke(artifacts, observation_dir=None):
+    args = []
+    if observation_dir is not None:
+        args.extend(["--observation-dir", str(observation_dir)])
     params = StdioServerParameters(
-        command=str(artifacts / "tools/mcp/config_validation_server"),
-        args=[
-            "--validator",
-            str(artifacts / "config/joshua_validate_config"),
-            "--inspector",
-            str(artifacts / "config/joshua_inspect_config"),
-            "--config-root",
-            str(config_root),
-        ],
+        command=str(artifacts / "tools/mcp/observation_server"),
+        args=args,
         env={"LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", "")},
     )
     async with stdio_client(params) as (reader, writer):
@@ -50,59 +39,78 @@ async def smoke(artifacts, config_root, config=None):
                 raise RuntimeError(
                     f"Unexpected read-only tool catalog: {sorted(names)}"
                 )
-            result = await client.call_tool("list_supported_components", {})
+            result = await client.call_tool("get_runtime_status", {})
             report = result.structuredContent
-            if result.isError or not report or report.get("status_code") != "OK":
-                raise RuntimeError(f"Factory discovery failed: {report}")
-            if not report.get("data", {}).get("boards"):
-                raise RuntimeError("Factory discovery returned no boards")
-            output = {
+            if not report or report.get("scope") != "runtime_observation":
+                raise RuntimeError(f"Runtime status contract failed: {report}")
+            if observation_dir is None:
+                if report.get("status_code") != "UNAVAILABLE":
+                    raise RuntimeError(
+                        f"Expected UNAVAILABLE without observation dir: {report}"
+                    )
+            else:
+                if result.isError or report.get("status_code") != "OK":
+                    raise RuntimeError(f"Runtime status failed: {report}")
+            return {
                 "ok": True,
                 "protocol_version": initialized.protocolVersion,
                 "server": initialized.serverInfo.name,
                 "tools": sorted(names),
-                "list_supported_components": "OK",
+                "get_runtime_status": report["status_code"],
             }
-            if config is not None:
-                result = await client.call_tool(
-                    "validate_config", {"config_path": config}
-                )
-                report = result.structuredContent
-                if result.isError or not report or report.get("status_code") != "OK":
-                    raise RuntimeError(f"Candidate validation failed: {report}")
-                output["validate_config"] = {
-                    "config_path": config,
-                    "result": report["result"],
-                }
-            return output
 
 
-async def bounded_smoke(artifacts, config_root, config):
-    return await asyncio.wait_for(smoke(artifacts, config_root, config), timeout=25)
+async def bounded_smoke(artifacts, observation_dir=None):
+    return await asyncio.wait_for(smoke(artifacts, observation_dir), timeout=25)
 
 
-def main():
+async def self_test(artifacts):
+    report = await bounded_smoke(artifacts)
+    fixture = artifacts / "launcher/node_manager/observation_fixture"
+    with tempfile.TemporaryDirectory() as directory:
+        process = await asyncio.create_subprocess_exec(
+            str(fixture),
+            directory,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            env={**os.environ, "ROS_LOCALHOST_ONLY": "1", "ROS_DOMAIN_ID": "145"},
+        )
+        try:
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                if (Path(directory) / "snapshot.json").is_file():
+                    break
+                await asyncio.sleep(0.05)
+            live = await bounded_smoke(artifacts, Path(directory))
+            if live["get_runtime_status"] != "OK":
+                raise RuntimeError(f"Expected live OK status: {live}")
+        finally:
+            if process.returncode is None:
+                process.stdin.write(b"exit\n")
+                await process.stdin.drain()
+                try:
+                    await asyncio.wait_for(process.wait(), 3)
+                except asyncio.TimeoutError:
+                    process.kill()
+                    await process.wait()
+    report["live_fixture"] = live["get_runtime_status"]
+    return report
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, default=Path("/opt/joshua-mcp"))
-    parser.add_argument("--config-root", type=Path, default=Path("/configs"))
-    parser.add_argument("--config", help="Optional relative candidate to validate")
+    parser.add_argument("--observation-dir", type=Path)
     parser.add_argument("--test", action="store_true", help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     started = time.monotonic()
     try:
         if args.test:
             artifacts = Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"]
-            with tempfile.TemporaryDirectory() as directory:
-                Path(directory, "empty.pbtxt").write_text("")
-                report = asyncio.run(
-                    bounded_smoke(artifacts, Path(directory), "empty.pbtxt")
-                )
-                if report["validate_config"]["result"] != "valid":
-                    raise RuntimeError("Empty regression candidate was not valid")
+            report = asyncio.run(self_test(artifacts))
         else:
-            report = asyncio.run(
-                bounded_smoke(args.artifacts, args.config_root, args.config)
-            )
+            report = asyncio.run(bounded_smoke(args.artifacts, args.observation_dir))
         report["duration_seconds"] = round(time.monotonic() - started, 3)
         print(json.dumps(report, sort_keys=True))
         return 0

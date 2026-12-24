@@ -6,7 +6,7 @@ import os
 import stat
 import time
 
-from tools.mcp.config_validation_server import STATUS_CODES, _unique_pairs
+from tools.mcp.common import STATUS_CODES, _unique_pairs
 from tools.mcp.interfaces import RuntimeObserver
 
 LIMITATIONS = [

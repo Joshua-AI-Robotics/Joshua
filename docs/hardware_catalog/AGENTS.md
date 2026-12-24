@@ -69,7 +69,7 @@ bazel run //tools:hardware_catalog_cli -- --new --kind board \
 bazel run //tools:hardware_catalog_cli -- --check
 bazel run //tools:hardware_catalog_cli -- --query devices
 bazel run //tools:hardware_catalog_cli -- --query history --hardware-id ti-lp-am243
-bazel test //tools:hardware_catalog_test //tools/mcp:hardware_catalog_test
+bazel test //tools:hardware_catalog_test
 ```
 
 Run these inside the supported Docker development shell and use root CI flags
@@ -126,17 +126,16 @@ criterion gets a new embedded specification version. CI permits integration-note
 updates and appended tests while rejecting historical deletion/rewrites or model
 identity reassignment. Run `--check-history <full-base-sha>` to reproduce it.
 
-`query_hardware_catalog()` lists bounded device summaries. Use `view="history"`
-for complete tests, optionally filtering by hardware ID, kind, result or validator
-username. Continue with `next_cursor` and the same filters. Records too large for
-one response produce an explicit error; the full device file remains available.
+`bazel run //tools:hardware_catalog_cli -- --query devices` lists bounded
+device summaries, and `--query history` reads complete tests (optionally
+filtering by `--hardware-id`, `--kind`, `--result`, or `--validated-by`). Agents
+and contributors can also inspect `docs/hardware_catalog/*.json` directly.
 Neither queries nor archived procedures perform a live check or authorize motion.
 
-The original two model/test MCP calls retain their v1 camera compatibility view,
-derived directly from these device files. The optional `compatibility` block on
-the original camera preserves its projection ordering; new devices need no such
-block. Old guide URLs route here. There are no generated JSON metadata copies or
-per-device generated pages to maintain.
+The optional `compatibility` block on the original camera preserves legacy
+projection ordering; new devices need no such block. Old guide URLs route here.
+There are no generated JSON metadata copies or per-device generated pages to
+maintain.
 
 ## Migration and verification
 
@@ -146,5 +145,5 @@ missing-attribution explanations are preserved inline. Four failures remain
 visible. No device was tested or evidence review attributed during migration.
 
 Validate schema, references, evidence hashes, timestamps, attribution and result
-consistency. Check append-only history, MCP compatibility/pagination and the
+consistency. Check append-only history, `//tools:hardware_catalog_test` and the
 canonical Docker tests. Documentation and catalog tests require no hardware.

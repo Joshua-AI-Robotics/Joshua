@@ -32,17 +32,23 @@ Joshua's public entrypoints are Docker Compose services from the repo root. The 
 
 ## `joshua_mcp.sh`
 
+Joshua MCP is **opt-in for passive live runtime observation only** (onboarding,
+config validation, factory discovery, and hardware catalog work use repo skills
+via `./scripts/install-skills.sh` and Docker/Bazel CLIs directly).
+
 Use `./scripts/joshua_mcp.sh setup` for guided prerequisite checks, preparation,
-AI IDE registration and first inspection. Existing installations and policies
-are preserved; other clients receive standard stdio settings. See the
-[setup guide](../docs/MCP_SETUP.md) for recovery and hardware-integration steps.
+AI IDE registration and smoke verification of the read-only observation server.
+Existing installations and policies are preserved; other clients receive standard
+stdio settings. See [MCP setup](../docs/MCP_SETUP.md) for recovery and camera
+attachment.
 
 Prepare the read-only MCP server with `./scripts/joshua_mcp.sh prepare`, verify
-inspection with `./scripts/joshua_mcp.sh check`, and use
+the runtime observation protocol with `./scripts/joshua_mcp.sh check`, and use
 `./scripts/joshua_mcp.sh serve` as the client stdio command. `doctor` reports
 host, Docker, artifact and source status without installing anything. Add
 `--stack u24` for Jazzy; the default is Humble. `--config-root` selects the real
-workspace directory exposed for inspection.
+workspace directory mounted read-only at `/configs` for opt-in camera `--ros-config`
+binding.
 
 For an already-running camera runtime, `serve --ros-config <relative-preset>
 --camera-id sensor:<name> --runtime-container <container-name-or-id>` explicitly

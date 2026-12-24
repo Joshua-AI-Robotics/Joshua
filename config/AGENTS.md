@@ -94,26 +94,22 @@ support and hardware readiness were not checked. Exit 0 means parse and
 rejection; exit 2 means usage error; exit 3 means internal or output failure.
 The input must resolve to a regular file, and reading is bounded to 10 MiB.
 Symlinks to regular files work in standalone path mode. Parser failures include
-bounded, one-based line and column details in the JSON `message`. The MCP adapter
-uses the same executable with its opt-in `--config-root-fd FD` mode, which accepts
-only a relative reference below an inherited directory descriptor and rejects
-symlinks in every component. This command does not initialize nodes or
-drivers and does not open any device named by the config. It retains the current
-validator behavior, including acceptance of an empty config. For MCP use, see
-[the read-only stdio adapter](../tools/mcp/AGENTS.md).
+bounded, one-based line and column details in the JSON `message`. The optional
+`--config-root-fd FD` mode accepts only a relative reference below an inherited
+directory descriptor and rejects symlinks in every component. This command does
+not initialize nodes or drivers and does not open any device named by the
+config. It retains the current validator behavior, including acceptance of an
+empty config.
 
 `//config:joshua_inspect_config` supplies config-free `list_supported_components`
-and confined `list_devices`/`describe_device` operations through the MCP adapter.
+and offline `list_devices`/`describe_device` CLI operations inside Docker.
 Its metadata shares implementing factory tables and never invokes their
 creators. Device reports show declared configuration with compatibility and
-hardware readiness unverified. The inventory and report are bounded; see the
-[adapter guide](../tools/mcp/AGENTS.md) for identities and limits.
-The MCP adapter separately offers `list_supported_hardware` for
-[curated models](../docs/SUPPORTED_HARDWARE.md), including aliases, drivers,
-example presets, and intended support scope. `list_hardware_test_records`
-retrieves [historical runs](../docs/TESTED_HARDWARE.md) by stable hardware ID.
-Tests retain environments, measurements, and limitations separately from model
-metadata. Neither query establishes readiness or changes config validation.
+hardware readiness unverified. For hardware models and historical test runs,
+read `docs/hardware_catalog/*.json` or run `//tools:hardware_catalog_cli`
+(see [hardware catalog guidance](../docs/hardware_catalog/AGENTS.md)). For
+step-by-step hardware configuration and integration workflows, follow
+[joshua-guided-integration](../docs/skills/joshua-guided-integration/SKILL.md).
 
 ## Layout
 
