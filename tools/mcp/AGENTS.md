@@ -420,8 +420,10 @@ Directional presets offer `center_subject` for centered following and
 using the configured steps and hold. Neither route uses local phrase matching.
 An accepted turn carries its full wording and bounded conversation context
 into frame evaluation. Goal changes invalidate pending frame decisions.
-A model-selected stop can interrupt a pending chat turn. Direct cancellation
-of a chat turn remains available through the MCP tool.
+A model-selected stop can interrupt a pending chat turn. Each turn has its
+own sequence. Calling `stop_decision` on the interrupt before the stop takes
+effect cancels only that interrupt, even if the earlier turn has finished.
+Once the stop takes effect its receipt stays completed.
 
 Playback opens the recording and selected preset read-only. Changing a goal
 uses the current playback position. A goal admitted after playback finishes

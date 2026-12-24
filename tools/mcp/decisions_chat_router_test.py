@@ -296,6 +296,71 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.structuredContent, retry.structuredContent)
         self.assertEqual(self.calls, ["decisions"] * 4)
 
+    async def test_stop_decision_cancels_only_the_pending_interrupt(self):
+        for finish_first in (False, True):
+            with self.subTest(finish_first=finish_first):
+                entered = asyncio.Event()
+                release_first = asyncio.Event()
+                release_stop = asyncio.Event()
+                stop_returned = asyncio.Event()
+
+                async def decide(request):
+                    entered.set()
+                    if request.message == "First":
+                        await release_first.wait()
+                        return AgentDecision("clarify", 1)
+                    try:
+                        await release_stop.wait()
+                    except asyncio.CancelledError:
+                        await release_stop.wait()
+                    stop_returned.set()
+                    return AgentDecision("stop_goal", 1)
+
+                async def play(api):
+                    await asyncio.Future()
+
+                trace = json.loads(
+                    (repo_root() / "tools/decisions/tracking_trace.json").read_text()
+                )
+                replay = TrackingReplay(self.goal_config, trace)
+                replay.run = play
+                goals = GoalChat(lambda: nullcontext(replay), self.goal_config)
+                self.addAsyncCleanup(goals.close)
+                await goals.start_goal("Track the mug", {}, None, lambda: True)
+                agent = AsyncMock()
+                agent.decide.side_effect = decide
+                requests = DecisionsRequests(self.api, None, goals=goals, agent=agent)
+                async with create_connected_server_and_client_session(
+                    make_server(requests)
+                ) as client:
+                    first = asyncio.create_task(requests.request("First", 1))
+                    await asyncio.wait_for(entered.wait(), 2)
+                    entered.clear()
+                    args = {"text": "Stop tracking", "sequence": 2}
+                    interrupt = asyncio.create_task(
+                        client.call_tool("request_decision", args)
+                    )
+                    await asyncio.wait_for(entered.wait(), 2)
+                    if finish_first:
+                        release_first.set()
+                        await first
+                    try:
+                        stop = await client.call_tool("stop_decision", {"sequence": 2})
+                        result = await asyncio.wait_for(interrupt, 2)
+                        release_stop.set()
+                        await asyncio.wait_for(stop_returned.wait(), 2)
+                        retry = await client.call_tool("request_decision", args)
+                    finally:
+                        release_first.set()
+                        release_stop.set()
+                    original = await first
+                self.assertEqual(stop.content[0].text, "stopped")
+                self.assertEqual(result.structuredContent["outcome"], "cancelled")
+                self.assertEqual(retry.structuredContent, result.structuredContent)
+                self.assertEqual(original["outcome"], "completed")
+                self.assertEqual(goals.feedback().goal, "Track the mug")
+                self.assertEqual(agent.decide.await_count, 2)
+
     async def test_cancelled_interruption_consumes_turn_in_order(self):
         for cancel_at in ("routing", "route_selected", "stop_applied"):
             with self.subTest(cancel_at=cancel_at):

@@ -17,8 +17,13 @@ ROUTES = {
 }
 
 
-async def wait_for_result(future, timeout):
-    done, _ = await asyncio.wait({future}, timeout=timeout)
+async def wait_for_result(future, timeout, *, cancellation=None):
+    pending = (future,) if cancellation is None else (future, cancellation)
+    done, _ = await asyncio.wait(
+        pending, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+    )
+    if cancellation is not None and cancellation.cancelled():
+        raise asyncio.CancelledError()
     if not done:
         raise asyncio.TimeoutError()
     return future.result()
@@ -35,7 +40,7 @@ class DecisionsRequests:
         self.active = None
         self.waiter = None
         self.turn_finished = None
-        self.interrupt_routing = asyncio.Lock()
+        self.pending_interrupt = None
         self.goals = goals
         self.agent = (
             agent
@@ -55,6 +60,13 @@ class DecisionsRequests:
     def stop(self, sequence):
         if type(sequence) is not int or sequence < 1:
             raise ValueError("Use a positive integer sequence.")
+        if self.pending_interrupt is not None:
+            interrupt, cancellation = self.pending_interrupt
+            if sequence == interrupt["sequence"]:
+                if interrupt.get("goal_stopped"):
+                    return "completed"
+                cancellation.cancel()
+                return "stopped"
         if self.pending and sequence == self.pending["sequence"]:
             if self.pending.get("goal_stopped"):
                 return "completed"
@@ -78,7 +90,7 @@ class DecisionsRequests:
         text = text.strip()
         if sequence == self.sequence and self.last and self.last[0] == text:
             return self.last[1]
-        if self.interrupt_routing.locked():
+        if self.pending_interrupt is not None:
             raise ValueError("A goal interruption is already being routed.")
         report = {
             "turn_id": secrets.token_hex(12),
@@ -190,49 +202,46 @@ class DecisionsRequests:
         return "Goal stopped."
 
     async def interrupt(self, text, report, started):
-        async with self.interrupt_routing:
-            previous = self.turn_finished
-            classification = dict(report)
-            routing = asyncio.create_task(
-                self.classify(text, classification, self.history)
-            )
-            try:
-                await wait_for_result(routing, self.deadline)
-                if time.monotonic() - started >= self.deadline:
-                    raise asyncio.TimeoutError()
-                report.update(classification)
-                if report["route"] != "stop_goal":
-                    raise ValueError(
-                        "Only a stop request can interrupt a pending turn."
-                    )
-                report["reply"] = self.apply_goal_stop(report)
-                if not previous.is_set():
-                    self.stop(self.pending["sequence"])
-                    await previous.wait()
-            except asyncio.CancelledError:
-                if not report.get("goal_stopped"):
-                    report.update(
-                        outcome="cancelled", reply="The request was cancelled."
-                    )
+        previous = self.turn_finished
+        classification = dict(report)
+        cancellation = asyncio.get_running_loop().create_future()
+        routing = asyncio.create_task(self.classify(text, classification, self.history))
+        self.pending_interrupt = report, cancellation
+        try:
+            await wait_for_result(routing, self.deadline, cancellation=cancellation)
+            if time.monotonic() - started >= self.deadline:
+                raise asyncio.TimeoutError()
+            report.update(classification)
+            if report["route"] != "stop_goal":
+                raise ValueError("Only a stop request can interrupt a pending turn.")
+            report["reply"] = self.apply_goal_stop(report)
+            if not previous.is_set():
+                self.stop(self.pending["sequence"])
+                await previous.wait()
+        except asyncio.CancelledError:
+            if not report.get("goal_stopped"):
+                report.update(outcome="cancelled", reply="The request was cancelled.")
+            if not cancellation.cancelled():
                 raise
-            except (asyncio.TimeoutError, APITimeoutError):
-                report.update(outcome="timeout", reply="The request timed out.")
-            except (AgentError, APIError):
-                report.update(
-                    outcome="failed", reply="The provider returned no usable result."
-                )
-            finally:
-                if not routing.done():
-                    routing.cancel()
-                routing.add_done_callback(
-                    lambda task: None if task.cancelled() else task.exception()
-                )
-                if "reply" in report:
-                    if "routing" in classification:
-                        report["routing"] = classification["routing"]
-                    report["elapsed_ms"] = round((time.monotonic() - started) * 1000)
-                    self.finish_turn(text, report)
-            return report
+        except (asyncio.TimeoutError, APITimeoutError):
+            report.update(outcome="timeout", reply="The request timed out.")
+        except (AgentError, APIError):
+            report.update(
+                outcome="failed", reply="The provider returned no usable result."
+            )
+        finally:
+            self.pending_interrupt = None
+            if not routing.done():
+                routing.cancel()
+            routing.add_done_callback(
+                lambda task: None if task.cancelled() else task.exception()
+            )
+            if "reply" in report:
+                if "routing" in classification:
+                    report["routing"] = classification["routing"]
+                report["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+                self.finish_turn(text, report)
+        return report
 
     async def classify(self, text, report, history):
         routes = dict(ROUTES)
