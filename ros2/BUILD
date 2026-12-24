@@ -25,6 +25,7 @@ cc_library(
     ],
     deps = [
         "//config:config_utils",
+        "//config:ros2_network",
         "//config:validation",
         "//config/proto:config_cc_proto",
         "//robot/board/factory:board_factory",

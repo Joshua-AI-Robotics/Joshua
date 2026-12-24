@@ -49,6 +49,25 @@ class NodeManagerTest : public testing::Test {
   std::string fixture_;
 };
 
+TEST_F(NodeManagerTest, NetworkDomainReachesChildAndIsRestoredAfterShutdown) {
+  const auto path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "network.pbtxt";
+  const char* old = std::getenv("ROS_DOMAIN_ID");
+  const std::string previous = old ? old : "";
+  {
+    std::ofstream(path) << "general { ros2_network { domain_id: 102 } }";
+    NodeManager manager(path.string());
+    EXPECT_FALSE(manager.Initialize().ok());
+    EXPECT_FALSE(manager.LaunchAllNodes().ok());
+    EXPECT_TRUE(manager.GetNodeStatus().empty());
+    std::ofstream(path) << "general { ros2_network { domain_id: 37 } }";
+    ASSERT_TRUE(manager.Initialize().ok());
+    ASSERT_TRUE(manager.StartProcess(Spec("check-domain")).ok());
+    ASSERT_TRUE(manager.AwaitReady(std::chrono::seconds(5)).ok());
+    EXPECT_TRUE(manager.Shutdown(FastShutdown()).ok());
+  }
+  EXPECT_STREQ(std::getenv("ROS_DOMAIN_ID"), old ? previous.c_str() : nullptr);
+}
+
 TEST_F(NodeManagerTest, TracksReadinessAndReapsOnlyItsOwnChildren) {
   const pid_t unrelated = fork();
   ASSERT_GE(unrelated, 0);

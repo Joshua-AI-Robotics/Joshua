@@ -1,5 +1,7 @@
 #include "config/validation.h"
 
+#include <arpa/inet.h>
+
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -462,6 +464,7 @@ absl::Status ValidateEthercatBoards(
 }  // namespace
 
 absl::Status ValidateConfig(const config::Config& config) {
+  ABSL_RETURN_IF_ERROR(ValidateRos2Network(config.general().ros2_network()));
   if (!config::General::Ros2LogMode_IsValid(config.general().ros2_log_mode()))
     return absl::InvalidArgumentError("Unknown general.ros2_log_mode");
   ABSL_RETURN_IF_ERROR(joshua::ValidateRobotClockConfig(config.general().robot_clock()));
@@ -539,4 +542,43 @@ absl::Status ValidateConfig(const config::Config& config) {
   ABSL_RETURN_IF_ERROR(ValidateBusOwnership(connections));
   return absl::OkStatus();
 }
+
+absl::Status ValidateRos2Network(const Ros2NetworkConfig& config) {
+  using Network = Ros2NetworkConfig;
+  const auto Invalid = [](const std::string& message) {
+    return absl::InvalidArgumentError("general.ros2_network: " + message);
+  };
+  if (!Network::Discovery_IsValid(config.discovery())) return Invalid("unknown discovery mode");
+  // Conservative Linux ROS domain range. Static discovery also checks that
+  // its participant range stays below the default ephemeral UDP ports.
+  if (config.has_domain_id() && config.domain_id() > 101) {
+    return Invalid("domain_id must be in [0, 101]");
+  }
+  if (config.discovery() != Network::STATIC_PEERS) {
+    if (!config.peers().empty() || config.has_participant_scan_count()) {
+      return Invalid("peers and participant_scan_count require STATIC_PEERS");
+    }
+    return absl::OkStatus();
+  }
+  if (config.peers().empty()) return Invalid("STATIC_PEERS requires at least one peer");
+  if (ParticipantScanCount(config) == 0 || ParticipantScanCount(config) > 120) {
+    return Invalid("participant_scan_count must be in [1, 120]");
+  }
+  if (config.has_domain_id() &&
+      7411 + 250 * config.domain_id() + 2 * (ParticipantScanCount(config) - 1) >= 32768) {
+    return Invalid("domain_id and participant_scan_count overlap Linux ephemeral UDP ports");
+  }
+  for (const auto& peer : config.peers()) {
+    in_addr address{};
+    if (inet_pton(AF_INET, peer.c_str(), &address) != 1 || peer.find('\0') != std::string::npos) {
+      return Invalid("peer must be a unicast IPv4 address: " + peer);
+    }
+    const auto ip = ntohl(address.s_addr);
+    if ((ip >> 24) == 0 || (ip >> 24) >= 224) {
+      return Invalid("peer must be a unicast IPv4 address: " + peer);
+    }
+  }
+  return absl::OkStatus();
+}
+
 }  // namespace config

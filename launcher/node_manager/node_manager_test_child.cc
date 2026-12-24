@@ -25,6 +25,10 @@ JOSHUA_MAIN(argc, argv) {
   // Its arguments are <executable> <node_name> <node_id> <config_path>.
   if (mode == "camera_publisher" && argc == 5)
     mode = std::string(argv[3]) == "1" ? "ready" : "fail-init";
+  if (mode == "check-domain") {
+    const char* domain = std::getenv("ROS_DOMAIN_ID");
+    if (!domain || std::string(domain) != "37") return 2;
+  }
   if (mode == "fail-init") throw std::runtime_error("fixture initialization failed");
   if (mode == "closed-ready") {
     const char* fd = std::getenv("JOSHUA_READY_FD");

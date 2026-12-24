@@ -424,6 +424,7 @@ absl::Status NodeManager::Initialize() {
     return absl::FailedPreconditionError("Cannot reconfigure a started node graph");
   if (config_path_.empty()) return absl::InvalidArgumentError("No config path supplied");
   initialized_ = false;
+  network_.reset();
   identified_nodes_.clear();
   ABSL_ASSIGN_OR_RETURN(config_, ::config::config_util::LoadConfig(config_path_));
   // Reject retired jobs before any configured hardware nodes can start.
@@ -439,6 +440,10 @@ absl::Status NodeManager::Initialize() {
   }
   ABSL_RETURN_IF_ERROR(IdentifyNodeTypes());
   ABSL_RETURN_IF_ERROR(::config::ValidateConfig(config_));
+  ABSL_ASSIGN_OR_RETURN(
+      auto network, ::config::Ros2NetworkEnvironment::Prepare(config_.general().ros2_network()));
+  ABSL_RETURN_IF_ERROR(network->Apply());
+  network_ = std::move(network);
   initialized_ = true;
   return absl::OkStatus();
 }

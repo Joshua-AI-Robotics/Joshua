@@ -44,6 +44,53 @@ config::Config MakeConfig() {
   return config;
 }
 
+TEST(ValidationTest, DiscoveryModesAndDomainLimits) {
+  Config config;
+  auto& net = *config.mutable_general()->mutable_ros2_network();
+  for (auto mode :
+       {Ros2NetworkConfig::INHERIT, Ros2NetworkConfig::LOCALHOST, Ros2NetworkConfig::AUTOMATIC}) {
+    net.set_discovery(mode);
+    net.set_domain_id(101);
+    EXPECT_TRUE(ValidateConfig(config).ok());
+    net.set_domain_id(102);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+    net.set_domain_id(0);
+    net.set_participant_scan_count(1);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+    net.clear_participant_scan_count();
+    net.add_peers("192.0.2.2");
+    EXPECT_FALSE(ValidateConfig(config).ok());
+    net.clear_peers();
+  }
+  net.set_discovery(static_cast<Ros2NetworkConfig::Discovery>(999));
+  EXPECT_FALSE(ValidateConfig(config).ok());
+}
+
+TEST(ValidationTest, StaticDiscoveryValidatesPeersAndPortRange) {
+  Config config;
+  auto& net = *config.mutable_general()->mutable_ros2_network();
+  net.set_discovery(Ros2NetworkConfig::STATIC_PEERS);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  for (const auto* address : {"localhost", "::1", "0.0.0.0", "224.0.0.1", "255.255.255.255"}) {
+    net.clear_peers();
+    net.add_peers(address);
+    EXPECT_FALSE(ValidateConfig(config).ok()) << address;
+  }
+  net.clear_peers();
+  net.add_peers("192.0.2.2");
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  EXPECT_EQ(ParticipantScanCount(net), 32u);
+  for (auto count : {0, 1, 120, 121}) {
+    net.set_participant_scan_count(count);
+    EXPECT_EQ(ValidateConfig(config).ok(), count == 1 || count == 120);
+  }
+  net.set_domain_id(101);
+  net.set_participant_scan_count(54);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  net.set_participant_scan_count(55);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+}
+
 TEST(ValidationTest, StsPositionHoldRequiresBoundedSpeedLimitsAndMatchingChannel) {
   auto config = MakeConfig();
   config.mutable_robot()->clear_perceptions();

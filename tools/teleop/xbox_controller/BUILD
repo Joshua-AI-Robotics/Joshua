@@ -18,6 +18,7 @@ ros2_cpp_binary(
     deps = [
         ":xbox_controller",
         "//config:config_utils",
+        "//config:ros2_network",
         "//config:validation",
         "//ros2:logging",
         "//ros2/utils:robot_timer",

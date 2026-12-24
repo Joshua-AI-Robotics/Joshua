@@ -14,6 +14,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "config/proto/config.pb.h"
+#include "config/ros2_network.h"
 #include "launcher/node_manager/runtime_observation.h"
 #include "ros2/proto/node.pb.h"
 
@@ -135,6 +136,7 @@ class NodeManager {
   bool signal_handlers_installed_ = false;
   std::string config_path_;
   ::config::Config config_;
+  std::unique_ptr<::config::Ros2NetworkEnvironment> network_;
   std::map<uint32_t, ros2::node::NodeType> identified_nodes_;
   std::vector<NodeRecord> nodes_;
   std::unique_ptr<RuntimeObservation> observation_;

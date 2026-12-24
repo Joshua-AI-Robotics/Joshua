@@ -21,6 +21,11 @@ its preset, and initializes RobotTime from `manager.config()`. `LaunchAllNodes()
 resolves every executable before starting the configured graph. `MonitorNodes()`
 observes child exits and requests shutdown on an unexpected required-node exit.
 
+After validation, `Initialize()` applies [ROS discovery settings](../../config/AGENTS.md#ros-2-discovery-across-computers)
+before observation or child startup. The manager owns the generated profile and
+restores the previous environment after shutdown. C++ runners reuse the profile
+and Python processes inherit the same environment.
+
 Simulation and data recording jobs are rejected before child processes start.
 
 ```cpp

@@ -2,6 +2,7 @@
 #include <utility>
 
 #include "config/config_utils.h"
+#include "config/ros2_network.h"
 #include "config/validation.h"
 #include "rclcpp/rclcpp.hpp"
 #include "ros2/logging.h"
@@ -108,6 +109,9 @@ JOSHUA_MAIN(argc, argv) {
     config = std::move(*loaded);
   }
   joshua::ThrowIfError(config::ValidateConfig(config));
+  auto network = config::Ros2NetworkEnvironment::Prepare(config.general().ros2_network());
+  joshua::ThrowIfError(network.status());
+  joshua::ThrowIfError((*network)->Apply());
   JoshuaInit(config);
   ros2_utils::InitializeRosLogging(argc, argv, config.general().ros2_log_mode());
   rclcpp::on_shutdown([] { joshua::RequestShutdown(); });

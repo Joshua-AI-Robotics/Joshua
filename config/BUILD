@@ -129,3 +129,27 @@ cc_binary(
         "@glog",
     ],
 )
+
+cc_library(
+    name = "ros2_network",
+    srcs = ["ros2_network.cc"],
+    hdrs = ["ros2_network.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":validation",
+        "//config/proto:config_cc_proto",
+        "@abseil-cpp//absl/status:status",
+        "@abseil-cpp//absl/status:statusor",
+        "@glog",
+    ],
+)
+
+cc_test(
+    name = "ros2_network_test",
+    srcs = ["ros2_network_test.cc"],
+    deps = [
+        ":ros2_network",
+        "//config/proto:config_cc_proto",
+        "@googletest//:gtest_main",
+    ],
+)
