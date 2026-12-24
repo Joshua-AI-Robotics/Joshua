@@ -100,12 +100,15 @@ class SkillsFrameworkTest(unittest.TestCase):
         self.install("--dry-run")
         self.assertFalse((self.home / ".codex/skills").exists())
 
-    def test_both_agents_repeat_install_and_last_skill_removal(self):
-        for agent in (".codex", ".claude"):
-            (self.home / agent).mkdir()
+    def test_all_detected_agents_repeat_install_and_last_skill_removal(self):
+        for agent in (".codex", ".claude", ".gemini/config", ".agents"):
+            (self.home / agent).mkdir(parents=True)
         self.install()
         self.install()
-        links = [self.home / a / "skills/joshua-test" for a in (".codex", ".claude")]
+        links = [
+            self.home / a / "skills/joshua-test"
+            for a in (".codex", ".claude", ".gemini/config", ".agents")
+        ]
         for link in links:
             self.assertTrue(link.is_symlink())
             self.assertEqual(link.resolve(), self.skill)
@@ -117,6 +120,27 @@ class SkillsFrameworkTest(unittest.TestCase):
         self.assertTrue(all(not link.is_symlink() for link in links))
         (self.library / "AGENTS.md").write_text("# Empty library\n")
         self.assertEqual(self.guard().returncode, 0)
+
+    def test_explicit_target_creates_uninitialized_agent_dirs_and_rejects_unknown(self):
+        self.install("--target", "gemini", "--dry-run")
+        self.assertFalse((self.home / ".gemini/config/skills").exists())
+        self.install("--target", "gemini", "--target=agents")
+        for rel in (".gemini/config/skills/joshua-test", ".agents/skills/joshua-test"):
+            link = self.home / rel
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(link.resolve(), self.skill)
+        self.assertFalse((self.home / ".codex/skills").exists())
+        self.install("--target", "all")
+        for rel in (".codex/skills/joshua-test", ".claude/skills/joshua-test"):
+            link = self.home / rel
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(link.resolve(), self.skill)
+        bad = self.run_script("scripts/install-skills.sh", "--target", "bogus")
+        self.assertEqual(bad.returncode, 2)
+        bad_after_all = self.run_script(
+            "scripts/install-skills.sh", "--target", "all", "--target", "bogus"
+        )
+        self.assertEqual(bad_after_all.returncode, 2)
 
     def test_preserve_local_data_and_foreign_links_unless_forced(self):
         target = self.home / ".codex/skills/joshua-test"

@@ -37,7 +37,7 @@ class LinuxSystem final : public GpioSystem {
     return open(path.c_str(), O_RDONLY | O_CLOEXEC);
   }
   int DeviceId(int fd, dev_t* id) override {
-    struct stat info{};
+    struct stat info {};
     if (fstat(fd, &info) < 0) return -1;
     if (!S_ISCHR(info.st_mode)) {
       errno = ENODEV;

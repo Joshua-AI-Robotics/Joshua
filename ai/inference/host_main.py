@@ -1,4 +1,4 @@
-"""Post-launcher inference entry point (runs inside the model environment)."""
+"""Inference entry point using the Bazel Python environment."""
 
 from __future__ import annotations
 

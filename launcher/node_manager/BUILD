@@ -9,6 +9,7 @@ cc_library(
         ":node_name",
         ":runtime_observation",
         "//config:config_utils",
+        "//config:ros2_network",
         "//config:validation",
         "//config/proto:config_cc_proto",
         "//ros2/proto:node_cc_proto",

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "absl/status/status.h"
 #include "config/proto/config.pb.h"
 
@@ -11,5 +13,12 @@ namespace config {
 // drivers. Sensor config checks and dependency extraction are private to this
 // module; factories retain defensive checks at construction boundaries.
 absl::Status ValidateConfig(const config::Config& config);
+
+// Shared by preset validation and runtime checks of the inherited domain.
+absl::Status ValidateRos2Network(const Ros2NetworkConfig& config);
+
+inline uint32_t ParticipantScanCount(const Ros2NetworkConfig& config) {
+  return config.has_participant_scan_count() ? config.participant_scan_count() : 32;
+}
 
 }  // namespace config

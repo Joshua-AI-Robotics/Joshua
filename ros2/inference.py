@@ -1,18 +1,8 @@
-"""Inference node entry point.
-
-Thin wrapper: resolves the model from config and re-execs into the model's
-isolated environment when required. ROS orchestration lives in
-``ai.inference.host.InferenceHost``; model behavior lives in adapters.
-"""
+"""Run the configured inference adapter in the current ROS Python environment."""
 
 import sys
 
-from ai.inference.inference_launcher import main as inference_launcher_main
-
-
-def main(argv=None):
-    return inference_launcher_main(argv)
-
+from ai.inference.host_main import main
 
 if __name__ == "__main__":
     sys.exit(main())

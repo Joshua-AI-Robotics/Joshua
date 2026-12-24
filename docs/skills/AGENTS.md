@@ -16,8 +16,9 @@ live under `docs/skills/` and link to the current directory contracts.
 
 | Skill | Use it when | Audience |
 |-------|-------------|----------|
+| [joshua-onboarding](joshua-onboarding/SKILL.md) | Onboarding to Joshua for any use case (env setup, sim, hardware, AI, ROS 2, docs, runtime observation) | agents + humans |
+| [joshua-guided-integration](joshua-guided-integration/SKILL.md) | Configuring existing hardware, adding a hardware component/driver, or updating `docs/hardware_catalog/` | agents + humans |
 | [joshua-add-subsystem-doc](joshua-add-subsystem-doc/SKILL.md) | Adding or filling in a subsystem `AGENTS.md` (or nested `AGENTS.md`) | agents + humans |
-| [joshua-guided-integration](joshua-guided-integration/SKILL.md) | Configuring existing hardware or adding a component with an AI IDE and MCP | agents + humans |
 
 ## How skills work here
 
@@ -26,11 +27,13 @@ live under `docs/skills/` and link to the current directory contracts.
   for templates, examples, and checklists.
 - **Invocation:** run `scripts/install-skills.sh` once in your environment to
   link every `joshua-*` skill into the skill directories your agents read.
-  Supported today: Codex (`$CODEX_HOME/skills`) and Claude Code
-  (`~/.claude/skills`); it installs only for agents present on the machine.
-  Other agents (e.g. Gemini/Antigravity) can be added to `TARGETS` in the
-  script once their skill path is confirmed. Placement under `docs/` alone does
-  **not** make a skill discoverable — the install step is what does.
+  Supported targets: Codex (`$CODEX_HOME/skills`), Claude Code
+  (`~/.claude/skills`), Gemini/Antigravity (`~/.gemini/config/skills`), and
+  generic agent directories (`~/.agents/skills`). By default it installs only
+  for agents whose parent directory already exists; pass
+  `--target <codex|claude|gemini|agents|all>` to create and install a target
+  explicitly on a fresh machine. Placement under `docs/` alone does **not** make
+  a skill discoverable — the install step is what does.
 - **Discovery in context:** a skill is referenced from the subsystem docs where
   it applies (for example, a hardware-bring-up skill would be linked from the
   relevant `AGENTS.md`/`AGENTS.md`), so an agent touching that area meets it

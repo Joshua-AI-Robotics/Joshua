@@ -177,31 +177,6 @@ std::string ResolveConfigPath(const std::string& path) {
   return absolute.lexically_normal().string();
 }
 
-std::optional<std::filesystem::path> ResolveSimulationBinary() {
-  std::string self = GetSelfExecutablePath();
-  if (self.empty()) return std::nullopt;
-
-  std::filesystem::path exe_dir = std::filesystem::path(self).parent_path();
-  if (!exe_dir.has_parent_path()) return std::nullopt;
-
-  std::filesystem::path bazel_bin_root = exe_dir.parent_path();
-  std::filesystem::path candidate = bazel_bin_root / "simulation" / "simulation";
-  if (std::filesystem::exists(candidate) && access(candidate.c_str(), X_OK) == 0) {
-    return candidate;
-  }
-
-  if (auto runfiles = GetRunfilesRoot()) {
-    for (const char* ws : {"_main", "__main__"}) {
-      std::filesystem::path c = *runfiles / ws / "simulation" / "simulation";
-      if (std::filesystem::exists(c) && access(c.c_str(), X_OK) == 0) {
-        return c;
-      }
-    }
-  }
-
-  return std::nullopt;
-}
-
 void ExtractTopicsFromNode(const ros2::node::Node& node,
                            const uint32_t node_id,
                            std::vector<std::string>& publish_topics,
@@ -269,7 +244,7 @@ void CloseExcept(const std::array<int, 3>& keep, unsigned int limit) {
                                const std::array<int, 3>& keep,
                                unsigned int fd_limit) {
   CloseExcept(keep, fd_limit);
-  struct sigaction action {};
+  struct sigaction action{};
   sigemptyset(&action.sa_mask);
   action.sa_handler = ParentDied;
   if (setpgid(0, 0) < 0 || sigaction(SIGUSR2, &action, nullptr) < 0 ||
@@ -420,7 +395,7 @@ void NodeManager::HandleSignal(int signal) noexcept {
 
 void NodeManager::InstallSignalHandlers() {
   stop_signal = 0;
-  struct sigaction action {};
+  struct sigaction action{};
   action.sa_handler = HandleSignal;
   sigemptyset(&action.sa_mask);
   if (sigaction(SIGINT, &action, &old_interrupt_) < 0)
@@ -449,10 +424,26 @@ absl::Status NodeManager::Initialize() {
     return absl::FailedPreconditionError("Cannot reconfigure a started node graph");
   if (config_path_.empty()) return absl::InvalidArgumentError("No config path supplied");
   initialized_ = false;
+  network_.reset();
   identified_nodes_.clear();
   ABSL_ASSIGN_OR_RETURN(config_, ::config::config_util::LoadConfig(config_path_));
+  // Reject retired jobs before any configured hardware nodes can start.
+  if (config_.general().operation_mode() == config::General::MODE_SIMULATION ||
+      config_.has_simulation())
+    return absl::InvalidArgumentError("Simulation requires a standalone simulation tool");
+  if (config_.general().operation_mode() == config::General::MODE_DATA_STORE ||
+      config_.ai().has_data_stores())
+    return absl::InvalidArgumentError("The data recording pipeline has been removed");
+  for (const auto& model : config_.ai().models().single_models()) {
+    if (model.model_type() == ai::models::SMOLVLA || model.has_smolvla_config())
+      return absl::InvalidArgumentError("SmolVLA inference has been removed");
+  }
   ABSL_RETURN_IF_ERROR(IdentifyNodeTypes());
   ABSL_RETURN_IF_ERROR(::config::ValidateConfig(config_));
+  ABSL_ASSIGN_OR_RETURN(
+      auto network, ::config::Ros2NetworkEnvironment::Prepare(config_.general().ros2_network()));
+  ABSL_RETURN_IF_ERROR(network->Apply());
+  network_ = std::move(network);
   initialized_ = true;
   return absl::OkStatus();
 }
@@ -499,8 +490,6 @@ absl::Status NodeManager::IdentifyNodeTypes() {
     ABSL_RETURN_IF_ERROR(register_node(sensor.node()));
   for (const auto& model : config_.ai().models().single_models())
     ABSL_RETURN_IF_ERROR(register_node(model.node()));
-  for (const auto& store : config_.ai().data_stores().single_data_stores())
-    ABSL_RETURN_IF_ERROR(register_node(store.node()));
   for (const auto& trajectory : config_.robot().trajectories().single_trajectories())
     ABSL_RETURN_IF_ERROR(register_node(trajectory.node()));
   return absl::OkStatus();
@@ -533,20 +522,6 @@ absl::StatusOr<NodeManager::LaunchSpec> NodeManager::BuildNodeLaunchSpec(
   return spec;
 }
 
-absl::StatusOr<NodeManager::LaunchSpec> NodeManager::BuildSimulationLaunchSpec() const {
-  const auto executable = ResolveSimulationBinary();
-  if (!executable) return absl::NotFoundError("Cannot locate simulation/simulation executable");
-  LaunchSpec spec;
-  spec.name = "simulation";
-  spec.node_type = "simulation";
-  spec.executable = executable->string();
-  spec.arguments = {"--config", config_path_};
-  spec.require_ready = false;
-  spec.allow_completion = true;
-  ConfigureRunfiles(spec, *executable);
-  return spec;
-}
-
 absl::Status NodeManager::LaunchAllNodes() {
   ABSL_RETURN_IF_ERROR(CheckOwner());
   if (!initialized_)
@@ -575,16 +550,6 @@ absl::Status NodeManager::LaunchAllNodes() {
   }
   LOG(INFO) << "Node startup checks completed for " << specs.size() << " processes";
   return absl::OkStatus();
-}
-
-absl::Status NodeManager::LaunchSimulation() {
-  ABSL_RETURN_IF_ERROR(CheckOwner());
-  if (!initialized_) return absl::FailedPreconditionError("Initialize before launching simulation");
-  auto spec = BuildSimulationLaunchSpec();
-  auto status = spec.ok() ? StartProcess(*spec) : spec.status();
-  if (status.ok()) status = AwaitReady();
-  if (!status.ok()) Shutdown().IgnoreError();
-  return status;
 }
 
 NodeManager::NodeRecord* NodeManager::FindNode(const std::string& name) {
@@ -646,7 +611,7 @@ absl::Status NodeManager::SpawnProcess(NodeRecord& node) {
   argv.push_back(nullptr);
   std::array<int, 3> keep{event_write, error_write, ready_write};
   std::sort(keep.begin(), keep.end());
-  struct rlimit limit {};
+  struct rlimit limit{};
   if (getrlimit(RLIMIT_NOFILE, &limit) != 0) return absl::ErrnoToStatus(errno, "Descriptor limit");
   const pid_t owner = getpid();
   const pid_t guardian = fork();
@@ -988,10 +953,6 @@ absl::Status NodeManager::GetTopicsForNode(uint32_t node_id,
 
   for (const auto& single_model : config_.ai().models().single_models()) {
     ExtractTopicsFromNode(single_model.node(), node_id, publish_topics, subscribe_topics);
-  }
-
-  for (const auto& single_data_store : config_.ai().data_stores().single_data_stores()) {
-    ExtractTopicsFromNode(single_data_store.node(), node_id, publish_topics, subscribe_topics);
   }
 
   for (const auto& single_trajectory : config_.robot().trajectories().single_trajectories()) {
