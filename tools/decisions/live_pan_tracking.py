@@ -146,6 +146,7 @@ class LivePanBridge(LivePanTracking):
         self._initial_thresholds = self.thresholds
         self._stopping = stopping
         self._feedback = asyncio.Event()
+        self._encoder_fault = False
         self._receipt = None
         self._hold = False
         timeout_ms = self.actuator.control_policy.command_timeout_ms or 1000
@@ -163,6 +164,7 @@ class LivePanBridge(LivePanTracking):
                 yield session
             finally:
                 self._initial_thresholds.apply_to(self.settings)
+                self._reject_queued()
 
     def set_thresholds(self, thresholds: TrackingThresholds):
         if not isinstance(thresholds, TrackingThresholds):
@@ -177,15 +179,24 @@ class LivePanBridge(LivePanTracking):
             self.runtime.set_tracking_thresholds(thresholds)
         thresholds.apply_to(self.settings)
         self._request = None
+        self._reject_queued()
+        self._feedback.set()
+
+    def _reject_queued(self):
         if self._receipt is not None:
             event, self._receipt = self._receipt, None
             self.rows[event.request_id.sequence]["motor_status"] = "rejected"
             super().record(event)
-        self._feedback.set()
 
     def position(self, packet):
-        super().position(packet)
-        self._feedback.set()
+        valid = False
+        try:
+            super().position(packet)
+            valid = self.latest is not None
+        finally:
+            if not valid:
+                self._encoder_fault = True
+            self._feedback.set()
 
     def set_goal(self, goal, **kwargs):
         super().set_goal(goal, **kwargs)
@@ -263,7 +274,11 @@ class LivePanBridge(LivePanTracking):
     def _enabled_feedback(self, now):
         sample = self.latest
         age_ns = self.settings.max_receipt_age_ms * 1_000_000
-        if sample is None or not 0 <= now - sample.received_monotonic_ns < age_ns:
+        if (
+            self._encoder_fault
+            or sample is None
+            or not 0 <= now - sample.received_monotonic_ns < age_ns
+        ):
             raise RuntimeError("Pan feedback invalid while enabled")
         return sample
 
@@ -304,12 +319,20 @@ class LivePanBridge(LivePanTracking):
             super().record(event)
         return row
 
-    def _check_arrival(self, row):
+    def _motion_deadline(self, row, progress_ns):
+        speed = self.actuator.sts3215_config.move_speed
+        duration = abs(row["published_tick"] - row["from_ticks"]) / speed
+        return min(
+            row["sent_ns"] + self._idle_ns,
+            progress_ns + 920_000_000,
+            row["sent_ns"] + max(0.92, duration + 0.25) * 1e9,
+        )
+
+    def _check_arrival(self, row, progress_ns):
         sample = self.latest
-        if (
-            row["motor_status"] != "moving"
-            or sample.received_monotonic_ns <= row["sent_ns"]
-        ):
+        if sample.received_monotonic_ns >= self._motion_deadline(row, progress_ns):
+            raise TimeoutError("Pan target not reached before deadline")
+        if sample.received_monotonic_ns <= row["sent_ns"]:
             return
         position = self._encoder_ticks()
         if abs(position - row["from_ticks"]) > 2:
@@ -341,7 +364,6 @@ class LivePanBridge(LivePanTracking):
     async def _track(self, row, segment):
         revision = row["goal_revision"]
         age_ns = self.settings.max_receipt_age_ms * 1_000_000
-        speed = self.actuator.sts3215_config.move_speed
         progress_ns = row["sent_ns"]
         progress_position = self.latest.value
         tolerance = 2 * abs(self.question.tracking.calibration.radians_per_unit)
@@ -350,22 +372,21 @@ class LivePanBridge(LivePanTracking):
                 self._feedback.clear()
                 now = self.now()
                 sample = self._enabled_feedback(now)
-                self._check_arrival(row)
+                if row["motor_status"] == "moving":
+                    self._check_arrival(row, progress_ns)
                 moving = row["motor_status"] == "moving"
                 if (self.single_step and not moving) or (self._hold and moving):
                     return
                 self._hold = False
-                if not moving or abs(sample.value - progress_position) > tolerance:
+                if not moving:
                     progress_ns = now
                     progress_position = sample.value
-                deadline = row["sent_ns"] + self._idle_ns
-                if moving:
-                    duration = abs(row["published_tick"] - row["from_ticks"]) / speed
-                    deadline = min(
-                        deadline,
-                        progress_ns + 920_000_000,
-                        row["sent_ns"] + max(0.92, duration + 0.25) * 1e9,
-                    )
+                    deadline = row["sent_ns"] + self._idle_ns
+                else:
+                    if abs(sample.value - progress_position) > tolerance:
+                        progress_ns = sample.received_monotonic_ns
+                        progress_position = sample.value
+                    deadline = self._motion_deadline(row, progress_ns)
                 if now >= deadline:
                     if moving:
                         raise TimeoutError("Pan target not reached before deadline")
@@ -385,7 +406,7 @@ class LivePanBridge(LivePanTracking):
             raise
         finally:
             if row["motor_status"] == "moving":
-                row["motor_status"] = "cancelled"
+                row["motor_status"] = "failed" if self._encoder_fault else "cancelled"
 
     async def _move(self, event):
         result = event.evaluation.result
@@ -399,6 +420,7 @@ class LivePanBridge(LivePanTracking):
             if tick is None or revision != self.goal_revision:
                 return
             self._hold = False
+            self._encoder_fault = False
             release = self.motor.stop
             await self.motor.enable()
             release = self.motor.disable
@@ -420,6 +442,10 @@ class LivePanBridge(LivePanTracking):
         finally:
             try:
                 if release is not None:
+                    if self._encoder_fault:
+                        release = self.motor.stop
+                        if row["motor_status"] == "rejected":
+                            row["motor_status"] = "failed"
                     stop = asyncio.create_task(release())
                     try:
                         await asyncio.shield(stop)

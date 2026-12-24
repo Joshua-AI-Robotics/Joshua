@@ -407,11 +407,15 @@ A camera or encoder gap also invalidates pending work and cached samples.
 
 Cancelling a pending enable requests a latched stop because the service
 request may still execute. After enable succeeds, routine cancellation uses
-disable. Invalid feedback during confirmation or travel, stalled travel and
-arrival timeouts trigger a latched stop. The arrival budget is 920 ms or
-nominal travel time plus 250 ms,
+disable. The bridge remembers invalid encoder readings and encoder callback
+exceptions through motor release. A subsequent valid reading or concurrent
+cancellation cannot clear the fault. These faults, stalled travel and
+arrival timeouts trigger a latched stop and prevent queued targets from
+being published. The arrival budget is 920 ms or nominal travel time plus 250 ms,
 whichever is longer, bounded by the same 80% lease deadline. Movement
-must show progress within 920 ms. Motion deadlines and the 600 ms ROS
+must show progress within 920 ms. The encoder's host receipt must precede
+the current deadline to count as progress or arrival. A still-fresh sample
+can qualify even when processed later. Motion deadlines and the 600 ms ROS
 service waits use local monotonic elapsed time so they remain bounded when
 RobotTime pauses. A failed stop requires operator intervention. Receipts
 distinguish publication, arrival, cancellation and rejection. The command
