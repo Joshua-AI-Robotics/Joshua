@@ -16,15 +16,15 @@ The homepage offers **Get Joshua** with one copy button, a link to inspect the i
 curl -fsSL https://joshua-ai-robotics.org/install.sh | bash
 ```
 
-On a supported machine with Bash, curl and Git, the normal path has **zero installer prompts**. The installer clones Joshua into `~/Joshua` or reuses an existing checkout, checks the skill links and prints the actual path. The assistant retains its own workspace trust and permission prompts.
+On a supported machine with Bash, curl and Git, the normal path has **zero installer prompts**. The installer clones Joshua into `~/Documents/GitHub/Joshua` or reuses an existing checkout, checks the skill links and prints the actual path. The assistant retains its own workspace trust and permission prompts.
 
 **Example completion message**
 
 ```text
-Joshua checkout ready at ~/Joshua
+Joshua checkout ready at ~/Documents/GitHub/Joshua
 Verified 3 project skill links for each of Codex and Claude Code.
 
-Open ~/Joshua in your assistant and ask
+Open ~/Documents/GitHub/Joshua in your assistant and ask
 “Which Joshua simulation can I explore without hardware? Explain it without launching it.”
 ```
 
@@ -56,13 +56,20 @@ A published Python CLI via `uvx` or an npm CLI via `npx` would provide package d
 
 ## 3. Checkout and update behavior
 
-**Destination.** Use an explicit destination if supplied. Otherwise, reuse the current Joshua worktree when invoked inside one. Fall back to `~/Joshua`. Avoid scanning the home directory for repositories.
+**Destination.** Derive the checkout folder from the repository name. For [`Joshua-AI-Robotics/Joshua`](https://github.com/Joshua-AI-Robotics/Joshua), `~/Documents/GitHub/<repository-name>` resolves to `~/Documents/GitHub/Joshua`.
+
+1. Honor an explicit destination if supplied.
+2. Otherwise, reuse the current worktree when it belongs to Joshua.
+3. Check `~/Documents/GitHub/Joshua` first. If that path is absent, reuse an existing verified `~/Joshua` checkout for compatibility.
+4. If no checkout was found, create the parent directories as needed and clone into `~/Documents/GitHub/Joshua`. Avoid scanning the home directory. Reject unrelated content at the selected destination.
+
+Verify the repository owner and name for both SSH and HTTPS origins before reusing a directory. A matching folder name alone is insufficient.
 
 **New checkout.** Select a [release tag from `develop`](https://github.com/Joshua-AI-Robotics/Joshua/blob/develop/AGENTS.md#releases-and-versioning) that includes the project skill links. Clone it into a temporary sibling directory with `git clone --depth 1 --single-branch --branch "$release_tag"`. Verify the expected commit and skill links before moving it into place. Never overwrite an existing directory. Print the selected revision and remove only temporary files created by this invocation.
 
 **Contributor path.** Offer a regular full-history clone of `develop` alongside the shortcut. An existing shallow clone can fetch missing history with `git fetch --unshallow`. A tag-only clone also needs the target branch fetched explicitly for branch comparisons. Never deepen an existing checkout automatically.
 
-**Existing checkout.** Identify Joshua by repository origin and expected project files. Preserve the current branch, worktree and local changes. Never pull, reset, stash or change remotes during onboarding. If the destination is unrelated, ambiguous or incomplete, stop with a recovery instruction. If a valid older checkout lacks project links, identify the missing support and offer the direct skill path. Do not silently upgrade it.
+**Existing checkout.** Check for the expected project files. Preserve the current branch, worktree and local changes. Never pull, reset, stash or change remotes during onboarding. If the destination is unrelated, ambiguous or incomplete, stop with a recovery instruction. If a valid older checkout lacks project links, identify the missing support and offer the direct skill path. Do not silently upgrade it.
 
 **Updates and removal.** Contributors use their normal Git workflow. A release checkout moves to a newer verified release only on an explicit update. Document that path before launch, including how to return to the previous revision. Rerunning onboarding checks the current revision without upgrading it. For removal, disconnect any separately registered MCP client first. Leave deletion of a source checkout to its owner.
 
