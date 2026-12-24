@@ -455,6 +455,9 @@ robot {
                         {
                             "//robot/board/joshua_wire:coordinator_policy",
                             "//robot/board/joshua_wire:coordinator_policy.h",
+                            "//robot/board/joshua_wire:peripheral_codec",
+                            "//robot/board/joshua_wire:peripheral_codec.cc",
+                            "//robot/board/joshua_wire:peripheral_codec.h",
                         },
                         "validator depends on the MCU runtime coordinator",
                     )

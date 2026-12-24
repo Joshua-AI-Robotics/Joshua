@@ -19,6 +19,8 @@ class System {
 };
 absl::StatusOr<std::shared_ptr<SpiTransport>> OpenSpi(const SpiConfig& config,
                                                       std::shared_ptr<System> system = {});
+// A successful timeout change affects every user of the adapter and persists
+// after close. The kernel exposes no per-descriptor timeout or restore operation.
 absl::StatusOr<std::shared_ptr<I2cTransport>> OpenI2c(const I2cConfig& config,
                                                       std::shared_ptr<System> system = {});
 // Terminal shutdown invalidates retained endpoints; ordinary last release closes.

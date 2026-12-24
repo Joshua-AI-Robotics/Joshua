@@ -4,6 +4,7 @@ robot {
     name: "teensy_catalog"
     board_type: TEENSY41
     protocol: JOSHUA_WIRE
+    firmware { min_proto_version: 4 }
     pin_profile { id: "pjrc/teensy41" version: 1 }
     comm {
       comm_type: SERIAL transport_type: MESSAGE
