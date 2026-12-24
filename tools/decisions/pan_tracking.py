@@ -20,6 +20,7 @@ from ai.inference.named_action_policy import (
     RequestId,
     Rgb8,
     SampleId,
+    bind_question,
 )
 from ai.inference.proto.named_action_policy_pb2 import NamedActionPolicy
 from ai.inference.runtime import ChoicePolicyAdapter, PolicyRuntime
@@ -320,9 +321,11 @@ class PanTracking:
             packet.sample_metadata.host_receipt_steady_ns,
         )
         samples = (evidence,)
+        needs_origin = (
+            self.operator_goal and self.goal_origin_rad is None and measured is not None
+        )
         if self.operator_goal:
-            if self.goal_origin_rad is None and measured is not None:
-                self.goal_origin_rad = measured.value
+            origin = measured.value if needs_origin else self.goal_origin_rad
             samples += (
                 EvidenceSample(
                     "goal",
@@ -331,7 +334,7 @@ class PanTracking:
                         {
                             "instruction": self.goal,
                             "context": self.goal_context,
-                            "initial_position_rad": self.goal_origin_rad,
+                            "initial_position_rad": origin,
                         }
                     ),
                     evidence.received_monotonic_ns,
@@ -346,7 +349,13 @@ class PanTracking:
             measured,
             tracking_focal_widths=self.focal_widths if self.directional else None,
         )
-        session.submit(request)
+        rejection = session.submit(request)
+        if (
+            needs_origin
+            and rejection is None
+            and not isinstance(bind_question(self.settings.policy, request), NoCommand)
+        ):
+            self.goal_origin_rad = measured.value
         return request
 
     def record(self, event):

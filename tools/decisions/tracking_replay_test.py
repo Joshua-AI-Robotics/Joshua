@@ -155,6 +155,52 @@ class HeadReplayTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ValueError, "input has ended"):
                     replay.set_goal("New goal")
 
+    async def test_goal_origin_uses_the_first_valid_frame_and_encoder_pair(self):
+        for angle, stamp, reason in (
+            (0.8, 100_000_000, "invalid_measured_position"),
+            (0.2, 70_000_000, "misaligned"),
+            (0.2, 80_000_000, "expired"),
+        ):
+            with self.subTest(reason=reason):
+                config, trace = self.inputs()
+                trace["start_ns"] = stamp
+                if reason == "expired":
+                    settings = config.ai.models.single_models[0].openai_decisions_config
+                    settings.max_receipt_age_ms = 20
+                events = trace["events"]
+                initial, frame = events[:2]
+                valid, second, newer, reply, third, next_reply = events[5:11]
+                initial["packet"]["position"]["position"] = angle
+                initial["packet"]["sample_metadata"]["host_receipt_steady_ns"] = stamp
+                valid["packet"]["position"]["position"] = 0.0
+                trace["events"] = [
+                    initial,
+                    frame,
+                    valid,
+                    second,
+                    newer,
+                    dict(reply, request_sequence=2),
+                    third,
+                    dict(next_reply, request_sequence=3),
+                ]
+                replay = TrackingReplay(config, trace)
+                respond = replay.respond
+                contexts = []
+
+                async def capture(request):
+                    parts = json.loads(request.content)["input"][0]["content"]
+                    contexts.append(parts[0]["data"])
+                    return await respond(request)
+
+                replay.respond = capture
+                rejected, _, _ = await replay.run()
+                self.assertEqual(rejected["outcome"], reason)
+                first, later = contexts
+                self.assertEqual(first["measured_position_rad"], 0.0)
+                self.assertNotEqual(later["measured_position_rad"], 0.0)
+                self.assertEqual(first["initial_position_rad"], 0.0)
+                self.assertEqual(later["initial_position_rad"], 0.0)
+
     async def test_timed_playback_uses_provider_answer_and_newest_feedback(self):
         config, trace = self.inputs()
         settings = config.ai.models.single_models[0].openai_decisions_config

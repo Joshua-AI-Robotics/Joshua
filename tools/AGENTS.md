@@ -103,6 +103,10 @@ By default, `PanTracking` creates the runtime. A caller can supply an existing
 runtime for the same model and preset. The tracker then uses private settings
 and opens its session on that runtime.
 
+For each goal, the tracker saves the first encoder angle whose frame and
+feedback pair pass both session admission and policy validation. Later frames
+keep that origin until the goal changes.
+
 Decisions receives the camera image, operator goal and pan context without
 local color hints or simulator poses. For centering it selects the horizontal
 zone containing the subject's body center, excluding handles. A missing, clipped or ambiguous
