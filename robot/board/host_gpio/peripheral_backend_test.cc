@@ -8,7 +8,9 @@ namespace {
 class System final : public PeripheralSystem {
  public:
   std::vector<std::string> chips{"/sys/pwmchip7"};
-  std::map<std::string, std::string> values;
+  const std::string base = "/sys/pwmchip7/pwm0/";
+  std::map<std::string, std::string> values{
+      {base + "enable", "0"}, {base + "period", "0"}, {base + "duty_cycle", "0"}};
   bool exported = false;
   std::string fail;
   std::vector<std::string> writes;
@@ -18,8 +20,9 @@ class System final : public PeripheralSystem {
   absl::StatusOr<std::string> Controller(const std::string&, bool) override {
     return "pwm@98000";
   }
-  absl::StatusOr<std::string> Read(const std::string&) override {
-    return "4\n";
+  absl::StatusOr<std::string> Read(const std::string& path) override {
+    if (path.ends_with("/npwm")) return "4\n";
+    return values.at(path) + "\n";
   }
   bool Exists(const std::string&) override {
     return exported;
@@ -32,6 +35,14 @@ class System final : public PeripheralSystem {
       exported = false;
     else if (path.find("/export") != std::string::npos)
       exported = true;
+    if (path.starts_with(base)) {
+      if (path != base + "period" && values[base + "period"] == "0")
+        return absl::InvalidArgumentError("Zero period");
+      if (path == base + "period" &&
+          (values[base + "enable"] != "0" ||
+           std::stoull(values[base + "duty_cycle"]) > std::stoull(value)))
+        return absl::InvalidArgumentError("Unsafe period change");
+    }
     values[path] = value;
     return absl::OkStatus();
   }
@@ -59,6 +70,17 @@ TEST(PwmBackendTest, InitializesDisabledAndReleasesEvenWithRetainedHandle) {
   ASSERT_TRUE((*output)->Close().ok());
   EXPECT_FALSE(io->exported);
   EXPECT_FALSE((*output)->Enable().ok());
+}
+TEST(PwmBackendTest, DisablesAndClearsExistingDutyBeforeShorteningPeriod) {
+  auto io = std::make_shared<System>();
+  io->values[io->base + "enable"] = "1";
+  io->values[io->base + "period"] = "2000000";
+  io->values[io->base + "duty_cycle"] = "1500000";
+  auto output = MakeLinuxPeripheralBackend(io)->Pwm(Config());
+  ASSERT_TRUE(output.ok()) << output.status();
+  EXPECT_EQ(io->values[io->base + "enable"], "0");
+  EXPECT_EQ(io->values[io->base + "period"], "1000000");
+  EXPECT_EQ(io->values[io->base + "duty_cycle"], "250000");
 }
 TEST(PwmBackendTest, DoesNotTakeExistingExportsAndRollsBackPartialConfiguration) {
   auto io = std::make_shared<System>();

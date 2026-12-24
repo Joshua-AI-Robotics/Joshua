@@ -13,6 +13,8 @@ namespace robot::comm::linux_bus {
 namespace {
 class Fake final : public System {
  public:
+  bool busy = false;
+  int timeout_writes = 0;
   int next = 10, messages = 0;
   bool fail = false, short_transfer = false, locked = false;
   uint32_t mode = 0, select = 0;
@@ -42,6 +44,11 @@ class Fake final : public System {
     return select;
   }
   int Ioctl(int, unsigned long op, void* p) override {
+    if (op == I2C_SLAVE && busy) {
+      errno = EBUSY;
+      return -1;
+    }
+    if (op == I2C_TIMEOUT) ++timeout_writes;
     if (op == SPI_IOC_WR_MODE32)
       mode = *static_cast<uint32_t*>(p);
     else if (op == SPI_IOC_RD_MODE32)
@@ -108,6 +115,17 @@ TEST(LinuxBusTest, SpiFullDuplexBoundsIdentityAndFaultAreEnforced) {
   ShutdownAll();
   EXPECT_FALSE((*bus)->Transfer({1}).ok());
   EXPECT_TRUE(io->open.empty());
+}
+TEST(LinuxBusTest, BusyAddressDoesNotChangeAdapterTimeout) {
+  auto io = std::make_shared<Fake>();
+  io->controller = "i2c@74000";
+  io->busy = true;
+  EXPECT_FALSE(OpenI2c(I2cConfigForTest(), io).ok());
+  EXPECT_EQ(io->timeout_writes, 0);
+  EXPECT_TRUE(io->open.empty());
+  io->busy = false;
+  EXPECT_TRUE(OpenI2c(I2cConfigForTest(), io).ok());
+  EXPECT_EQ(io->timeout_writes, 1);
 }
 TEST(LinuxBusTest, I2cRepeatedStartSharesOwnerAndChecksShortCompletion) {
   auto io = std::make_shared<Fake>();
