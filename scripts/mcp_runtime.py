@@ -26,10 +26,8 @@ STACKS = {
     "u24": ("joshua:u24-jazzy", "jazzy", "3.12"),
 }
 BINARIES = (
-    "tools/mcp/config_validation_server",
+    "tools/mcp/observation_server",
     "tools/mcp/setup_smoke",
-    "config/joshua_validate_config",
-    "config/joshua_inspect_config",
 )
 IMAGE_OBSERVER = "tools/mcp/image_observer"
 PREPARED_BINARIES = (*BINARIES, IMAGE_OBSERVER)
@@ -762,7 +760,21 @@ class Runtime:
                 raise ValueError("hash mismatch")
             for name in BINARIES:
                 if not (generation / name).is_file():
-                    raise ValueError("missing binary")
+                    if (
+                        name == "tools/mcp/observation_server"
+                        and (
+                            generation / "tools/mcp/config_validation_server"
+                        ).is_file()
+                    ):
+                        raise McpError(
+                            "Prepared MCP artifacts are from an older revision "
+                            "(missing tools/mcp/observation_server); run "
+                            "./scripts/joshua_mcp.sh prepare",
+                            "artifacts_invalid",
+                        )
+                    raise ValueError(f"missing binary: {name}")
+        except McpError:
+            raise
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise McpError(
                 "Prepared artifacts failed integrity validation; run prepare",
@@ -869,12 +881,10 @@ class Runtime:
         report["ok"] = report["status"] == "ready" and not report["problems"]
         return report
 
-    def check(self, config=None):
+    def check(self):
         require_host()
         state = self.checked_state()
         args = ["/opt/joshua-mcp/tools/mcp/setup_smoke"]
-        if config is not None:
-            args += ["--config", config]
         result = self.run_container(state, "mcp-check", args)
         try:
             report = json.loads(result.stdout)
@@ -1028,11 +1038,7 @@ class Runtime:
         extra = ()
         if camera_enabled:
             extra = (
-                "/opt/joshua-mcp/tools/mcp/config_validation_server",
-                "--validator",
-                "/opt/joshua-mcp/config/joshua_validate_config",
-                "--inspector",
-                "/opt/joshua-mcp/config/joshua_inspect_config",
+                "/opt/joshua-mcp/tools/mcp/observation_server",
                 "--config-root",
                 "/configs",
                 "--ros-config",
@@ -1099,7 +1105,6 @@ def main(argv=None):
         "--root", type=Path, default=Path(__file__).resolve().parents[1]
     )
     parser.add_argument("--config-root", type=Path)
-    parser.add_argument("--config", help="Relative preset to validate during check")
     parser.add_argument("--ros-config", help="Relative camera preset (serve only)")
     parser.add_argument(
         "--camera-id", help="Configured IMAGE sensor identity (serve only)"
@@ -1132,7 +1137,7 @@ def main(argv=None):
     if args.command == "prepare":
         result = runtime.prepare(rebuild_image=args.rebuild_image)
     elif args.command == "check":
-        result = runtime.check(args.config)
+        result = runtime.check()
     else:
         result = runtime.doctor()
         from mcp_setup import registration_status

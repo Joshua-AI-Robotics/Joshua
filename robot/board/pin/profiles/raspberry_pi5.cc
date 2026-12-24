@@ -66,6 +66,8 @@ PinProfile RaspberryPi5() {
           {"https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio",
            "https://github.com/raspberrypi/utils/blob/master/pinctrl/gpiochip_rp1.c",
            "https://github.com/raspberrypi/linux/blob/rpi-6.6.y/arch/arm64/boot/dts/broadcom/"
-           "rp1.dtsi"}};
+           "rp1.dtsi"},
+          PinBackend::kLinux,
+          /*supports_bias_config=*/true};
 }
 }  // namespace robot::board::profiles

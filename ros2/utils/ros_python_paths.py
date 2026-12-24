@@ -24,8 +24,6 @@ ROS_DISTRO_PYTHON_PATHS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-# System Python packages prepended for the Bazel/hermetic base interpreter.
-# Excluded from model venvs — Ubuntu's protobuf here breaks generated protos.
 SYSTEM_PYTHON_PATHS: tuple[str, ...] = ("/usr/lib/python3/dist-packages",)
 
 _ENV_PYTHON_PATH = "JOSHUA_ROS_PYTHON_PATH"
@@ -42,7 +40,7 @@ def _active_distro() -> str:
     return "humble"
 
 
-def ros_python_paths(*, include_system_paths: bool) -> list[str]:
+def ros_python_paths() -> list[str]:
     """Return existing ROS/system Python paths to add to sys.path."""
     override = os.environ.get(_ENV_PYTHON_PATH, "").strip()
     if override:
@@ -50,27 +48,17 @@ def ros_python_paths(*, include_system_paths: bool) -> list[str]:
 
     distro = _active_distro()
     paths = list(ROS_DISTRO_PYTHON_PATHS.get(distro, ROS_DISTRO_PYTHON_PATHS["humble"]))
-    if include_system_paths:
-        paths = list(SYSTEM_PYTHON_PATHS) + paths
-    return paths
+    return paths + list(SYSTEM_PYTHON_PATHS)
 
 
 def setup_import_paths() -> None:
-    """Configure sys.path for rclpy without shadowing model-venv packages."""
+    """Configure sys.path for rclpy without shadowing Bazel dependencies."""
     global _PATHS_CONFIGURED
     if _PATHS_CONFIGURED:
         return
 
-    in_model_env = bool(os.environ.get("JOSHUA_MODEL_ENV"))
-    paths = ros_python_paths(include_system_paths=not in_model_env)
-
-    if in_model_env:
-        for path in paths:
-            if os.path.isdir(path) and path not in sys.path:
-                sys.path.append(path)
-    else:
-        for path in reversed(paths):
-            if os.path.isdir(path) and path not in sys.path:
-                sys.path.insert(0, path)
+    for path in ros_python_paths():
+        if os.path.isdir(path) and path not in sys.path:
+            sys.path.append(path)
 
     _PATHS_CONFIGURED = True

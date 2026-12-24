@@ -12,7 +12,8 @@ enum NodeType {
   ACTUATOR_SUBSCRIBER = 3;
   INFERENCE = 4;
   LIDAR_PUBLISHER = 5;
-  DATA_SUBSCRIBER = 6;
+  reserved 6;
+  reserved "DATA_SUBSCRIBER";
   TRAJECTORY_PUBLISHER = 7;
   AUDIO_PUBLISHER = 8;
   BOARD_PUBSUB = 9;  // Owns shared board connections, actuator commands, and observations.

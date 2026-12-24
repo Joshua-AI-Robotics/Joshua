@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "launcher/node_manager/node_manager.h"
-#include "launcher/simulation_launcher.h"
 #include "utils/joshua_runtime.h"
 #include "version.h"
 
@@ -50,11 +49,6 @@ JOSHUA_MAIN(argc, argv) {
 
   if (!FLAGS_observe_sensor.empty() && FLAGS_observation_dir.empty())
     throw std::invalid_argument("--observe_sensor requires --observation_dir");
-  if (manager.config().general().operation_mode() == config::General::MODE_SIMULATION) {
-    if (!FLAGS_observation_dir.empty())
-      throw std::invalid_argument("Simulation passive observation is unsupported");
-    return launcher::RunSimulation(manager);
-  }
   if (!FLAGS_observation_dir.empty())
     joshua::ThrowIfError(manager.ConfigureObservation(FLAGS_observation_dir, FLAGS_observe_sensor));
 

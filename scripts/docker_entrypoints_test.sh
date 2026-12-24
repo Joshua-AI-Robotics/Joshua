@@ -16,7 +16,6 @@ required_services=(
 docker compose \
   --profile u24 \
   --profile arm64 \
-  --profile production \
   --profile tasks \
   config >/dev/null
 
@@ -81,19 +80,6 @@ for service in "${required_services[@]}"; do
     exit 1
   fi
 done
-
-isaac_run=$(
-  docker compose \
-    -f docker-compose.yml \
-    -f docker-compose.isaac.yml \
-    --profile tasks \
-    config run-u24
-)
-
-if ! grep -q 'ISAAC_LAB_PATH' <<<"${isaac_run}"; then
-  echo "Isaac run task is missing the Isaac overlay environment." >&2
-  exit 1
-fi
 
 # Task commands must fail fast with a rebuild hint when run against a stale
 # image that predates the ROS-sourcing entrypoint.
@@ -229,20 +215,6 @@ for lockfile in requirements.lock requirements_3.12.lock; do
       exit 1
     fi
   done <<<"${required_python_packages}"
-done
-
-for lockfile in \
-  ai/models/smolvla/requirements.lock \
-  ai/models/smolvla/requirements_3.12.lock; do
-  if ! grep -Fq -- '--extra-index-url https://download.pytorch.org/whl/cu128' "${lockfile}"; then
-    echo "${lockfile} must install Blackwell-compatible CUDA 12.8 wheels." >&2
-    exit 1
-  fi
-  if ! grep -Fxq 'torch==2.7.0+cu128' "${lockfile}" ||
-    ! grep -Fxq 'torchvision==0.22.0+cu128' "${lockfile}"; then
-    echo "${lockfile} must pin the PyTorch 2.7 CUDA 12.8 wheel set." >&2
-    exit 1
-  fi
 done
 
 echo "Docker entrypoint contract passed."

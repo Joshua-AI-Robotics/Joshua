@@ -22,9 +22,7 @@ from PIL import Image
 RUNFILES = Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"]
 HELPER = RUNFILES / "tools/mcp/image_observer"
 FIXTURE = RUNFILES / "tools/mcp/image_observer_fixture"
-SERVER = RUNFILES / "tools/mcp/config_validation_server"
-VALIDATOR = RUNFILES / "config/joshua_validate_config"
-INSPECTOR = RUNFILES / "config/joshua_inspect_config"
+SERVER = RUNFILES / "tools/mcp/observation_server"
 CONFIG_PATH = "candidate.pbtxt"
 CANDIDATE = (
     "\n"
@@ -53,32 +51,51 @@ class ImageSourceContractTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_image_startup_requires_complete_safe_selection(self):
-        for options in (
-            ["--image-observer", str(HELPER)],
-            ["--camera-id", "sensor:webcam"],
-            ["--ros-config", CONFIG_PATH],
-            ["--image-observer", str(HELPER), "--camera-id", "sensor:webcam"],
-            [
-                "--image-observer",
-                str(HELPER),
-                "--camera-id",
-                "sensor:webcam",
-                "--ros-config",
-                "../candidate.pbtxt",
-            ],
-        ):
-            process = await asyncio.create_subprocess_exec(
-                str(SERVER),
-                "--validator",
-                str(VALIDATOR),
-                *options,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, stderr = await asyncio.wait_for(process.communicate(), 5)
-            self.assertEqual(process.returncode, 2, (options, stderr))
-            self.assertEqual(stdout, b"")
-            self.assertIn(b"--ros-config", stderr)
+        with tempfile.TemporaryDirectory() as directory:
+            for options in (
+                ["--image-observer", str(HELPER)],
+                ["--camera-id", "sensor:webcam"],
+                ["--ros-config", CONFIG_PATH],
+                ["--image-observer", str(HELPER), "--camera-id", "sensor:webcam"],
+                [
+                    "--image-observer",
+                    str(HELPER),
+                    "--camera-id",
+                    "sensor:webcam",
+                    "--ros-config",
+                    CONFIG_PATH,
+                ],
+                [
+                    "--config-root",
+                    directory,
+                    "--image-observer",
+                    str(HELPER),
+                    "--camera-id",
+                    "sensor:webcam",
+                    "--ros-config",
+                    "../candidate.pbtxt",
+                ],
+                [
+                    "--config-root",
+                    directory,
+                    "--image-observer",
+                    str(HELPER),
+                    "--camera-id",
+                    "sensor:webcam",
+                    "--ros-config",
+                    "/etc/passwd",
+                ],
+            ):
+                process = await asyncio.create_subprocess_exec(
+                    str(SERVER),
+                    *options,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, stderr = await asyncio.wait_for(process.communicate(), 5)
+                self.assertEqual(process.returncode, 2, (options, stderr))
+                self.assertEqual(stdout, b"")
+                self.assertIn(b"--ros-config", stderr)
 
     async def test_no_runtime_close_and_descriptor(self):
         from tools.mcp.image_source import ImageSource
@@ -365,10 +382,6 @@ class ImageSdkTest(unittest.IsolatedAsyncioTestCase):
             args=[
                 "--config-root",
                 self.directory,
-                "--validator",
-                str(VALIDATOR),
-                "--inspector",
-                str(INSPECTOR),
                 "--ros-config",
                 CONFIG_PATH,
                 "--image-observer",
@@ -382,8 +395,15 @@ class ImageSdkTest(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
                 tools = (await session.list_tools()).tools
-                self.assertEqual(len(tools), 11)
-                self.assertIn("query_hardware_catalog", {t.name for t in tools})
+                self.assertEqual(
+                    {t.name for t in tools},
+                    {
+                        "get_runtime_status",
+                        "get_recent_logs",
+                        "get_feedback",
+                        "get_camera_image",
+                    },
+                )
                 image = next(t for t in tools if t.name == "get_camera_image")
                 self.assertEqual(image.inputSchema["required"], ["camera_id"])
                 self.assertEqual(

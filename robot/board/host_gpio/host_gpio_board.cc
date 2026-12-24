@@ -8,6 +8,14 @@
 
 namespace robot::board {
 
+namespace {
+absl::Status CombineErrors(const absl::Status& first, const absl::Status& next) {
+  if (first.ok()) return next;
+  if (next.ok()) return first;
+  return absl::Status(first.code(), absl::StrCat(first.message(), "; ", next.message()));
+}
+}  // namespace
+
 class HostGpioBoard::Pin final : public DigitalPin {
  public:
   Pin(PinResource resource, std::unique_ptr<GpioLine> line)
@@ -19,7 +27,7 @@ class HostGpioBoard::Pin final : public DigitalPin {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!line_) return absl::FailedPreconditionError("GPIO pin is closed");
     auto value = line_->Read();
-    if (!value.ok()) return Fault(value.status());
+    if (!value.ok()) return Release(Context("read", value.status()));
     return *value;
   }
   absl::Status Write(bool active) override {
@@ -28,22 +36,17 @@ class HostGpioBoard::Pin final : public DigitalPin {
     if (resource_.config.direction() != DIGITAL_OUTPUT)
       return absl::FailedPreconditionError("Cannot write to digital input");
     auto status = line_->Write(active);
-    if (!status.ok()) return Fault(status);
+    if (!status.ok()) return Release(Context("write", status));
     return status;
   }
   absl::Status Close() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!line_) return fault_;
-    absl::Status result;
-    if (resource_.config.direction() == DIGITAL_OUTPUT)
-      result = Context(line_->Write(resource_.config.shutdown_value()));
-    line_.reset();
-    if (!result.ok()) fault_ = result;
-    return fault_;
+    return Release(absl::OkStatus());
   }
 
  private:
-  absl::Status Context(const absl::Status& status) const {
+  absl::Status Context(const char* operation, const absl::Status& status) const {
     if (status.ok()) return status;
     return absl::Status(status.code(),
                         absl::StrCat("GPIO '",
@@ -52,13 +55,16 @@ class HostGpioBoard::Pin final : public DigitalPin {
                                      resource_.config.purpose(),
                                      ", ",
                                      resource_.identity(),
-                                     "): ",
+                                     ") ",
+                                     operation,
+                                     ": ",
                                      status.message()));
   }
-  absl::Status Fault(const absl::Status& status) {
-    fault_ = Context(status);
+  absl::Status Release(const absl::Status& status) {
+    fault_ = status;
     if (resource_.config.direction() == DIGITAL_OUTPUT)
-      line_->Write(resource_.config.shutdown_value()).IgnoreError();
+      fault_ = CombineErrors(
+          fault_, Context("shutdown write", line_->Write(resource_.config.shutdown_value())));
     line_.reset();
     return fault_;
   }
@@ -124,7 +130,7 @@ absl::StatusOr<std::shared_ptr<DigitalPin>> HostGpioBoard::OpenDigitalPin(const 
 absl::Status HostGpioBoard::ClosePins() {
   absl::Status result;
   for (auto it = acquisition_order_.rbegin(); it != acquisition_order_.rend(); ++it)
-    result.Update((*it)->Close());
+    result = CombineErrors(result, (*it)->Close());
   initialized_ = false;
   // Keep closed pins and their faults until destruction; repeated cleanup reports
   // the original failure instead of converting an uncertain shutdown to success.

@@ -76,6 +76,8 @@ ActuatorCommands::ActuatorCommands(rclcpp::Node& node,
     AddService(prefix + "enable", [this, gate] {
       return gate->Enable(robot::action::ControlGate::Clock::now(), node_.now().nanoseconds());
     });
+    AddService(prefix + "disable",
+               [gate] { return gate->Disable(robot::action::ControlGate::Clock::now()); });
     AddService(prefix + "stop", [gate] { return gate->Stop(); });
     AddService(prefix + "recover",
                [this, gate] { return gate->Recover(node_.now().nanoseconds()); });

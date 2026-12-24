@@ -54,6 +54,7 @@ struct PinProfile {
   std::vector<PinInfo> pins;            // Every physical connector position.
   std::vector<std::string> sources;
   PinBackend backend = PinBackend::kLinux;
+  bool supports_bias_config = false;  // Linux bias requests are best effort.
 
   // Supply/ground/reserved positions remain inspectable. RequirePin additionally
   // checks the requested function and rejects reserved positions for drivers.

@@ -1,4 +1,4 @@
-"""Guided, resumable onboarding using native MCP client configuration commands."""
+"""Opt-in runtime observation MCP setup using native client configuration commands."""
 
 import argparse
 import fcntl
@@ -335,7 +335,7 @@ def record_registration(root, stack, client, entry):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Prepare local MCP and connect an AI IDE."
+        description="Connect an AI IDE to the optional runtime observation MCP server."
     )
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[1]
@@ -371,9 +371,10 @@ def main(argv=None):
         if client == "manual":
             print(json.dumps({"mcpServers": {"joshua": entry}}, indent=2))
             print(
-                "Inspection verified. Add these stdio settings in your AI IDE, "
-                "then reconnect and request list_supported_components. "
-                "Registration is still pending.",
+                "Runtime observation MCP protocol verified (no live runtime "
+                "attached yet). Add these stdio settings in your AI IDE, then "
+                "reconnect when observing a running runtime. Registration is "
+                "still pending.",
                 file=sys.stderr,
             )
             return 2
@@ -385,14 +386,15 @@ def main(argv=None):
         )
         if result.returncode:
             print(
-                "Skill linking needs attention; the integration guide "
-                "remains available in root documentation.",
+                "Skill linking needs attention; onboarding and integration "
+                "skills remain available under docs/skills/.",
                 file=sys.stderr,
             )
         print(
             json.dumps(
                 {
-                    "inspection": "verified",
+                    "protocol": "verified",
+                    "live_observation": "not_attached",
                     "registration": registration,
                     "client": client,
                     "prepare_seconds": state.get("prepare_seconds"),
@@ -400,9 +402,11 @@ def main(argv=None):
             )
         )
         print(
-            "MCP is prepared and registration is saved. Reconnect your AI IDE and "
-            "complete any client approval. Ask it to list supported components, "
-            "then guide your hardware configuration. Setup does not launch hardware.",
+            "Runtime observation MCP protocol is verified and registration is "
+            "saved (no live runtime attached yet). Reconnect your AI IDE and "
+            "complete any client approval. Onboarding and static "
+            "config/hardware workflows work without MCP via "
+            "./scripts/install-skills.sh. Setup does not launch hardware.",
             file=sys.stderr,
         )
         return 0

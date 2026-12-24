@@ -5,6 +5,8 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
+#include <string>
 
 #include "google/protobuf/text_format.h"
 #include "gtest/gtest.h"
@@ -42,6 +44,245 @@ config::Config MakeConfig() {
       )pb",
       &robot));
   return config;
+}
+
+TEST(ValidationTest, DiscoveryModesAndDomainLimits) {
+  Config config;
+  auto& net = *config.mutable_general()->mutable_ros2_network();
+  for (auto mode :
+       {Ros2NetworkConfig::INHERIT, Ros2NetworkConfig::LOCALHOST, Ros2NetworkConfig::AUTOMATIC}) {
+    net.set_discovery(mode);
+    net.set_domain_id(101);
+    EXPECT_TRUE(ValidateConfig(config).ok());
+    net.set_domain_id(102);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+    net.set_domain_id(0);
+    net.set_participant_scan_count(1);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+    net.clear_participant_scan_count();
+    net.add_peers("192.0.2.2");
+    EXPECT_FALSE(ValidateConfig(config).ok());
+    net.clear_peers();
+  }
+  net.set_discovery(static_cast<Ros2NetworkConfig::Discovery>(999));
+  EXPECT_FALSE(ValidateConfig(config).ok());
+}
+
+TEST(ValidationTest, StaticDiscoveryValidatesPeersAndPortRange) {
+  Config config;
+  auto& net = *config.mutable_general()->mutable_ros2_network();
+  net.set_discovery(Ros2NetworkConfig::STATIC_PEERS);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  for (const auto* address : {"localhost", "::1", "0.0.0.0", "224.0.0.1", "255.255.255.255"}) {
+    net.clear_peers();
+    net.add_peers(address);
+    EXPECT_FALSE(ValidateConfig(config).ok()) << address;
+  }
+  net.clear_peers();
+  net.add_peers("192.0.2.2");
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  EXPECT_EQ(ParticipantScanCount(net), 32u);
+  for (auto count : {0, 1, 120, 121}) {
+    net.set_participant_scan_count(count);
+    EXPECT_EQ(ValidateConfig(config).ok(), count == 1 || count == 120);
+  }
+  net.set_domain_id(101);
+  net.set_participant_scan_count(54);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  net.set_participant_scan_count(55);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+}
+
+TEST(ValidationTest, StsPositionHoldRequiresBoundedSpeedLimitsAndMatchingChannel) {
+  auto config = MakeConfig();
+  config.mutable_robot()->clear_perceptions();
+  auto* action = config.mutable_robot()->mutable_actions()->add_single_actions();
+  action->set_action_type(robot::action::ACTUATOR);
+  action->mutable_node()->set_node_type(ros2::node::ACTUATOR_SUBSCRIBER);
+  auto* actuator = action->mutable_actuator();
+  actuator->set_motor_type(robot::action::MOTOR_STS3215);
+  actuator->set_board_name("bus");
+  actuator->set_channel(1);
+  actuator->set_operational_upper_limit(4095);
+  auto* sts = actuator->mutable_sts3215_config();
+  sts->set_hold_position_on_enable(true);
+  sts->set_move_speed(100);
+  ASSERT_TRUE(ValidateConfig(config).ok()) << ValidateConfig(config);
+  for (auto speed : {0, 32768}) {
+    sts->set_move_speed(speed);
+    EXPECT_FALSE(ValidateConfig(config).ok());
+  }
+  sts->set_move_speed(100);
+  sts->set_servo_id(2);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  sts->set_servo_id(1);
+  actuator->set_operational_upper_limit(4096);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  sts->set_hold_position_on_enable(false);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+}
+
+TEST(ValidationTest, FeetechServoIdsMustFitAnIndividualWireAddress) {
+  auto config = MakeConfig();
+  auto* servo = config.mutable_robot()->mutable_boards(0)->mutable_channels(0)->mutable_servo_bus();
+  for (auto id : {1u, 253u}) {
+    servo->set_servo_id(id);
+    EXPECT_TRUE(ValidateConfig(config).ok()) << id;
+  }
+  for (auto id : {0u, 254u, 255u, 256u, 257u}) {
+    servo->set_servo_id(id);
+    EXPECT_EQ(ValidateConfig(config).code(), absl::StatusCode::kInvalidArgument) << id;
+  }
+}
+
+TEST(ValidationTest, ValidatesNamedReplayOnlyWhenConfigured) {
+  Config config;
+  auto* policy = config.mutable_ai()->mutable_action_policy();
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  auto* named = policy->mutable_named();
+  EXPECT_EQ(ValidateConfig(config).message(),
+            "ai.action_policy.named.requirements.version must be 1");
+  named->mutable_requirements()->set_version(1);
+  EXPECT_EQ(ValidateConfig(config).message(),
+            "ai.action_policy.named.questions must contain a question");
+}
+
+TEST(ValidationTest, ValidatesNamedActionPolicyBindingsAndLimits) {
+  Config config;
+  auto* policy = config.mutable_ai()->mutable_action_policy()->mutable_named();
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        requirements {
+          version: 1
+          evidence { name: "instruction" kind: TEXT }
+          joints { name: "wrist" mode: ABSOLUTE_POSITION unit: RADIANS minimum: 0 maximum: 1 }
+        }
+        questions {
+          id: "pose"
+          prompt: "Which pose?"
+          inputs: "instruction"
+          joint_name: "wrist"
+          choices { label: "low" position: 0 }
+          choices { label: "high" position: 1 }
+          choices {
+            label: "rest"
+            no_command {}
+          }
+        }
+      )pb",
+      policy));
+  ASSERT_TRUE(ValidateConfig(config).ok()) << ValidateConfig(config);
+  using Policy = ai::inference::NamedActionPolicy;
+  auto invalid = [&](const auto& change) {
+    Config candidate = config;
+    change(*candidate.mutable_ai()->mutable_action_policy()->mutable_named());
+    EXPECT_EQ(ValidateConfig(candidate).code(), absl::StatusCode::kInvalidArgument);
+  };
+  invalid([](Policy& p) { p.mutable_requirements()->set_version(2); });
+  invalid([](Policy& p) { p.clear_questions(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_evidence(0)->clear_name(); });
+  invalid(
+      [](Policy& p) { *p.mutable_requirements()->add_evidence() = p.requirements().evidence(0); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_evidence(0)->clear_kind(); });
+  invalid([](Policy& p) {
+    p.mutable_requirements()->mutable_evidence(0)->set_kind(
+        static_cast<Policy::Evidence::Kind>(99));
+  });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_name(); });
+  invalid([](Policy& p) { *p.mutable_requirements()->add_joints() = p.requirements().joints(0); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_mode(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_unit(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_minimum(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->clear_maximum(); });
+  invalid([](Policy& p) { p.mutable_requirements()->mutable_joints(0)->set_minimum(1); });
+  invalid([](Policy& p) {
+    p.mutable_requirements()->mutable_joints(0)->set_maximum(
+        std::numeric_limits<double>::infinity());
+  });
+  invalid([](Policy& p) { p.mutable_questions(0)->clear_id(); });
+  invalid([](Policy& p) { *p.add_questions() = p.questions(0); });
+  invalid([](Policy& p) { p.mutable_questions(0)->clear_prompt(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->set_joint_name("missing"); });
+  invalid([](Policy& p) { p.mutable_questions(0)->clear_inputs(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->add_inputs("missing"); });
+  invalid([](Policy& p) { p.mutable_questions(0)->add_inputs("instruction"); });
+  invalid([](Policy& p) { p.mutable_questions(0)->clear_choices(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->clear_label(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->set_label("rest"); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->clear_position(); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->set_position(-0.01); });
+  invalid([](Policy& p) { p.mutable_questions(0)->mutable_choices(0)->set_position(1.01); });
+  invalid([](Policy& p) {
+    p.mutable_questions(0)->mutable_choices(0)->set_position_delta(
+        std::numeric_limits<double>::quiet_NaN());
+  });
+}
+
+TEST(ValidationTest, ValidatesOperatorGoalActions) {
+  Config config;
+  auto* policy = config.mutable_ai()->mutable_action_policy()->mutable_named();
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
+      R"pb(
+        requirements {
+          version: 1
+          evidence { name: "goal" kind: JSON }
+          evidence { name: "frame" kind: RGB8 }
+          joints { name: "pan" mode: ABSOLUTE_POSITION unit: RADIANS minimum: -1 maximum: 1 }
+        }
+        questions {
+          id: "locate"
+          operator_goal {}
+          tracking { max_sample_skew_ms: 20 max_displacement_rad: 0.1 }
+          inputs: "goal"
+          inputs: "frame"
+          joint_name: "pan"
+          choices { label: "pan_left" position_delta: -0.1 }
+          choices { label: "pan_right" position_delta: 0.1 }
+          choices {
+            label: "hold"
+            no_command {}
+          }
+          choices {
+            label: "finished"
+            no_command {}
+          }
+          choices {
+            label: "ask_operator"
+            no_command {}
+          }
+        }
+      )pb",
+      policy));
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  auto invalid = [&](auto change) {
+    Config candidate = config;
+    change(*candidate.mutable_ai()->mutable_action_policy()->mutable_named());
+    EXPECT_FALSE(ValidateConfig(candidate).ok());
+  };
+  invalid([](auto& p) { p.mutable_questions(0)->clear_tracking(); });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_inputs()->RemoveLast(); });
+  invalid([](auto& p) {
+    p.mutable_requirements()->mutable_evidence(0)->set_kind(
+        ai::inference::NamedActionPolicy::Evidence::TEXT);
+  });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position(0); });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position_delta(0); });
+  auto* question = policy->mutable_questions(0);
+  question->mutable_operator_goal()->set_directional_tracking(true);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  question->mutable_tracking()->set_horizontal_focal_length_widths(1.08);
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  invalid([](auto& p) {
+    p.mutable_questions(0)->mutable_operator_goal()->set_allow_measured_targets(true);
+  });
+  invalid([](auto& p) { p.mutable_questions(0)->mutable_choices(0)->set_position_delta(0.1); });
+  invalid([](auto& p) {
+    auto* question = p.mutable_questions(0);
+    question->clear_choices();
+    auto* step = question->add_choices();
+    step->set_label("step");
+    step->set_position_delta(0.1);
+  });
 }
 
 TEST(ValidationTest, ResolvesBoardWithoutOpeningHardware) {
@@ -815,6 +1056,49 @@ TEST(ConfigGpioValidationTest, ValidatesWithoutHardwareAndRejectsCrossBoardAlias
   copy.set_name("other_name");
   copy.mutable_host_gpio_config()->mutable_pins(0)->mutable_pin()->set_signal("J8.GPIO17");
   *config.mutable_robot()->add_boards() = copy;
+  EXPECT_FALSE(ValidateConfig(config).ok());
+}
+robot::board::Board GpioInput(const std::string& name, int position) {
+  robot::board::Board board;
+  board.set_name(name);
+  board.set_board_type(robot::board::HOST_GPIO);
+  auto* gpio = board.mutable_host_gpio_config();
+  gpio->set_profile_id("raspberrypi/pi5");
+  gpio->set_profile_version(1);
+  auto* pin = gpio->add_pins();
+  pin->set_name("switch");
+  pin->set_purpose("panel switch");
+  pin->set_direction(robot::board::DIGITAL_INPUT);
+  pin->mutable_pin()->set_header_pin(position);
+  return board;
+}
+TEST(ConfigGpioValidationTest, RejectsDuplicateNamesAcrossBoardTypesInEitherOrder) {
+  Config config;
+  auto* boards = config.mutable_robot()->mutable_boards();
+  *boards->Add() = GpioInput("gpio", 11);
+  *boards->Add() = GpioInput("gpio", 13);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  auto* other = boards->Mutable(1);
+  other->clear_host_gpio_config();
+  other->set_board_type(robot::board::MOCK);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  boards->SwapElements(0, 1);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  other->set_name("other");
+  EXPECT_TRUE(ValidateConfig(config).ok());
+}
+TEST(ConfigGpioValidationTest, RequiresOneHostProfileAndSupportedBias) {
+  Config config;
+  auto* boards = config.mutable_robot()->mutable_boards();
+  *boards->Add() = GpioInput("first", 11);
+  *boards->Add() = GpioInput("second", 13);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  auto* gpio = boards->Mutable(0)->mutable_host_gpio_config();
+  gpio->set_profile_id("nvidia/orin-nano-p3768");
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  boards->RemoveLast();
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  gpio->mutable_pins(0)->set_bias(robot::board::DIGITAL_BIAS_PULL_DOWN);
   EXPECT_FALSE(ValidateConfig(config).ok());
 }
 TEST(ConfigGpioValidationTest, RejectsGpioConfigOnAnotherBoardType) {
