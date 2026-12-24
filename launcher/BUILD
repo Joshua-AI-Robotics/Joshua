@@ -22,16 +22,6 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
-cc_library(
-    name = "simulation_launcher",
-    srcs = ["simulation_launcher.cc"],
-    hdrs = ["simulation_launcher.h"],
-    deps = [
-        "//launcher/node_manager",
-        "//utils:joshua_runtime",
-    ],
-)
-
 cc_binary(
     name = "joshua_main",
     srcs = ["joshua_main.cc"],
@@ -41,17 +31,13 @@ cc_binary(
         "//ros2:audio_publisher",
         "//ros2:board_pubsub",
         "//ros2:camera_publisher",
-        "//ros2:data_subscriber",
         "//ros2:inference",
         "//ros2:lidar_publisher",
         "//ros2:position_publisher",
         "//ros2:trajectory_publisher",
-        "//simulation",
-        "//simulation:sim_models",
     ],
     visibility = ["//visibility:public"],
     deps = [
-        ":simulation_launcher",
         ":version",
         "//launcher/node_manager",
         "//utils:joshua_runtime",

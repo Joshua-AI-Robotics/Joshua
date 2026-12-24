@@ -28,6 +28,7 @@ def _workspace_candidates() -> list[Path]:
                 runfiles_path,
             ]
         )
+    candidates.append(Path(__file__).absolute().parents[2])
     candidates.append(Path(__file__).resolve().parents[2])
     return candidates
 
@@ -41,23 +42,6 @@ def repo_root() -> Path:
         if (candidate / "ai" / "models").is_dir():
             return candidate
     return _workspace_candidates()[-1]
-
-
-def python_import_paths() -> str:
-    """Colon-separated import roots for model venv re-exec (runfiles-aware)."""
-    ordered: list[str] = []
-    fallback: list[str] = []
-    for candidate in _workspace_candidates():
-        path = str(candidate)
-        ai_root = Path(path) / "ai"
-        if not ai_root.is_dir() or path in ordered or path in fallback:
-            continue
-        proto_pb2 = ai_root / "proto" / "ai_model_pb2.py"
-        if proto_pb2.is_file():
-            ordered.append(path)
-        else:
-            fallback.append(path)
-    return os.pathsep.join(ordered + fallback)
 
 
 def model_dir_for_type(model_type: int) -> str:

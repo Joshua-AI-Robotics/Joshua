@@ -144,67 +144,16 @@ cancelled. Serial commands use steady elapsed deadlines; a hung device can
 require the launcher's bounded SIGTERM/SIGKILL escalation. Teardown
 is an attempt, not an acknowledgement that a device physically stopped.
 
-Standalone Xbox publishing accepts an optional preset path before ROS options;
-without it `JoshuaInit()` uses protobuf clock defaults, including the documented
-startup fallback. No Python RobotTime implementation is introduced. See
+Standalone Xbox input publishing lives under
+[tools/teleop/xbox_controller/](../tools/teleop/xbox_controller/AGENTS.md). See
 [`NodeManager`](../launcher/node_manager/AGENTS.md) for process ownership and
 readiness limitations.
 
-Overview
---------
-`ros2/ros2_type_resolver.py` centralizes ROS 2 type handling for the codebase.
-It provides:
-- Type resolution from enum or string to Python classes
-- Canonical type-string extraction from message instances
-- A reverse lookup to a simple mapping key (e.g., "IMAGE", "IMU")
-- Helpers to add canonical fields to rows during post-processing
-- A high-level `build_entry_for_message` that constructs one dataset row
-
-Main APIs
----------
-- `resolve_message_class(ros2_type: str, enum_value: int) -> Any`
-- `resolve_message_class_from_enum(enum_value: int) -> Any`
-- `get_ros2_type_string_from_enum(enum_value: int) -> str`
-- `get_ros2_type_name(msg: Any) -> str`
-- `get_ros2_mapping_key(ros2_type: str) -> str`
-  - Reverse lookup from fully-qualified type (e.g., `sensor_msgs/msg/Image`) to key (e.g., `"IMAGE"`)
-- `add_post_process_feature(base_entry: dict, ros2_type: str, value) -> dict`
-  - Applies canonical field naming (e.g., IMAGE/COMPRESSED_IMAGE -> `image`)
-- `build_entry_for_message(base_entry: dict, ros2_type: str, msg, bridge=None) -> dict`
-  - Single entry construction with fast paths for images and a generic fallback
-
-Mapping
--------
-`ROS2_TYPE_MAPPING` defines supported types and their canonical keys. The reverse mapping powers `get_ros2_mapping_key` to drive fast-path logic for known types.
-
-Fast paths
-----------
-- Images (`sensor_msgs/msg/Image`, `sensor_msgs/msg/CompressedImage`):
-  - Decoded with a lazily managed `CvBridge` instance
-  - Added to the row as `image` (numpy)
-- Generic types:
-  - Converted via `rosidl_runtime_py.convert.message_to_ordereddict` and merged into the row
-
-Extend the resolver
--------------------
-1) Add new types to `ROS2_TYPE_MAPPING` if missing.
-2) Extend `add_post_process_feature` to produce canonical field names for those types (e.g., map all scalar std_msgs to a single `"value"` field).
-3) Extend `build_entry_for_message` to add a specialized path (decode/transform) before falling back to the generic dict conversion.
-
-Usage with DataStore
---------------------
-`ai/train/data_store.py` calls:
-```python
-row = build_entry_for_message(base_entry, msg_type, msg)
-```
-- `base_entry` supplies stable metadata (`topic`, `timestamp`)
-- `msg_type` is the fully-qualified ROS 2 type string
-- The resolver returns the final row with any type-specific fields
-
-Notes
------
-- The resolver assumes a single consistent type per topic (ROS 2 convention).
-- It is safe to call from streaming/generator code paths; `CvBridge` is instantiated lazily and reused.
+Inference message types
+-----------------------
+`resolve_message_class_from_enum` in [the resolver](ros2_type_resolver.py)
+maps a configured type to its ROS message class. Extend `ROS2_TYPE_MAPPING`
+alongside the enum and check that the observation decoder supports the payload.
 
 Position publishing
 -------------------
@@ -221,7 +170,7 @@ or scalar feedback in one process. See the [configuration and migration
 guide](../config/AGENTS.md#shared-board-runtime). The [mixed Teensy
 preset](../config/config_preset/example/teensy_mixed_scalar.pbtxt) declares real hardware.
 
-Position, camera, lidar, audio and Xbox publisher callbacks use
+Position, camera, lidar and audio publisher callbacks use
 `utils/robot_timer.h` with double-second RobotTime deadlines. The executor polls
 those deadlines; a paused RobotTime pauses publication. Missed periods are
 skipped. Camera and lidar publication callbacks read the latest sample. See
@@ -456,7 +405,7 @@ buffer sizes after recovery, and bounded work for always-ready sources.
 ## Shared control lifecycle
 
 All ROS actuators start disabled. Enable deliberately through the torque topic
-or `~/<actuator>/enable`. Each actuator also exposes `stop`, `recover`, and
+or `~/<actuator>/enable`. Each actuator also exposes `disable`, `stop`, `recover`, and
 `select_<source_id>` as Trigger services under the same private path. One
 `ControlGate` admits motion from the selected source. Use separate JointState
 topics for multiple producers. Source selection requires disabled state.
@@ -467,6 +416,11 @@ every 10 ms, and the gate checks again at command admission. A paused or backwar
 RobotTime cannot extend command authority. When input-age checking is configured, reject zero, future,
 expired, repeated and pre-selection or pre-recovery stamps in the receiver's
 ROS clock domain. See [control policy settings](../config/AGENTS.md#control-policy).
+
+Use `disable` to finish a normal movement. It uses the same transition as
+a torque-disable command. A later enable may start another movement if
+the gate is clear. Disabling preserves any pending or latched stop, fault
+or expired lease. Use `stop` for a latched operator stop.
 
 A stop, fault or lease expiry requires explicit recovery and enable. On shared
 boards, `~/estop` has a separate callback group and executor thread. It
