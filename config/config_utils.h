@@ -17,6 +17,7 @@
 #include "config/proto/config.pb.h"
 #include "glog/logging.h"
 #include "google/protobuf/io/tokenizer.h"
+#include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/text_format.h"
 
 namespace config::config_util {
@@ -87,6 +88,21 @@ inline absl::StatusOr<config::Config> LoadConfig(const std::string& config_path,
   if (!parser.ParseFromString(config_content, &config)) {
     return absl::InvalidArgumentError(errors.error().empty() ? "Failed to parse config file."
                                                              : errors.error());
+  }
+  constexpr char kRetiredPolicyField[] = "motor_policy";
+  if (config.has_ai() && config_content.find(kRetiredPolicyField) != std::string::npos) {
+    using google::protobuf::io::Tokenizer;
+    google::protobuf::io::ArrayInputStream text(config_content.data(), config_content.size());
+    Tokenizer tokens(&text, &errors);
+    tokens.set_comment_style(Tokenizer::SH_COMMENT_STYLE);
+    while (tokens.Next()) {
+      const auto& token = tokens.current();
+      if (token.type == Tokenizer::TYPE_IDENTIFIER && token.text == kRetiredPolicyField) {
+        errors.RecordError(
+            token.line, token.column, "Replace ai.motor_policy with ai.named_action_policy");
+        return absl::InvalidArgumentError(errors.error());
+      }
+    }
   }
   return config;
 }

@@ -42,6 +42,9 @@ contract for `config/`; child directories inherit it unless they add local rules
 - Preserve protobuf compatibility. Never reuse field numbers or enum values;
   reserve removed numbers and names. Explain changes to defaults or semantics
   and migrate the affected presets and consumers together.
+- Use `ai.named_action_policy` for named action replay. C++ protobuf silently
+  skips reserved text fields, so `LoadConfig` rejects the retired
+  `ai.motor_policy` field before validation. Comments and strings are unaffected.
 - Keep presets focused and reviewable. Start from the nearest relevant preset,
   keep hardware endpoints and operational limits explicit, and avoid unrelated
   formatting or configuration changes. Validation does not establish hardware
