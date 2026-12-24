@@ -18,14 +18,14 @@ The original camera-only [model list](SUPPORTED_HARDWARE.md) and
 A test does not automatically add a model or broaden its support scope; an absent model is not necessarily
 incompatible with an existing driver.
 
-For LLM discovery, [MCP](../tools/mcp/AGENTS.md) exposes
-`query_hardware_catalog(view="history", hardware_id="ti-lp-am243")` for the
-full catalog with bounded pagination,
-`list_supported_components()` for factory implementations,
-`list_supported_hardware(kind="camera", query="XWF-1080P")` for model discovery,
-and `list_hardware_test_records(hardware_id="sunplus-spca2281-xwf-1080p")` for
-the model's historical runs. These queries do not establish readiness of a
-connected device.
+For CLI and agent discovery inside Docker, use
+`bazel run //tools:hardware_catalog_cli -- --query devices` (or
+`--query history --hardware-id ti-lp-am243`) for the hardware validation
+catalog and `bazel run //config:joshua_inspect_config -- --operation
+list_supported_components` for compiled factory implementations, or inspect
+`docs/hardware_catalog/*.json` directly via
+[joshua-guided-integration](skills/joshua-guided-integration/SKILL.md). These
+queries do not establish readiness of a connected device.
 
 ## Hardware path
 
@@ -73,8 +73,8 @@ configuration; Sunplus uses that existing implementation.
 
 | Area | Implemented scope | Source and examples |
 | --- | --- | --- |
-| Model adapters | Random noise and SmolVLA have registered adapters and manifests. | [Model build registry](../ai/models/BUILD), [random-noise preset](../config/config_preset/so100/random_noise.pbtxt); SmolVLA has [a manifest](../ai/models/smolvla/model.textproto) but no checked-in preset. |
-| Simulation | MuJoCo interactive, passive, mirror, and offscreen modes; Isaac Sim backend. | [Simulation guide](../simulation/AGENTS.md), [SO-100 interactive preset](../config/config_preset/so100/sim_interactive.pbtxt). No Isaac Sim preset ships in the repo. Mirror mode's [preset](../config/config_preset/so100/sim_mirror.pbtxt) also opens a real serial bus. |
+| Model adapters | Random noise is the only registered adapter. | [Model registry](../ai/models/BUILD), [random-noise preset](../config/config_preset/so100/random_noise.pbtxt). |
+| Simulation | MuJoCo engine for standalone callers. The robot launcher rejects simulation jobs. | [Engine guide](../simulation/AGENTS.md). |
 | ROS 2 types | The enum and Python resolver map message classes for generic subscription/data collection. A mapping entry alone does not establish support in every node. | [Type enum](../ros2/proto/ros2_data_type.proto), [resolver](../ros2/ros2_type_resolver.py). |
 | Concrete publishers | Camera publishes `Image`; lidar publishes `PointCloud2`. Position publishers select compiled scalar, array, or JointState conversions from config. Message support depends on the node. | [Camera](../ros2/camera_publisher.cc), [lidar](../ros2/lidar_publisher.cc), [position](../ros2/position_publisher.cc), [typed position contracts](../ros2/AGENTS.md#typed-position-and-actuator-messages). |
 

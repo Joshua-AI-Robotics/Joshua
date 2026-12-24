@@ -6,6 +6,28 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  lint:
+    name: Source lint
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          submodules: false
+
+      - name: Build lint image
+        run: docker compose build lint
+
+      - name: Test lint enforcement
+        run: docker compose run --rm -T lint python3 hooks/lint_check_test.py
+
+      - name: Check changed source files
+        env:
+          LINT_BASE: ${{ github.event.pull_request.base.sha || 'origin/develop' }}
+        run: docker compose run --rm -T lint ./hooks/lint_check.sh --base "$LINT_BASE" --verbose
+
   agent-docs:
     name: Agent instruction links
     runs-on: ubuntu-22.04
@@ -99,12 +121,7 @@ jobs:
           df -h
 
       - name: Build Docker image
-        # Avoid archive.ubuntu.com/security.ubuntu.com DNS and mirror outages.
-        # Package signatures are still checked against Ubuntu's archive keyring.
-        run: >-
-          docker compose build
-          --build-arg UBUNTU_AMD64_MIRROR=http://mirrors.edge.kernel.org/ubuntu/
-          ${{ matrix.service }}
+        run: docker compose build ${{ matrix.service }}
 
       # Regression check for the non-interactive ROS bug: task commands must
       # see a sourced ROS environment. CPU overlay because runners have no GPU.

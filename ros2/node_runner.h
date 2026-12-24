@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "config/config_utils.h"
+#include "config/ros2_network.h"
 #include "config/validation.h"
 #include "rclcpp/rclcpp.hpp"
 #include "robot/board/factory/board_factory.h"
@@ -53,6 +54,8 @@ int RunNode(int argc, char* argv[], const char* logger_name, size_t executor_thr
   return joshua::RunGuarded(logger_name, [&] {
     std::shared_ptr<NodeT> node;
     std::unique_ptr<rclcpp::Executor> executor;
+    // Keep the profile until after the cleanup guard shuts ROS down.
+    std::unique_ptr<config::Ros2NetworkEnvironment> network;
     bool ros_initialized = false;
     joshua::ScopeExit cleanup([&] {
       // Signal callbacks run through rclcpp's handler thread; the serial wait
@@ -83,6 +86,10 @@ int RunNode(int argc, char* argv[], const char* logger_name, size_t executor_thr
     joshua::ThrowIfError(config_or.status());
     const config::Config& config = *config_or;
     joshua::ThrowIfError(config::ValidateConfig(config));
+    auto prepared = config::Ros2NetworkEnvironment::Prepare(config.general().ros2_network());
+    joshua::ThrowIfError(prepared.status());
+    network = std::move(prepared).value();
+    joshua::ThrowIfError(network->Apply());
     InitializeRosLogging(argc, argv, config.general().ros2_log_mode());
     ros_initialized = true;
     rclcpp::on_shutdown([] { joshua::RequestShutdown(); });
