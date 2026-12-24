@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -11,6 +12,7 @@
 
 #include "robot/board/interfaces/board_channel.h"
 #include "robot/board/interfaces/digital_pin.h"
+#include "robot/board/pin/step_dir_resource.h"
 
 namespace robot::board {
 
@@ -64,34 +66,25 @@ class HostStepDirPulse {
 
 }  // namespace internal
 
-class HostGpioBoard;
-
-class HostStepDirChannel final : public BoardChannel {
+// The board owns the worker. Retained BoardChannel handles keep only the
+// synchronization state and closed pulse engine alive.
+class HostStepDirScheduler {
  public:
-  static absl::StatusOr<std::shared_ptr<HostStepDirChannel>> Create(
-      HostStepDirResource resource,
-      std::shared_ptr<DigitalPin> enable,
-      std::shared_ptr<DigitalPin> step,
-      std::shared_ptr<DigitalPin> direction);
-  ~HostStepDirChannel() override;
-  absl::Status Enable() override;
-  absl::Status Disable() override;
-  absl::Status SetTarget(TargetMode mode, float value) override;
-  absl::StatusOr<ChannelFeedback> ReadFeedback() override;
+  HostStepDirScheduler();
+  ~HostStepDirScheduler();
+  absl::Status Start(const std::vector<HostStepDirResource>& channels,
+                     const std::map<std::string, std::shared_ptr<DigitalPin>>& pins);
+  absl::StatusOr<std::shared_ptr<BoardChannel>> Open(uint32_t index) const;
+  absl::Status Close();
 
  private:
-  friend class HostGpioBoard;
-  explicit HostStepDirChannel(std::unique_ptr<internal::HostStepDirPulse> pulse);
-  absl::Status Close();
-  void RequestStop();
+  struct State;
+  class Channel;
   void Run();
-  std::unique_ptr<internal::HostStepDirPulse> pulse_;
-  std::mutex mutex_;
-  std::condition_variable changed_;
+  void StopLocked();
+  std::shared_ptr<State> state_;
+  std::map<uint32_t, std::shared_ptr<Channel>> channels_;
   std::thread worker_;
-  std::atomic<bool> stop_requested_{false};
-  bool pulse_closed_ = false;
   absl::Status close_status_;
 };
-
 }  // namespace robot::board

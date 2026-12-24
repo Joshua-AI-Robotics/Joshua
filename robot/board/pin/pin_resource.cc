@@ -32,63 +32,6 @@ absl::StatusOr<const PinInfo*> ResolvePinReference(const PinProfile& profile, co
   return found;
 }
 
-absl::StatusOr<Board> ResolveMcuBoardPins(const Board& input) {
-  Board config = input;
-  if (config.board_type() == HOST_GPIO) return config;
-  if (!config.has_pin_profile()) {
-    for (const auto& channel : config.channels())
-      if (channel.has_step_dir_wiring())
-        return absl::InvalidArgumentError("Named MCU wiring requires pin_profile");
-    return config;
-  }
-  ABSL_ASSIGN_OR_RETURN(const auto* profile,
-                        FindPinProfile(config.pin_profile().id(), config.pin_profile().version()));
-  const bool compatible =
-      (config.board_type() == TEENSY41 && profile->id == "pjrc/teensy41") ||
-      (config.board_type() == ESP32 && profile->id == "espressif/esp32-devkitc-v4-wroom32");
-  if (!compatible || profile->backend != PinBackend::kMcu)
-    return absl::InvalidArgumentError("MCU pin profile does not match board type");
-  std::set<uint32_t> claims;
-  for (auto& channel : *config.mutable_channels()) {
-    if (channel.drive() != STEP_DIR || !channel.has_step_dir())
-      return absl::InvalidArgumentError("MCU profile wiring currently supports STEP_DIR");
-    auto* setup = channel.mutable_step_dir();
-    uint32_t ids[3];
-    if (channel.has_step_dir_wiring()) {
-      if (setup->has_step_pin() || setup->has_dir_pin() || setup->has_enable_pin())
-        return absl::InvalidArgumentError("Do not mix named wiring and legacy MCU numeric pins");
-      const auto& wiring = channel.step_dir_wiring();
-      const PinRef* refs[] = {&wiring.step(), &wiring.direction(), &wiring.enable()};
-      for (int i = 0; i < 3; ++i) {
-        ABSL_ASSIGN_OR_RETURN(const auto* pin, ResolvePinReference(*profile, *refs[i]));
-        if (pin->kind != PinKind::kGpio || !pin->Supports(PinFunction::kDigitalOutput) ||
-            !pin->firmware_pin)
-          return absl::InvalidArgumentError("STEP_DIR requires an available MCU output pin");
-        ids[i] = *pin->firmware_pin;
-      }
-      channel.clear_step_dir_wiring();
-    } else {
-      ids[0] = setup->step_pin();
-      ids[1] = setup->dir_pin();
-      ids[2] = setup->enable_pin();
-      for (const auto id : ids) {
-        PinRef ref;
-        ref.set_firmware_pin(id);
-        ABSL_ASSIGN_OR_RETURN(const auto* pin, ResolvePinReference(*profile, ref));
-        if (pin->kind != PinKind::kGpio || !pin->Supports(PinFunction::kDigitalOutput))
-          return absl::InvalidArgumentError("Configured MCU pin is unavailable for output");
-      }
-    }
-    for (const auto id : ids)
-      if (!claims.insert(id).second)
-        return absl::InvalidArgumentError("Duplicate MCU pin claim across channels/signals");
-    setup->set_step_pin(ids[0]);
-    setup->set_dir_pin(ids[1]);
-    setup->set_enable_pin(ids[2]);
-  }
-  return config;
-}
-
 absl::StatusOr<PinResource> ResolvePin(const PinProfile& profile, const DigitalPinConfig& config) {
   ABSL_ASSIGN_OR_RETURN(const auto* found, ResolvePinReference(profile, config.pin()));
   if (found->kind != PinKind::kGpio)
@@ -97,10 +40,28 @@ absl::StatusOr<PinResource> ResolvePin(const PinProfile& profile, const DigitalP
     return absl::InvalidArgumentError("Digital pin needs name and purpose");
   if (!DigitalBias_IsValid(config.bias()))
     return absl::InvalidArgumentError("Unknown digital bias");
-  if (!profile.supports_bias_config && config.bias() != DIGITAL_BIAS_AS_IS)
-    return absl::InvalidArgumentError(absl::StrCat(
-        profile.id,
-        " requires DIGITAL_BIAS_AS_IS. Configure pulls via pinmux or external resistors."));
+  const bool input = config.direction() == DIGITAL_INPUT;
+  const auto bias = config.bias();
+  const auto policy = input ? found->input_bias.value_or(profile.bias) : profile.bias;
+  switch (policy) {
+    case BiasPolicy::kPreserve:
+      if (bias != DIGITAL_BIAS_AS_IS)
+        return absl::InvalidArgumentError(
+            profile.id +
+            " requires DIGITAL_BIAS_AS_IS. Configure pulls via pinmux or external resistors.");
+      break;
+    case BiasPolicy::kLinuxConfigurable:
+      break;
+    case BiasPolicy::kMcuInput:
+    case BiasPolicy::kMcuExternalOnly:
+      if (input && bias == DIGITAL_BIAS_AS_IS)
+        return absl::InvalidArgumentError("MCU input requires an explicit bias");
+      if (input && policy == BiasPolicy::kMcuExternalOnly && bias != DIGITAL_BIAS_DISABLED)
+        return absl::InvalidArgumentError("This input has no internal pulls");
+      if (!input && bias != DIGITAL_BIAS_AS_IS)
+        return absl::InvalidArgumentError("MCU outputs cannot configure pulls");
+      break;
+  }
   if (config.direction() == DIGITAL_OUTPUT && found->Supports(PinFunction::kDigitalOutput)) {
     if (!config.has_initial_value() || !config.has_shutdown_value())
       return absl::InvalidArgumentError(
@@ -142,68 +103,7 @@ absl::StatusOr<std::vector<PinResource>> ResolveHostGpioPins(const Board& config
       return absl::InvalidArgumentError("Duplicate digital pin name or physical GPIO claim");
     pins.push_back(std::move(*resolved));
   }
-  ABSL_ASSIGN_OR_RETURN(auto channels, ResolveHostStepDirChannels(config));
-  for (auto& channel : channels) {
-    for (auto* pin : {&channel.enable, &channel.step, &channel.direction}) {
-      if (!names.insert(pin->config.name()).second || !claims.insert(pin->identity()).second)
-        return absl::InvalidArgumentError("STEP/DIR conflicts with another host GPIO claim");
-      pins.push_back(std::move(*pin));
-    }
-  }
   return pins;
 }
 
-bool HostStepDirTimingSupported(const StepDirConfig& config,
-                                const HostSoftwareStepDirConfig& timing) {
-  const auto rate = config.max_pulse_rate_hz();
-  const uint64_t width = config.step_pulse_width_us();
-  return rate > 0 && rate <= kHostStepDirMaximumPulseRateHz &&
-         width >= kHostStepDirMinimumPulseWidthUs && width * 2 <= 1000000 / rate &&
-         timing.direction_setup_us() >= 20 && timing.direction_setup_us() <= 1000000 &&
-         timing.maximum_lateness_us() >= 1000 && timing.maximum_lateness_us() <= 1000000;
-}
-
-absl::StatusOr<std::vector<HostStepDirResource>> ResolveHostStepDirChannels(const Board& config) {
-  std::vector<HostStepDirResource> result;
-  const auto& host = config.host_gpio_config();
-  if (host.has_software_step_dir() != !config.channels().empty())
-    return absl::InvalidArgumentError(
-        "Host motor channels require explicit software_step_dir timing");
-  if (config.channels().empty()) return result;
-  ABSL_ASSIGN_OR_RETURN(const auto* profile,
-                        FindPinProfile(host.profile_id(), host.profile_version()));
-  if (config.board_type() != HOST_GPIO || profile->backend != PinBackend::kLinux)
-    return absl::InvalidArgumentError("Host STEP/DIR requires a Linux host pin profile");
-  std::set<uint32_t> indices;
-  std::set<std::string> claims;
-  for (const auto& channel : config.channels()) {
-    const auto& setup = channel.step_dir();
-    if (!indices.insert(channel.index()).second || channel.drive() != STEP_DIR ||
-        !channel.has_step_dir() || !channel.has_step_dir_wiring() || setup.has_step_pin() ||
-        setup.has_dir_pin() || setup.has_enable_pin())
-      return absl::InvalidArgumentError(
-          "Host STEP/DIR needs unique channel indices and named wiring");
-    const auto& wiring = channel.step_dir_wiring();
-    const PinRef* refs[] = {&wiring.enable(), &wiring.step(), &wiring.direction()};
-    const char* roles[] = {"enable", "step", "direction"};
-    std::vector<PinResource> pins;
-    for (int i = 0; i < 3; ++i) {
-      DigitalPinConfig pin;
-      pin.set_name("$stepdir." + std::to_string(channel.index()) + "." + roles[i]);
-      pin.set_purpose(config.name() + " STEP/DIR channel " + std::to_string(channel.index()) + " " +
-                      roles[i]);
-      *pin.mutable_pin() = *refs[i];
-      pin.set_direction(DIGITAL_OUTPUT);
-      pin.set_active_low(i == 0 ? setup.enable_active_low() : i == 2 && setup.invert_dir());
-      pin.set_initial_value(false);
-      pin.set_shutdown_value(false);
-      ABSL_ASSIGN_OR_RETURN(auto resolved, ResolvePin(*profile, pin));
-      if (!claims.insert(resolved.identity()).second)
-        return absl::InvalidArgumentError("Host STEP/DIR channels cannot share pins");
-      pins.push_back(std::move(resolved));
-    }
-    result.push_back({channel.index(), setup, host.software_step_dir(), pins[0], pins[1], pins[2]});
-  }
-  return result;
-}
 }  // namespace robot::board

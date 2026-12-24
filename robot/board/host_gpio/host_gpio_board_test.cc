@@ -277,7 +277,7 @@ TEST(HostGpioBoardTest, PositionTargetsReachWorkerAndProduceOnlyRequestedRisingE
       3);
 }
 
-TEST(HostGpioBoardTest, MultipleMotorWorkersAndPartialStartupKeepOutputsDisabled) {
+TEST(HostGpioBoardTest, SharedSchedulerAndPartialStartupKeepOutputsDisabled) {
   auto backend = std::make_shared<Backend>();
   auto config = MotorConfig();
   auto* second = config.add_channels();
@@ -294,6 +294,18 @@ TEST(HostGpioBoardTest, MultipleMotorWorkersAndPartialStartupKeepOutputsDisabled
   ASSERT_TRUE(b.ok());
   ASSERT_TRUE((*a)->Enable().ok());
   ASSERT_TRUE((*b)->Enable().ok());
+  ASSERT_TRUE((*a)->SetTarget(TargetMode::kPosition, 3).ok());
+  ASSERT_TRUE((*b)->SetTarget(TargetMode::kPosition, -2).ok());
+  {
+    std::unique_lock lock(backend->state->mutex);
+    const auto& events = backend->state->events;
+    ASSERT_TRUE(backend->state->changed.wait_for(lock, std::chrono::seconds(2), [&] {
+      return std::count(events.begin(), events.end(), "write $stepdir.7.step 1") == 3 &&
+             std::count(events.begin(), events.end(), "write $stepdir.8.step 1") == 2;
+    }));
+  }
+  EXPECT_EQ((*a)->ReadFeedback()->position, 3);
+  EXPECT_EQ((*b)->ReadFeedback()->position, -2);
   ASSERT_TRUE(board.EmergencyStop().ok());
   EXPECT_FALSE((*a)->Enable().ok());
   EXPECT_FALSE((*b)->Enable().ok());
@@ -304,6 +316,21 @@ TEST(HostGpioBoardTest, MultipleMotorWorkersAndPartialStartupKeepOutputsDisabled
   EXPECT_EQ(backend->state->events.back(), "release $stepdir.7.enable");
 }
 
+TEST(HostGpioBoardTest, ShutdownDuringWorkerStartupIdleAndMotion) {
+  for (int cycle = 0; cycle < 64; ++cycle) {
+    auto backend = std::make_shared<Backend>();
+    HostGpioBoard board(backend);
+    ASSERT_TRUE(board.Init(MotorConfig()).ok());
+    auto channel = board.OpenChannel(7);
+    ASSERT_TRUE(channel.ok());
+    if (cycle % 2) {
+      ASSERT_TRUE((*channel)->Enable().ok());
+      ASSERT_TRUE((*channel)->SetTarget(TargetMode::kPosition, 100).ok());
+    }
+    ASSERT_TRUE(board.Teardown().ok());
+    EXPECT_FALSE((*channel)->Enable().ok());
+  }
+}
 TEST(HostGpioBoardTest, WorkerFailureRequestsShutdownAndRetainsUncertainEdgeFault) {
   auto backend = std::make_shared<Backend>();
   auto config = MotorConfig();

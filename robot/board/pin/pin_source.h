@@ -26,6 +26,8 @@ struct PwmPinInfo {
   uint32_t channel;
 };
 
+enum class BiasPolicy { kPreserve, kLinuxConfigurable, kMcuInput, kMcuExternalOnly };
+
 // A physical connector position, including supply and ground pins. This is the
 // reusable hardware source for drivers; it requires no GPIO config or device I/O.
 struct PinInfo {
@@ -42,6 +44,7 @@ struct PinInfo {
   std::string restrictions;
   std::string connector;                 // Override for boards with several headers.
   std::optional<uint32_t> firmware_pin;  // Zero is valid; absent on non-GPIO positions.
+  std::optional<BiasPolicy> input_bias;
   bool Supports(PinFunction function) const;
 };
 
@@ -49,6 +52,7 @@ struct PeripheralPinRoute {
   PinFunction function;
   std::vector<uint32_t> pins;  // SPI clock/MOSI/MISO/CS; I2C SDA/SCL; UART TX/RX.
   std::optional<uint32_t> chip_select;
+  std::string controller;
 };
 
 struct PinProfile {
@@ -60,7 +64,13 @@ struct PinProfile {
   std::vector<PinInfo> pins;            // Every physical connector position.
   std::vector<std::string> sources;
   PinBackend backend = PinBackend::kLinux;
-  bool supports_bias_config = false;  // Linux bias requests are best effort.
+  BiasPolicy bias = BiasPolicy::kPreserve;
+  // Stable BoardType name keeps this hardware catalog independent of protobuf.
+  std::string board_type;
+  unsigned firmware_board = 0;
+  unsigned spi_count = 0;
+  unsigned i2c_count = 0;
+  unsigned uart_count = 0;
   std::vector<PeripheralPinRoute> peripheral_routes;
 
   // Supply/ground/reserved positions remain inspectable. RequirePin additionally

@@ -13,6 +13,7 @@
 #include "robot/board/joshua_wire/joshua_wire_coordinator.h"
 #include "robot/board/joshua_wire/joshua_wire_session.h"
 #include "robot/board/joshua_wire/peripheral_backend.h"
+#include "robot/board/peripheral/board_resources.h"
 #include "robot/board/pin/pin_resource.h"
 #include "robot/comm/factory/comm_factory.h"
 #include "robot/comm/interfaces/message_transport.h"
@@ -551,13 +552,16 @@ absl::Status JoshuaWireBoard::IdentifyAndValidate(JoshuaWireCommandClient& comma
 }
 
 absl::Status JoshuaWireBoard::Init(const robot::board::Board& input) {
-  ABSL_ASSIGN_OR_RETURN(auto config, ResolveMcuBoardPins(input));
+  ABSL_ASSIGN_OR_RETURN(const auto plan, ResolveBoardResources(input));
+  return InitResolved(plan.config, plan);
+}
+absl::Status JoshuaWireBoard::InitResolved(const Board& config, const BoardResources& plan) {
   if (initialized_) {
     return absl::FailedPreconditionError(
         absl::StrCat("Board '", config.name(), "' is already initialized."));
   }
   ABSL_RETURN_IF_ERROR(ValidateConfig(config));
-  ABSL_ASSIGN_OR_RETURN(auto peripheral_resources, ResolveBoardPeripherals(config));
+  const auto& peripheral_resources = plan.peripherals;
 
   ABSL_ASSIGN_OR_RETURN(auto transports, robot::comm::CommFactory::CreateComm(config.comm()));
   std::shared_ptr<JoshuaWireCommandClient> commands;
@@ -603,23 +607,17 @@ absl::Status JoshuaWireBoard::Init(const robot::board::Board& input) {
     if (n < 0) return absl::InvalidArgumentError("Invalid peripheral payload");
     return Data(*commands, Command(JW_CMD_PROFILE, id, payload, n));
   };
-  Board bus_config = config;
-  bus_config.clear_peripherals();
+  std::vector<PeripheralResource> buses;
   std::map<std::string, std::shared_ptr<DigitalPin>> digital;
   for (const auto& r : peripheral_resources) {
     if (!r.config.has_digital()) {
-      *bus_config.add_peripherals() = r.config;
+      buses.push_back(r);
       continue;
     }
-    ABSL_ASSIGN_OR_RETURN(
-        const auto* profile,
-        FindPinProfile(config.pin_profile().id(), config.pin_profile().version()));
-    ABSL_ASSIGN_OR_RETURN(digital[r.config.name()],
-                          MakeJoshuaWireDigitalPin(r, *profile, exchange));
+    ABSL_ASSIGN_OR_RETURN(digital[r.config.name()], MakeJoshuaWireDigitalPin(r, exchange));
   }
-  ABSL_ASSIGN_OR_RETURN(
-      auto peripherals,
-      HostPeripherals::Open(bus_config, MakeJoshuaWirePeripheralBackend(exchange)));
+  ABSL_ASSIGN_OR_RETURN(auto peripherals,
+                        PeripheralGroup::Open(buses, MakeJoshuaWirePeripheralBackend(exchange)));
   peripherals_ = std::move(peripherals);
   digital_ = std::move(digital);
   name_ = config.name();
