@@ -3,6 +3,7 @@
 #include <set>
 
 #include "gtest/gtest.h"
+#include "robot/board/peripheral/board_resources.h"
 
 namespace robot::board {
 namespace {
@@ -64,7 +65,7 @@ TEST(PinResourceTest, AliasAndPositionResolveToSameClaim) {
   c.mutable_host_gpio_config()->mutable_pins(1)->set_name("alias");
   EXPECT_FALSE(ResolveHostGpioPins(c).ok());
 }
-TEST(PinResourceTest, OnlyPiAcceptsExplicitBias) {
+TEST(PinResourceTest, HostBiasFollowsControllerCapabilities) {
   auto pi = FindPinProfile("raspberrypi/pi5", 1);
   auto orin = FindPinProfile("nvidia/orin-nano-p3768", 1);
   ASSERT_TRUE(pi.ok());
@@ -124,7 +125,7 @@ TEST(PinResourceTest, RejectsMotionAndFirmwareSettings) {
   auto c = Config();
   EXPECT_TRUE(ResolveHostGpioPins(c).ok());
   c.add_channels()->set_drive(STEP_DIR);
-  EXPECT_FALSE(ResolveHostGpioPins(c).ok());
+  EXPECT_FALSE(ResolveBoardResources(c).ok());
   c = Config();
   c.mutable_comm();
   EXPECT_FALSE(ResolveHostGpioPins(c).ok());
@@ -161,7 +162,8 @@ TEST(PinResourceTest, HostMotorUsesSourceMetadataAndKeepsMcuNormalizationSeparat
   EXPECT_FALSE(resolved->front().enable.config.shutdown_value());
   EXPECT_NE(resolved->front().step.config.purpose().find("step"), std::string::npos);
   EXPECT_TRUE(ResolveMcuBoardPins(b).ok());
-  EXPECT_EQ(ResolveHostGpioPins(b)->size(), 3);
+  EXPECT_TRUE(ResolveHostGpioPins(b)->empty());
+  EXPECT_EQ(ResolveBoardResources(b)->pins.size(), 3);
   auto alias = b;
   alias.mutable_channels(0)->mutable_step_dir_wiring()->mutable_step()->set_signal("J8.GPIO17");
   EXPECT_EQ(ResolveHostStepDirChannels(alias)->front().step.identity(),

@@ -4,17 +4,17 @@
 #include <mutex>
 #include <variant>
 
-#include "robot/board/host_gpio/peripheral_backend.h"
+#include "robot/board/peripheral/peripheral_backend.h"
 namespace robot::board {
-class HostPeripherals {
+class PeripheralGroup {
  public:
   using Endpoint = std::variant<std::shared_ptr<PwmOutput>,
                                 std::shared_ptr<robot::comm::SpiTransport>,
                                 std::shared_ptr<robot::comm::I2cTransport>,
                                 std::shared_ptr<robot::comm::ByteStream>>;
-  ~HostPeripherals();
-  static absl::StatusOr<std::shared_ptr<HostPeripherals>> Open(const Board&,
-                                                               std::shared_ptr<PeripheralBackend>);
+  ~PeripheralGroup();
+  static absl::StatusOr<std::shared_ptr<PeripheralGroup>> Open(
+      const std::vector<PeripheralResource>&, std::shared_ptr<PeripheralBackend>);
   template <class T>
   absl::StatusOr<std::shared_ptr<T>> Get(const std::string& name) {
     std::lock_guard lock(mutex_);

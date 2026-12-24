@@ -9,8 +9,8 @@
 #include "absl/status/statusor.h"
 #include "firmware/common/joshua_wire_commands.h"
 #include "firmware/common/joshua_wire_profiles.h"
-#include "robot/board/host_gpio/host_peripherals.h"
 #include "robot/board/interfaces/board_interface.h"
+#include "robot/board/peripheral/peripheral_group.h"
 #include "robot/board/proto/board.pb.h"
 #include "utils/joshua_runtime.h"
 
@@ -43,6 +43,7 @@ class JoshuaWireBoard : public BoardInterface {
   absl::Status EmergencyStop() final;
 
  private:
+  absl::Status InitResolved(const Board&, const BoardResources&) final;
   absl::Status ValidateConfig(const robot::board::Board& config) const;
   absl::Status IdentifyAndValidate(JoshuaWireCommandClient& commands,
                                    const robot::board::Board& config);
@@ -52,7 +53,7 @@ class JoshuaWireBoard : public BoardInterface {
   uint32_t boot_id_ = 0;
   std::map<uint8_t, jw_actuator_schema_t> schemas_;
 
-  std::shared_ptr<HostPeripherals> peripherals_;
+  std::shared_ptr<PeripheralGroup> peripherals_;
   std::map<std::string, std::shared_ptr<DigitalPin>> digital_;
   bool initialized_ = false;
   std::string name_;

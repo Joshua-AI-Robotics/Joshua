@@ -14,6 +14,8 @@ cc_library(
         "//firmware/common:joshua_wire_peripheral",
         "//firmware/common:joshua_wire_profiles",
         "//robot/board/interfaces:board_interfaces",
+        "//robot/board/peripheral:board_resources",
+        "//robot/board/peripheral:peripheral_group",
         "//robot/board/pin:pin_resource",
         "//robot/board/proto:board_cc_proto",
         "//robot/comm/factory:comm_factory",
@@ -224,8 +226,21 @@ cc_library(
     srcs = ["peripheral_backend.cc"],
     hdrs = ["peripheral_backend.h"],
     deps = [
+        ":peripheral_codec",
         "//firmware/common:joshua_wire_peripheral",
-        "//robot/board/host_gpio:host_peripherals",
+        "//robot/board/peripheral:peripheral_group",
+        "//utils:status_macros",
+    ],
+)
+
+cc_library(
+    name = "peripheral_codec",
+    srcs = ["peripheral_codec.cc"],
+    hdrs = ["peripheral_codec.h"],
+    visibility = ["//robot/board/peripheral:__pkg__"],
+    deps = [
+        "//firmware/common:joshua_wire_peripheral",
+        "//robot/board/pin:peripheral_resource",
         "//utils:status_macros",
     ],
 )

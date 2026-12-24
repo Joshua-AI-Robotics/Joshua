@@ -22,6 +22,14 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+LAUNCHER_DEPS = [
+    ":version",
+    "//launcher/node_manager",
+    "//utils:joshua_runtime",
+    "@gflags",
+    "@glog",
+]
+
 cc_binary(
     name = "joshua_main",
     srcs = ["joshua_main.cc"],
@@ -37,13 +45,7 @@ cc_binary(
         "//ros2:trajectory_publisher",
     ],
     visibility = ["//visibility:public"],
-    deps = [
-        ":version",
-        "//launcher/node_manager",
-        "//utils:joshua_runtime",
-        "@gflags",
-        "@glog",
-    ],
+    deps = LAUNCHER_DEPS,
 )
 
 py_test(
@@ -77,14 +79,7 @@ cc_binary(
         "//ros2:trajectory_publisher",
     ],
     visibility = ["//visibility:public"],
-    deps = [
-        ":simulation_launcher",
-        ":version",
-        "//launcher/node_manager",
-        "//utils:joshua_runtime",
-        "@gflags",
-        "@glog",
-    ],
+    deps = LAUNCHER_DEPS,
 )
 
 pkg_tar(

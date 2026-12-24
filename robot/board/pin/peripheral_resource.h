@@ -2,7 +2,6 @@
 #include <string>
 #include <vector>
 
-#include "firmware/common/joshua_wire_peripheral.h"
 #include "robot/board/pin/pin_resource.h"
 namespace robot::board {
 struct PeripheralClaim {
@@ -11,11 +10,14 @@ struct PeripheralClaim {
 };
 struct PeripheralResource {
   BoardPeripheral config;
+  std::optional<PinResource> digital;
   std::vector<PinInfo> pins;  // PWM; SPI clock/MOSI/MISO/CS; I2C SDA/SCL; UART TX/RX.
   std::vector<PeripheralClaim> claims;
 };
-// Includes cross-operation GPIO/actuator pin checks. No device acquisition.
-absl::StatusOr<std::vector<PeripheralResource>> ResolveBoardPeripherals(const Board& board);
-absl::StatusOr<jw_peripheral_config_t> PeripheralConfig(const PeripheralResource&);
+absl::StatusOr<std::vector<PeripheralResource>> ResolvePeripheralClaims(
+    const Board& board,
+    const PinProfile& profile,
+    const std::vector<PinResource>& gpio,
+    const std::set<uint32_t>& outputs);
 std::string PinIdentity(const PinProfile& profile, const PinInfo& pin);
 }  // namespace robot::board

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -20,23 +21,16 @@ struct PinResource {
   std::string identity() const;
 };
 
-inline constexpr uint32_t kHostStepDirMaximumPulseRateHz = 4000;
-inline constexpr uint32_t kHostStepDirMinimumPulseWidthUs = 20;
-
-struct HostStepDirResource {
-  uint32_t index;
-  StepDirConfig config;
-  HostSoftwareStepDirConfig timing;
-  PinResource enable;
-  PinResource step;
-  PinResource direction;
-};
-
-bool HostStepDirTimingSupported(const StepDirConfig& config,
-                                const HostSoftwareStepDirConfig& timing);
-absl::StatusOr<std::vector<HostStepDirResource>> ResolveHostStepDirChannels(const Board& config);
-
 absl::StatusOr<const PinInfo*> ResolvePinReference(const PinProfile& profile, const PinRef& ref);
+
+// Drive-specific normalization publishes only physical output claims to other consumers.
+struct McuWiring {
+  Board config;
+  const PinProfile* profile = nullptr;
+  std::set<uint32_t> outputs;
+};
+absl::StatusOr<McuWiring> ResolveMcuWiring(const Board& config);
+
 // Idempotent, hardware-free normalization to the existing firmware numeric IDs.
 absl::StatusOr<Board> ResolveMcuBoardPins(const Board& config);
 

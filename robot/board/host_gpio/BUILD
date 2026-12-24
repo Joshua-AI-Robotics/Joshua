@@ -28,11 +28,13 @@ cc_library(
     hdrs = ["host_gpio_board.h"],
     deps = [
         ":gpio_backend",
-        ":host_peripherals",
         ":host_step_dir",
         ":linux_gpio_backend",
+        ":peripheral_backend",
         ":resource_leases",
         "//robot/board/interfaces:board_interfaces",
+        "//robot/board/peripheral:board_resources",
+        "//robot/board/peripheral:peripheral_group",
         "//utils:status_macros",
         "@abseil-cpp//absl/strings",
     ],
@@ -55,6 +57,7 @@ cc_library(
     deps = [
         "//robot/board/interfaces:board_interfaces",
         "//robot/board/pin:pin_resource",
+        "//robot/board/pin:step_dir_resource",
         "//utils:joshua_runtime",
         "//utils:status_macros",
     ],
@@ -84,18 +87,9 @@ cc_library(
     hdrs = ["peripheral_backend.h"],
     deps = [
         "//robot/board/interfaces:board_interfaces",
+        "//robot/board/peripheral:peripheral_group",
         "//robot/board/pin:peripheral_resource",
         "//robot/comm/factory:comm_factory",
-        "//utils:status_macros",
-    ],
-)
-
-cc_library(
-    name = "host_peripherals",
-    srcs = ["host_peripherals.cc"],
-    hdrs = ["host_peripherals.h"],
-    deps = [
-        ":peripheral_backend",
         "//utils:status_macros",
     ],
 )
@@ -129,7 +123,8 @@ cc_test(
     name = "host_peripherals_test",
     srcs = ["host_peripherals_test.cc"],
     deps = [
-        ":host_peripherals",
+        "//robot/board/peripheral:board_resources",
+        "//robot/board/peripheral:peripheral_group",
         "@googletest//:gtest_main",
     ],
 )

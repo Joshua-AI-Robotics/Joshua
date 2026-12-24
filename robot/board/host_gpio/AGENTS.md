@@ -6,13 +6,13 @@ guide](README.md) owns configuration examples, wiring and qualification status.
 `HostGpioBoard` owns exclusive GPIO requests, cooperative pin reservations and
 the lifetime of every host channel. Motor STEP, direction and enable pins are
 private to their channel; `OpenDigitalPin` must not expose those handles.
-Board teardown requests all channel workers to stop before joining any of them,
+Board teardown stops all axes and joins the shared worker,
 then releases pins and peripherals. Retained channels cannot revive closed pins.
 
 `HostStepDirPulse` owns position-target, direction and pulse-phase state. It
 emits at most one edge per service call, measures holds after completed writes,
-and never catches up with bursts. `HostStepDirChannel` serializes that state
-with commands and owns its worker. GPIO errors and observed lateness latch a
+and never catches up with bursts. The board owns one shared scheduler.
+It serializes commands and services each axis once per pass. GPIO errors and observed lateness latch a
 fault, attempt inactive enable before STEP-low, and report a process failure
 through the shared runtime. Stop requests cannot preempt a kernel GPIO call.
 
@@ -27,7 +27,7 @@ clock observations, as well as time spent inside GPIO writes.
 The worker sleeps until a short interval before each signal deadline, then
 spins within a 250-us window with the state mutex released. Commands can still
 change state and stop requests interrupt that wait. At high pulse rates a
-channel can consume a CPU core; multiple channels require CPU and scheduling
+board can consume one CPU core. Multiple axes share the GPIO I/O budget and require scheduling
 qualification. Idle channels wait for commands without polling.
 
 This explicit software mode accepts the ESP32 example's 4000-pulse/s ceiling

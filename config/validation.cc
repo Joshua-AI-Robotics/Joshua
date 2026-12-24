@@ -14,7 +14,7 @@
 #include "robot/board/factory/board_resolver.h"
 #include "robot/board/feetech_bus/feetech_protocol.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
-#include "robot/board/pin/peripheral_resource.h"
+#include "robot/board/peripheral/board_resources.h"
 #include "robot/board/pin/pin_resource.h"
 #include "robot/comm/factory/comm_config_validation.h"
 #include "robot/comm/serial/serial_config_validation.h"
@@ -611,30 +611,18 @@ absl::Status ValidateConfig(const config::Config& config) {
   const robot::board::HostGpioBoardConfig* gpio_profile = nullptr;
   std::map<std::string, const robot::board::Board*> gpio_claims;
   for (const auto& board : robot.boards()) {
+    ABSL_ASSIGN_OR_RETURN(const auto resources, robot::board::ResolveBoardResources(board));
     if (board.board_type() == robot::board::HOST_GPIO) {
-      for (const auto& channel : board.channels()) {
-        if (!robot::board::HostStepDirTimingSupported(channel.step_dir(),
-                                                      board.host_gpio_config().software_step_dir()))
-          return absl::InvalidArgumentError(
-              "Host software STEP/DIR requires 1..4000 pulses/s, pulse width >=20 us and <=half "
-              "the period, direction setup 20..1000000 us and lateness 1000..1000000 us");
-      }
-    }
-    ABSL_RETURN_IF_ERROR(robot::board::ResolveMcuBoardPins(board).status());
-    ABSL_ASSIGN_OR_RETURN(auto peripherals, robot::board::ResolveBoardPeripherals(board));
-    if (board.board_type() == robot::board::HOST_GPIO) {
-      for (const auto& p : peripherals)
+      for (const auto& p : resources.peripherals)
         for (const auto& c : p.claims) {
           const auto [it, inserted] = gpio_claims.emplace(c.identity, &board);
           if (!inserted && it->second != &board)
             return absl::InvalidArgumentError("Multiple host boards claim peripheral resource " +
                                               c.identity);
         }
-    }
-    if (board.board_type() == robot::board::HOST_GPIO) {
       ABSL_RETURN_IF_ERROR(
           robot::board::ResolveBoardConfig(robot.boards(), "HOST_GPIO", board.name()).status());
-      ABSL_ASSIGN_OR_RETURN(auto pins, robot::board::ResolveHostGpioPins(board));
+      const auto& pins = resources.pins;
       const auto& gpio = board.host_gpio_config();
       if (gpio_profile && (gpio_profile->profile_id() != gpio.profile_id() ||
                            gpio_profile->profile_version() != gpio.profile_version()))
