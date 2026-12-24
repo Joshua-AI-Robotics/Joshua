@@ -61,7 +61,9 @@ ros2_cpp_test(
 cc_test(
     name = "firmware_binding_test",
     srcs = ["firmware_binding_test.cc"],
+    data = ["//config/config_preset:config_presets"],
     deps = [
+        "//config:config_utils",
         "//firmware/common:joshua_wire_stream",
         "//firmware/common:peripheral_test_firmware",
         "//firmware/common:stepdir_test_firmware",
