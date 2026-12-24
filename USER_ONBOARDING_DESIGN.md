@@ -1,0 +1,133 @@
+# Joshua user onboarding
+
+**Design proposal for team review · December 23, 2026**
+
+**Decision requested.** Approve a first release in which a visitor copies one command, opens the Joshua checkout in Codex or Claude Code, and gets useful guidance without choosing an assistant, installing Docker, or connecting a robot. Keep live observation a separate, opt-in step.
+
+Today the homepage sends visitors to GitHub, where the quick start begins with host setup. The onboarding skill also prepares Docker before asking what the user wants. A visitor who only wants to understand a simulation preset can get a useful answer directly from the checkout. That is our first milestone.
+
+## 1. First use
+
+The homepage offers **Get Joshua** with one copy button, a link to inspect the installer, the release version, and the prerequisites. Keep a direct Git link for contributors.
+
+**Proposed command, pending publication**
+
+```bash
+curl -fsSL https://joshua-ai-robotics.org/install.sh | bash
+```
+
+On a supported machine with Bash, curl and Git, the normal path has **zero installer prompts**. The installer clones Joshua into `~/Joshua` or reuses an existing checkout, checks the skill links and prints the actual path. The assistant retains its own workspace trust and permission prompts.
+
+**Example completion message**
+
+```text
+Joshua checkout ready at ~/Joshua
+Verified 3 project skill links for each of Codex and Claude Code.
+
+Open ~/Joshua in your assistant and ask
+“Which Joshua simulation can I explore without hardware? Explain it without launching it.”
+```
+
+The count comes from the checkout. Only a session in the client can confirm discovery. Include a fallback link to `docs/skills/joshua-onboarding/SKILL.md` so the user can ask the assistant to read it directly.
+
+### What happens after the first prompt
+
+The onboarding skill uses the goal already stated. If the goal is unclear, it asks one question about what the user wants to do. It checks prerequisites only for the selected task.
+
+| User goal | First action | When additional setup is needed |
+|---|---|---|
+| Understand Joshua or inspect hardware support | Read repository guides, factory code and catalog evidence. | No Docker for reading. Distinguish software support from physical test evidence. |
+| Edit a preset or add a driver | Route to guided integration and inspect existing implementations. | Use Docker and Bazel for compiled inspection, validation, builds and tests. Report any checks left unrun. |
+| Try simulation | Inspect the complete preset for physical endpoints and explain the selected environment. | Prepare Docker and workload-specific dependencies before execution. |
+| Observe a running robot | Check whether the client can already reach the requested runtime. | Offer local MCP activation only when needed. Camera access requires separate opt-in. |
+
+## 2. Design decisions and trade-offs
+
+| Proposed decision | Why | Cost or limitation |
+|---|---|---|
+| Use a small repository-owned Bash installer. | One copyable command can check prerequisites, reuse a checkout and explain the next step. | A plain clone is simpler. A remote shell script adds a trust boundary. Keep the clone path fully functional. |
+| Use a depth-one Git clone of a tested release for new users. | Skills, presets and code stay together. Skipping earlier history reduces the initial transfer. | The current files still take space. A tag checkout has a detached HEAD, and history-based tools may need a full clone. Moving the checkout can invalidate MCP registration. |
+| Commit project-local skill links for both clients. | No client picker, global writes or separate installation step. A contributor who clones directly gets the same layout. | Discovery depends on client support, workspace trust and working symlinks. Users must open the checkout. |
+| Update skills through Git. Defer plugins. | A change to a workflow can ship with the code it describes. | Users receive updates when they update their checkout. There is no independent background refresh or global availability. Revisit plugins if users need Joshua in unrelated projects. |
+| Defer Docker, GPU tooling and MCP preparation. | Users exploring the project avoid a large download and host changes. | The first build or observation request takes longer. Show prerequisites and progress at that point. |
+| Keep MCP local and read-only over stdio. | Reuse the existing server, native client registration and operator-controlled data source. | A successful connection alone says nothing about runtime freshness. Remote access and a background daemon are outside this proposal. |
+
+A published Python CLI via `uvx` or an npm CLI via `npx` would provide package distribution and version selection. Both introduce another tool prerequisite and release workflow. Reconsider packaging if updates and removal outgrow the shell wrapper.
+
+## 3. Checkout and update behavior
+
+**Destination.** Use an explicit destination if supplied. Otherwise, reuse the current Joshua worktree when invoked inside one. Fall back to `~/Joshua`. Avoid scanning the home directory for repositories.
+
+**New checkout.** Select a [release tag from `develop`](https://github.com/Joshua-AI-Robotics/Joshua/blob/develop/AGENTS.md#releases-and-versioning) that includes the project skill links. Clone it into a temporary sibling directory with `git clone --depth 1 --single-branch --branch "$release_tag"`. Verify the expected commit and skill links before moving it into place. Never overwrite an existing directory. Print the selected revision and remove only temporary files created by this invocation.
+
+**Contributor path.** Offer a regular full-history clone of `develop` alongside the shortcut. An existing shallow clone can fetch missing history with `git fetch --unshallow`. A tag-only clone also needs the target branch fetched explicitly for branch comparisons. Never deepen an existing checkout automatically.
+
+**Existing checkout.** Identify Joshua by repository origin and expected project files. Preserve the current branch, worktree and local changes. Never pull, reset, stash or change remotes during onboarding. If the destination is unrelated, ambiguous or incomplete, stop with a recovery instruction. If a valid older checkout lacks project links, identify the missing support and offer the direct skill path. Do not silently upgrade it.
+
+**Updates and removal.** Contributors use their normal Git workflow. A release checkout moves to a newer verified release only on an explicit update. Document that path before launch, including how to return to the previous revision. Rerunning onboarding checks the current revision without upgrading it. For removal, disconnect any separately registered MCP client first. Leave deletion of a source checkout to its owner.
+
+**Trust boundary.** A piped script executes code served by the website. Pinning the fetched repository protects revision selection but cannot authenticate the script itself. Publish an inspectable, versioned installer and an independently verifiable release alongside the shortcut. Keep all side effects inside a function and invoke it only on the final line to reduce the risk of partial execution if the transfer fails. Offer a download-and-verify route for users who require verification before execution. Never request `sudo`, install missing system packages or change shell startup files during onboarding.
+
+## 4. Skill discovery and compatibility
+
+Keep each skill in `docs/skills/<name>/`. Commit one relative directory symlink per public skill in each client directory. For example, both entries below resolve to the same source.
+
+| Project entry | Relative target |
+|---|---|
+| `.agents/skills/joshua-onboarding` | `../../docs/skills/joshua-onboarding` |
+| `.claude/skills/joshua-onboarding` | `../../docs/skills/joshua-onboarding` |
+
+Apply the same pattern to `joshua-guided-integration` and `joshua-add-subsystem-doc`. CI checks additions, renames and removals against the canonical directories. Reject broken links, links outside the checkout and mismatched manifest names.
+
+Keep `scripts/install-skills.sh` available for explicit user-wide installations and other clients. Preserve existing personal links. If a personal copy shadows the project skill, show its location and explain how to resolve it. Do not use `--force` automatically.
+
+## 5. Local MCP server and runtime attachment
+
+[PR #203](https://github.com/Joshua-AI-Robotics/Joshua/pull/203) separated development guidance from passive observation. The server source already ships in Joshua. **The user's host machine runs the MCP server.** The website distributes the installer. No Joshua cloud service, remote Docker daemon, inbound network port or always-on background service is required.
+
+When the user opts in, the AI client on that host starts `scripts/joshua_mcp.sh serve` as a local subprocess. The current launcher runs the prepared server in a local Docker container and carries MCP messages over the subprocess’s standard input and output (stdio). The client owns the connection lifetime. The robot runtime has a separate lifecycle and is unaffected by a client disconnect.
+
+Activation prepares the local executable artifacts, registers the launch command and, when authorized, connects a data source.
+
+| Stage | Current behavior | Proposed behavior |
+|---|---|---|
+| Prepare | `joshua_mcp.sh doctor` checks readiness. `setup` can prepare Docker artifacts and check the protocol. | Explain cost and request consent before setup. Reuse a working generation. |
+| Register | Setup registers Codex or Claude Code at user scope and also invokes the global skill installer. | Keep client-native registration, disclose scope and remove the automatic global skill installation. Ask for a client only if the requesting client cannot be identified. |
+| Attach | Packaged setup reports `not_attached`. The standalone server accepts a snapshot directory. | Mount the operator-selected private snapshot directory from the same host read-only in the packaged server container. Keep the existing ownership, boot and time namespace checks. |
+| Verify | Without snapshots, `get_runtime_status` can return `UNAVAILABLE` even after a successful handshake. | Report protocol, registration and live status separately. Call data live only when the requested runtime returns `OK` and `fresh`. Explain stale or unavailable data. |
+| Refresh | Source or image changes can require preparation and reconnection. | On the next observation request, offer a refresh if artifacts are stale. Preserve the working generation on failure. |
+
+The launcher writes snapshots with `--observation_dir`. The standalone reader uses `--observation-dir` for the same directory. If the running process has no configured snapshot source, explain the prerequisite and stop. Never start or restart a robot to satisfy observation. Current snapshot observation excludes simulation. Camera images remain a separate permission and configuration path.
+
+## 6. Rollout and acceptance criteria
+
+1. **Repository first.** Commit the links and move goal selection ahead of Docker in the onboarding skill. Test both clients from a clean clone with no global Joshua skills. Confirm a real first prompt works without Docker or an MCP connection.
+2. **Installer and website.** Test the exact command on a clean host before publishing it. Replace the website’s conflicting native-install guidance with a link to the supported development guide. Keep direct cloning available if the installer is withdrawn.
+3. **Optional MCP improvements.** Test registration and read-only attachment with fixtures. Ship independently of the first-use flow. Keep the existing standalone observation procedure available during rollout.
+
+| Release check | Expected result |
+|---|---|
+| Fresh checkout, both clients present, Docker absent | Zero installer selections, zero user-wide writes, both clients discover the three skills. |
+| Fresh release clone | `git rev-parse --is-shallow-repository` returns `true`, `HEAD` matches the pinned commit, and all project skill links resolve. |
+| Repeat run, dirty checkout or separate worktree | Branch, commit, local changes and registrations remain unchanged. |
+| Missing Git, interrupted download, wrong revision or occupied destination | A specific recovery message, no false success and no lost user files. |
+| New, renamed or removed skill | Both project directories match the canonical set after the Git update. |
+| MCP unavailable, stale, fresh or denied | Each condition is distinguishable. No implicit camera access, hardware launch or host modification. |
+
+For a first-user pilot, record time from copying the command to the first useful answer, completion without help, and failure stage. Measure the first live observation separately. Collect timings only with permission. Establish a baseline before setting time targets.
+
+## 7. Questions for reviewers
+
+- **Release ownership.** Who publishes and verifies the installer and pinned source revision? Should the website lead with the shell shortcut or a verified download?
+- **Platform scope.** Start with Ubuntu 22.04 and 24.04 on x86-64. Which macOS, WSL or Windows combinations can we test for skills-only use before claiming support?
+- **Registration scope.** Should MCP retain explicit user-level registration for compatibility, or use project scope where a client supports it? How should we handle an existing registration for a second checkout?
+
+## References
+
+The implementation baseline is [Joshua at 8ee6565d](https://github.com/Joshua-AI-Robotics/Joshua/tree/8ee6565d3ef0f486b08d0439440d996792daa81c). This document proposes changes for review. The linked operating guides remain authoritative for current behavior.
+
+- [Getting started](https://github.com/Joshua-AI-Robotics/Joshua/blob/develop/docs/GETTING_STARTED.md) and [hardware safety](https://github.com/Joshua-AI-Robotics/Joshua/blob/develop/AGENTS.md#hardware-safety--read-this-first)
+- [Onboarding workflow](https://github.com/Joshua-AI-Robotics/Joshua/blob/develop/docs/skills/joshua-onboarding/SKILL.md) and [repository skills](https://github.com/Joshua-AI-Robotics/Joshua/blob/develop/docs/skills/AGENTS.md)
+- [MCP setup and recovery](https://github.com/Joshua-AI-Robotics/Joshua/blob/develop/docs/MCP_SETUP.md), [registration implementation](https://github.com/Joshua-AI-Robotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/scripts/mcp_setup.py#L356-L412) and [snapshot contract](https://github.com/Joshua-AI-Robotics/Joshua/blob/develop/tools/mcp/AGENTS.md#optional-runtime-observations)
+- [Website entry point](https://github.com/Joshua-AI-Robotics/Joshua-AI-Robotics.github.io/blob/main/index.html#L63-L72) and [existing website setup guide](https://github.com/Joshua-AI-Robotics/Joshua-AI-Robotics.github.io/blob/main/docs/getting-started.html#L125-L142)
+- Client discovery rules for [Codex](https://developers.openai.com/codex/skills/) and [Claude Code](https://code.claude.com/docs/en/skills)
