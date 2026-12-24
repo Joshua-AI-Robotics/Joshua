@@ -429,8 +429,7 @@ TEST_F(JoshuaWireSessionTest, ReconnectDoesNotClearEstopOrRestoreConfiguration) 
   EXPECT_FALSE(transport->channel.enabled);
 }
 TEST_F(JoshuaWireSessionTest, ExhaustionStopsAndRequiresExplicitReconciliation) {
-  JoshuaWireSession small(
-      transport, [this] { return ++session_id; }, 3);
+  JoshuaWireSession small(transport, [this] { return ++session_id; }, 3);
   ASSERT_TRUE(small.Open().ok());
   ASSERT_TRUE(small.Exchange(Configure()).ok());
   EXPECT_EQ(small.Exchange(Profile(JW_ACTUATOR_ENABLE)).status().code(),

@@ -1,5 +1,7 @@
 #include "config/validation.h"
 
+#include <arpa/inet.h>
+
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -10,6 +12,7 @@
 
 #include "absl/strings/str_cat.h"
 #include "robot/board/factory/board_resolver.h"
+#include "robot/board/feetech_bus/feetech_protocol.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
 #include "robot/board/pin/peripheral_resource.h"
 #include "robot/board/pin/pin_resource.h"
@@ -460,14 +463,152 @@ absl::Status ValidateEthercatBoards(
   return absl::OkStatus();
 }
 
+absl::Status ValidateNamedActionPolicy(const ai::inference::NamedActionPolicy& policy,
+                                       bool simulation_only) {
+  using Policy = ai::inference::NamedActionPolicy;
+  if (policy.requirements().version() != 1)
+    return absl::InvalidArgumentError("ai.action_policy.named.requirements.version must be 1");
+  if (policy.questions().empty())
+    return absl::InvalidArgumentError("ai.action_policy.named.questions must contain a question");
+
+  std::map<std::string, Policy::Evidence::Kind> evidence;
+  for (const auto& input : policy.requirements().evidence()) {
+    if (input.name().empty() || !evidence.emplace(input.name(), input.kind()).second)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Missing or duplicate evidence name: ", input.name()));
+    if (!Policy::Evidence::Kind_IsValid(input.kind()) ||
+        input.kind() == Policy::Evidence::KIND_UNSPECIFIED)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Unsupported evidence kind for ", input.name()));
+  }
+
+  std::map<std::string, const Policy::Joint*> joints;
+  for (const auto& joint : policy.requirements().joints()) {
+    if (joint.name().empty() || !joints.emplace(joint.name(), &joint).second)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Missing or duplicate policy joint: ", joint.name()));
+    if (joint.mode() != Policy::Joint::ABSOLUTE_POSITION || joint.unit() != Policy::Joint::RADIANS)
+      return absl::InvalidArgumentError(
+          absl::StrCat("Expected absolute position in radians for ", joint.name()));
+    if (!joint.has_minimum() || !joint.has_maximum() || !std::isfinite(joint.minimum()) ||
+        !std::isfinite(joint.maximum()) || joint.minimum() >= joint.maximum())
+      return absl::InvalidArgumentError(
+          absl::StrCat("Invalid policy position limits for ", joint.name()));
+  }
+
+  std::set<std::string> questions;
+  for (const auto& question : policy.questions()) {
+    if (question.id().empty() || !questions.insert(question.id()).second ||
+        (!question.has_operator_goal() && question.prompt().empty()))
+      return absl::InvalidArgumentError(
+          absl::StrCat("Expected unique question ID and instructions for ", question.id()));
+    auto joint = joints.find(question.joint_name());
+    if (joint == joints.end())
+      return absl::InvalidArgumentError(
+          absl::StrCat("Unknown joint for policy question ", question.id()));
+    if (question.inputs().empty() || question.choices().empty())
+      return absl::InvalidArgumentError(
+          absl::StrCat("Missing inputs or choices for ", question.id()));
+    if (question.has_tracking()) {
+      const auto& tracking = question.tracking();
+      if (tracking.has_calibration()) {
+        const auto& cal = tracking.calibration();
+        if (cal.native_unit().empty() || cal.native_unit() == "rad" || !cal.has_zero() ||
+            !std::isfinite(cal.zero()) || !std::isfinite(cal.radians_per_unit()) ||
+            cal.radians_per_unit() == 0)
+          return absl::InvalidArgumentError("Invalid tracking encoder calibration");
+      }
+      if (tracking.has_horizontal_focal_length_widths() &&
+          (!std::isfinite(tracking.horizontal_focal_length_widths()) ||
+           tracking.horizontal_focal_length_widths() <= 0))
+        return absl::InvalidArgumentError("Tracking focal length must be finite and positive");
+      if (!tracking.max_sample_skew_ms())
+        return absl::InvalidArgumentError("Tracking requires positive sample skew");
+      if (!simulation_only && !tracking.has_max_displacement_rad())
+        return absl::InvalidArgumentError(
+            "Tracking requires max_displacement_rad outside hardware-free simulation");
+      if (!std::isfinite(tracking.max_displacement_rad()) || tracking.max_displacement_rad() < 0)
+        return absl::InvalidArgumentError("Tracking displacement must be finite and nonnegative");
+    }
+    std::set<std::string> inputs;
+    for (const auto& input : question.inputs()) {
+      if (!evidence.count(input) || !inputs.insert(input).second)
+        return absl::InvalidArgumentError(
+            absl::StrCat("Unknown or duplicate input for ", question.id(), ": ", input));
+    }
+    std::set<std::string> choices;
+    for (const auto& choice : question.choices()) {
+      if (choice.label().empty() || !choices.insert(choice.label()).second)
+        return absl::InvalidArgumentError(
+            absl::StrCat("Missing or duplicate choice for ", question.id()));
+      switch (choice.outcome_case()) {
+        case Policy::Choice::kNoCommand:
+          if (!Policy::NoCommand::GoalEffect_IsValid(choice.no_command().goal_effect()) ||
+              (!question.has_operator_goal() &&
+               choice.no_command().goal_effect() != Policy::NoCommand::KEEP_GOAL))
+            return absl::InvalidArgumentError("Invalid goal effect for no-motion choice");
+          break;
+        case Policy::Choice::kPosition:
+          if (std::isfinite(choice.position()) && choice.position() >= joint->second->minimum() &&
+              choice.position() <= joint->second->maximum())
+            break;
+          return absl::InvalidArgumentError(
+              absl::StrCat("Position outside policy limits for ", choice.label()));
+        case Policy::Choice::kPositionDelta:
+          if (std::isfinite(choice.position_delta())) break;
+          return absl::InvalidArgumentError(
+              absl::StrCat("Nonfinite position_delta for ", choice.label()));
+        default:
+          return absl::InvalidArgumentError(absl::StrCat("Missing outcome for ", choice.label()));
+      }
+    }
+    if (question.has_operator_goal()) {
+      if (!question.has_tracking() || inputs != std::set<std::string>{"frame", "goal"} ||
+          evidence.at("frame") != Policy::Evidence::RGB8 ||
+          evidence.at("goal") != Policy::Evidence::JSON)
+        return absl::InvalidArgumentError(
+            "An operator goal requires a frame, goal text and joint feedback");
+      bool has_hold = false, negative = false, positive = false;
+      for (const auto& choice : question.choices()) {
+        if (choice.has_no_command()) {
+          has_hold |= choice.no_command().goal_effect() == Policy::NoCommand::KEEP_GOAL;
+        } else if (choice.has_position_delta() && choice.position_delta() != 0) {
+          negative |= choice.position_delta() < 0;
+          positive |= choice.position_delta() > 0;
+        } else {
+          return absl::InvalidArgumentError(
+              "An operator goal may only select a bounded step or no motion");
+        }
+      }
+      if (!has_hold || !(negative || positive) || choices.size() > 255)
+        return absl::InvalidArgumentError(
+            "An operator goal requires a hold and a bounded step, with at most 255 choices");
+      if (question.operator_goal().directional_tracking() &&
+          (!negative || !positive || question.operator_goal().allow_measured_targets() ||
+           (!simulation_only && !question.tracking().has_horizontal_focal_length_widths())))
+        return absl::InvalidArgumentError(
+            "Directional tracking requires both directions, no named targets and calibrated "
+            "hardware camera geometry");
+    }
+  }
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 absl::Status ValidateConfig(const config::Config& config) {
+  ABSL_RETURN_IF_ERROR(ValidateRos2Network(config.general().ros2_network()));
   if (!config::General::Ros2LogMode_IsValid(config.general().ros2_log_mode()))
     return absl::InvalidArgumentError("Unknown general.ros2_log_mode");
   ABSL_RETURN_IF_ERROR(joshua::ValidateRobotClockConfig(config.general().robot_clock()));
+  const bool simulation_only =
+      config.general().operation_mode() == General::MODE_SIMULATION && !config.has_robot();
+  if (config.ai().action_policy().has_named())
+    ABSL_RETURN_IF_ERROR(
+        ValidateNamedActionPolicy(config.ai().action_policy().named(), simulation_only));
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
+  const robot::board::HostGpioBoardConfig* gpio_profile = nullptr;
   std::map<std::string, const robot::board::Board*> gpio_claims;
   for (const auto& board : robot.boards()) {
     ABSL_RETURN_IF_ERROR(robot::board::ResolveMcuBoardPins(board).status());
@@ -482,12 +623,31 @@ absl::Status ValidateConfig(const config::Config& config) {
         }
     }
     if (board.board_type() == robot::board::HOST_GPIO) {
+      ABSL_RETURN_IF_ERROR(
+          robot::board::ResolveBoardConfig(robot.boards(), "HOST_GPIO", board.name()).status());
       ABSL_ASSIGN_OR_RETURN(auto pins, robot::board::ResolveHostGpioPins(board));
+      const auto& gpio = board.host_gpio_config();
+      if (gpio_profile && (gpio_profile->profile_id() != gpio.profile_id() ||
+                           gpio_profile->profile_version() != gpio.profile_version()))
+        return absl::InvalidArgumentError(
+            "HOST_GPIO boards must share one host profile and version");
+      gpio_profile = &gpio;
       for (const auto& pin : pins)
         if (!gpio_claims.emplace(pin.identity(), &board).second)
           return absl::InvalidArgumentError("Multiple boards claim GPIO " + pin.identity());
     } else if (board.has_host_gpio_config()) {
       return absl::InvalidArgumentError("host_gpio_config requires HOST_GPIO");
+    }
+    if (board.board_type() == robot::board::FEETECH_BUS) {
+      for (const auto& channel : board.channels()) {
+        if (!robot::board::feetech::IsValidServoId(channel.servo_bus().servo_id()))
+          return absl::InvalidArgumentError(
+              absl::StrCat("Feetech board '",
+                           board.name(),
+                           "' channel ",
+                           channel.index(),
+                           " requires servo_bus.servo_id in [1, 253]"));
+      }
     }
     ABSL_RETURN_IF_ERROR(robot::board::ValidateWatchdogPolicy(board));
     if (board.has_joshua_wire_host_policy()) {
@@ -505,6 +665,28 @@ absl::Status ValidateConfig(const config::Config& config) {
           "Legacy am243_config is retired; endpoint fields belong in comm.ethercat_config");
   }
   for (const auto& action : robot.actions().single_actions()) {
+    const auto& actuator = action.actuator();
+    const auto& sts = actuator.sts3215_config();
+    if (sts.hold_position_on_enable()) {
+      ABSL_ASSIGN_OR_RETURN(
+          auto channel,
+          robot::board::ResolveChannelConfig(
+              robot.boards(), actuator.actuator_name(), actuator.board_name(), actuator.channel()));
+      if (action.action_type() != robot::action::ACTUATOR ||
+          actuator.motor_type() != robot::action::MOTOR_STS3215 ||
+          channel.board->board_type() != robot::board::FEETECH_BUS ||
+          channel.channel->drive() != robot::board::SERVO_BUS_UART ||
+          !channel.channel->has_servo_bus() ||
+          (sts.servo_id() && sts.servo_id() != channel.channel->servo_bus().servo_id()))
+        return absl::InvalidArgumentError(
+            "Position hold requires a matching Feetech STS3215 channel");
+      if (!(0 <= actuator.operational_lower_limit() &&
+            actuator.operational_lower_limit() < actuator.operational_upper_limit() &&
+            actuator.operational_upper_limit() <= 4095) ||
+          !sts.move_speed() || sts.move_speed() > 32767)
+        return absl::InvalidArgumentError(
+            "STS3215 position hold requires single-turn limits and positive speed");
+    }
     if (action.node().node_type() == ros2::node::BOARD_PUBSUB &&
         (!action.has_actuator() || action.action_type() != robot::action::ACTUATOR ||
          (action.actuator().motor_type() != robot::action::MOTOR_STS3215 &&
@@ -527,4 +709,43 @@ absl::Status ValidateConfig(const config::Config& config) {
   ABSL_RETURN_IF_ERROR(ValidateBusOwnership(connections));
   return absl::OkStatus();
 }
+
+absl::Status ValidateRos2Network(const Ros2NetworkConfig& config) {
+  using Network = Ros2NetworkConfig;
+  const auto Invalid = [](const std::string& message) {
+    return absl::InvalidArgumentError("general.ros2_network: " + message);
+  };
+  if (!Network::Discovery_IsValid(config.discovery())) return Invalid("unknown discovery mode");
+  // Conservative Linux ROS domain range. Static discovery also checks that
+  // its participant range stays below the default ephemeral UDP ports.
+  if (config.has_domain_id() && config.domain_id() > 101) {
+    return Invalid("domain_id must be in [0, 101]");
+  }
+  if (config.discovery() != Network::STATIC_PEERS) {
+    if (!config.peers().empty() || config.has_participant_scan_count()) {
+      return Invalid("peers and participant_scan_count require STATIC_PEERS");
+    }
+    return absl::OkStatus();
+  }
+  if (config.peers().empty()) return Invalid("STATIC_PEERS requires at least one peer");
+  if (ParticipantScanCount(config) == 0 || ParticipantScanCount(config) > 120) {
+    return Invalid("participant_scan_count must be in [1, 120]");
+  }
+  if (config.has_domain_id() &&
+      7411 + 250 * config.domain_id() + 2 * (ParticipantScanCount(config) - 1) >= 32768) {
+    return Invalid("domain_id and participant_scan_count overlap Linux ephemeral UDP ports");
+  }
+  for (const auto& peer : config.peers()) {
+    in_addr address{};
+    if (inet_pton(AF_INET, peer.c_str(), &address) != 1 || peer.find('\0') != std::string::npos) {
+      return Invalid("peer must be a unicast IPv4 address: " + peer);
+    }
+    const auto ip = ntohl(address.s_addr);
+    if ((ip >> 24) == 0 || (ip >> 24) >= 224) {
+      return Invalid("peer must be a unicast IPv4 address: " + peer);
+    }
+  }
+  return absl::OkStatus();
+}
+
 }  // namespace config

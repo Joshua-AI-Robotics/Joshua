@@ -64,6 +64,22 @@ TEST(PinResourceTest, AliasAndPositionResolveToSameClaim) {
   c.mutable_host_gpio_config()->mutable_pins(1)->set_name("alias");
   EXPECT_FALSE(ResolveHostGpioPins(c).ok());
 }
+TEST(PinResourceTest, OnlyPiAcceptsExplicitBias) {
+  auto pi = FindPinProfile("raspberrypi/pi5", 1);
+  auto orin = FindPinProfile("nvidia/orin-nano-p3768", 1);
+  ASSERT_TRUE(pi.ok());
+  ASSERT_TRUE(orin.ok());
+  auto input = Output(11);
+  input.set_direction(DIGITAL_INPUT);
+  input.clear_initial_value();
+  input.clear_shutdown_value();
+  for (auto bias :
+       {DIGITAL_BIAS_AS_IS, DIGITAL_BIAS_DISABLED, DIGITAL_BIAS_PULL_UP, DIGITAL_BIAS_PULL_DOWN}) {
+    input.set_bias(bias);
+    EXPECT_TRUE(ResolvePin(**pi, input).ok());
+    EXPECT_EQ(ResolvePin(**orin, input).ok(), bias == DIGITAL_BIAS_AS_IS);
+  }
+}
 TEST(PinResourceTest, OrinIsDistinctFromPiAndOriginalNano) {
   auto profile = FindPinProfile("nvidia/orin-nano-p3768", 1);
   ASSERT_TRUE(profile.ok());

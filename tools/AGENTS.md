@@ -29,6 +29,11 @@ launcher and ROS 2 nodes never invoke these.
 
 ## Contents
 
+- [`teleop/xbox_controller/`](teleop/xbox_controller/README.md) — standalone
+  Xbox input library and ROS publisher. Controller input tools live here;
+  top-level `utils/` is reserved for shared Joshua software and system utilities.
+  The launcher and production nodes do not depend on this package.
+
 - [hardware_catalog.py](hardware_catalog.py) — shared hardware record validation,
   one device file, embedded validation history, integrity checks and bounded queries. The [catalog contract](../docs/hardware_catalog/AGENTS.md) owns its
   templates and contribution workflow; MCP is a consumer of this tool.
@@ -47,18 +52,6 @@ launcher and ROS 2 nodes never invoke these.
   runtime snapshots, plus an opt-in configured camera image tool using native
   ROS subscriptions. The adapter never controls runtime or certifies hardware
   readiness; validation-only startup remains available.
-
-- `lock_model.sh` — regenerate the per-model `requirements.lock` for one
-  inference model. Model venvs install the repo-root `requirements.lock` plus
-  the model's own, so this file should list **only** packages not already at
-  the root.
-
-  ```bash
-  tools/lock_model.sh smolvla
-  ```
-
-  Background on the per-model dependency scheme is in
-  [ai/AGENTS.md](../ai/AGENTS.md).
 
 - `pybricks/` — host-side Pybricks/SPIKE bring-up tooling: `pybricks_driver.py`,
   its BLE transport, and a `pybricks_ble_smoke` binary that drives one motor.
@@ -94,3 +87,4 @@ launcher and ROS 2 nodes never invoke these.
 ## Directory navigation
 
 - [mcp/](mcp/AGENTS.md)
+- [Xbox controller development contract](teleop/xbox_controller/AGENTS.md)
