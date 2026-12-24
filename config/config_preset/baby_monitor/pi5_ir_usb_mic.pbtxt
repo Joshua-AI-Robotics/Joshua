@@ -1,0 +1,84 @@
+general { operation_mode: MODE_TEST name: "experimental_babymonitor" }
+robot {
+  perceptions {
+    single_perceptions {
+      sensor_name: "ircam"
+      sensor_type: IMAGE
+      node {
+        id: 1 node_type: CAMERA_PUBLISHER
+        qos_setting { reliability_policy: QOS_RELIABILITY_POLICY_BEST_EFFORT depth: 1 }
+        publishers { topic: "/camera/image" ros2_data_type: IMAGE publish_rate_hz: 15 }
+      }
+      opencv_config { device_path: "/dev/v4l/by-id/REPLACE_WITH_IR_CAMERA-video-index0" width: 640 height: 480 fps: 15 fourcc: "MJPG" }
+    }
+    single_perceptions {
+      sensor_name: "microphone"
+      sensor_type: AUDIO
+      node {
+        id: 2 node_type: AUDIO_PUBLISHER
+        qos_setting { reliability_policy: QOS_RELIABILITY_POLICY_BEST_EFFORT depth: 100 }
+        publishers { topic: "/audio/pcm" ros2_data_type: UINT8_MULTI_ARRAY }
+      }
+      alsa_audio_config { device: "plughw:CARD=Device,DEV=0" sample_rate_hz: 16000 channels: 1 frames_per_chunk: 320 }
+    }
+  }
+}
+ai {
+  models {
+    single_models {
+      model_type: YAMNET
+      node {
+        id: 3 node_type: YAMNET_NODE
+        subscriptions { topic: "/audio/pcm" ros2_data_type: UINT8_MULTI_ARRAY }
+        publishers { topic: "/audio/events" ros2_data_type: STRING }
+      }
+      yamnet_config { cry_threshold: 0.5 persistence_windows: 2 num_threads: 2 }
+    }
+    single_models {
+      model_type: VIDEO_DETECTION
+      node {
+        id: 4 node_type: VIDEO_INFERENCE_NODE
+        subscriptions { topic: "/camera/image" ros2_data_type: IMAGE }
+        publishers { topic: "/video/events" ros2_data_type: STRING }
+      }
+      video_detection_config {
+        score_threshold: 0.5 inference_rate_hz: 2 num_threads: 2 motion_fraction_threshold: 0.03
+      }
+    }
+  }
+}
+
+utilities {
+  media_streams {
+    node {
+      id: 5 node_type: MEDIA_STREAM_NODE
+      subscriptions { topic: "/camera/image" ros2_data_type: IMAGE }
+      subscriptions { topic: "/audio/pcm" ros2_data_type: UINT8_MULTI_ARRAY }
+      publishers { topic: "/media/events" ros2_data_type: STRING }
+    }
+    width: 640 height: 480 fps: 15 bitrate_kbps: 1500
+    stream_name: "baby"
+    # Empty listen_address discovers this Pi's Tailscale IPv4 address.
+    http_port: 8889 ice_port: 8189 rtsp_port: 8554
+    # Continuous A/V clips; keep 20% of the filesystem available to the system.
+    recording_directory: "~/joshua-recordings"
+    recording_camera_name: "ircam"
+    recording_timezone: "America/Los_Angeles"
+    recording_segment_sec: 120
+    recording_reserve_percent: 20
+  }
+
+  notifications {
+    node {
+      id: 6 node_type: NOTIFICATION_NODE
+      subscriptions { topic: "/audio/events" ros2_data_type: STRING }
+      subscriptions { topic: "/video/events" ros2_data_type: STRING }
+      subscriptions { topic: "/media/events" ros2_data_type: STRING }
+      publishers { topic: "/notification/events" ros2_data_type: STRING }
+    }
+    home_assistant_url: "http://127.0.0.1:8123"
+    webhook_file_env: "JOSHUA_HA_WEBHOOK_FILE"
+    request_timeout_sec: 3 max_event_age_sec: 30 cooldown_sec: 60
+    movement_persistence_sec: 2 input_timeout_sec: 15
+  }
+}

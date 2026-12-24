@@ -12,6 +12,23 @@ whole-frame motion fraction. It is not trained to assess infant safety. YAMNet
 reports cry scores with configurable consecutive-window persistence; scores are
 not calibrated probabilities. Room-specific detection accuracy is unmeasured.
 
+## IR camera with a separate USB lavalier
+
+Use [pi5_ir_usb_mic.pbtxt](../config/config_preset/baby_monitor/pi5_ir_usb_mic.pbtxt)
+for an Arducam with a NowTH USB microphone. Keep the original webcam preset
+for a combined webcam and microphone.
+
+1. Connect both devices. Run `ls -l /dev/v4l/by-id/` and `arecord -l`.
+2. In a copy of the preset, replace the entire `device_path` with the IR
+   camera's video-index0 symlink. Check that `CARD=Device,DEV=0` selects
+   the USB PnP Sound Device. An entry named `Camera` may be the Arducam.
+   Keep `plughw` for conversion to 16 kHz mono.
+3. Back up the active runtime config before switching. The media node waits
+   for both inputs. Restore the video-only config if the mic is disconnected.
+4. Verify a new two-minute `ircam` clip under `~/joshua-recordings` contains
+   both audio and video. Confirm YAMNet publishes on `/audio/events` and
+   verify the live feed in Home Assistant.
+
 ## Build and compatibility
 
 Target: Ubuntu 24.04 ARM64, ROS 2 Jazzy, Python 3.12. Use Docker for builds:
