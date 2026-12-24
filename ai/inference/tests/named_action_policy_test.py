@@ -91,6 +91,17 @@ class NamedActionPolicyTest(unittest.TestCase):
             lambda q, req: ChoiceAnswer(req.id, q.id, label),
         )
 
+    def test_measured_position_must_be_inside_the_action_range(self):
+        request = replace(self.request, action_range_rad=(0.4, 0.6))
+        for value in (0.39, 0.4, 0.6, 0.61):
+            with self.subTest(value=value):
+                measured = replace(self.measured, value=value)
+                bound = bind_question(self.policy, replace(request, measured=measured))
+                if 0.4 <= value <= 0.6:
+                    self.assertEqual(bound.id, request.question_id)
+                else:
+                    self.assertEqual(bound, NoCommand.INVALID_MEASURED_POSITION)
+
     def test_measured_targets_require_opt_in_and_cannot_override_policy(self):
         policy = copy.deepcopy(self.policy)
         question = next(q for q in policy.questions if q.id == self.request.question_id)

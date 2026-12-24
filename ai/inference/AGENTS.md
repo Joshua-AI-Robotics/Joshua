@@ -201,6 +201,9 @@ joint position. The preset declares bounded increments and no-motion choices
 and can describe the physical effect of each. Frame evidence can carry a text
 description derived from the same pixels.
 A no-motion choice can retain the goal, complete it, or ask for clarification.
+The policy checks the sampled joint position against the intersection of
+the joint and request limits before binding fixed or directional choices.
+Only an accepted sample can establish the goal's initial position.
 The policy offers the steps within the current range. The session checks
 freshness and any configured displacement limit when the answer arrives.
 When `operator_goal.allow_measured_targets` is enabled, the observation

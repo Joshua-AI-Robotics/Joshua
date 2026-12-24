@@ -120,6 +120,60 @@ class LivePanTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
 
+    async def test_goal_origin_uses_first_in_range_reading(self):
+        for capability in ("center_subject", "set_goal"):
+            with self.subTest(capability=capability):
+                tracker = LivePanTracking(self.config, self.trace)
+                tracker.set_goal("Track the mug", capability=capability)
+                clock = ReplayClock()
+                clock.advance(self.trace["start_ns"])
+                tracker.now = lambda: clock.now
+                position, frame = [
+                    json_format.ParseDict(event["packet"], PerceptionPacket())
+                    for event in self.trace["events"][:2]
+                ]
+                position.sample_metadata.native_unit = "sts3215_tick"
+                origins = []
+
+                async def answer(request):
+                    body = json.loads(request.content)
+                    data = body["input"][0]["content"][0]["data"]
+                    origins.append(data["initial_position_rad"])
+                    refusal = dict(name=body["questions"][0]["name"], type="refusal")
+                    return httpx2.Response(
+                        200,
+                        json={"model": tracker.settings.model, "answers": [refusal]},
+                    )
+
+                async with AsyncOpenAI(
+                    api_key="fixture",
+                    http_client=httpx2.AsyncClient(
+                        transport=httpx2.MockTransport(answer)
+                    ),
+                ) as api, tracker.open_policy(
+                    api, schedule_at=clock.schedule
+                ) as session:
+                    for seq, tick in enumerate((3270, 3260), 1):
+                        clock.advance(clock.now + tracker.sample_period_ns)
+                        for packet in (position, frame):
+                            packet.sample_metadata.sequence = seq
+                            packet.sample_metadata.host_receipt_steady_ns = clock.now
+                        position.position.position = tick
+                        tracker.position(position)
+                        tracker.changed.clear()
+                        self.assertTrue(
+                            tracker.sample_frame(session, tracker.generation, frame)
+                        )
+                        await asyncio.wait_for(tracker.changed.wait(), 2)
+                self.assertEqual(
+                    tracker.rows[1]["outcome"], "invalid_measured_position"
+                )
+                cal = tracker.question.tracking.calibration
+                self.assertEqual(len(origins), 1)
+                self.assertAlmostEqual(
+                    origins[0], (3260 - cal.zero) * cal.radians_per_unit
+                )
+
     async def test_idle_release_and_motion_deadlines_are_bounded(self):
         for case in ("idle", "stalled", "hold", "gap", "stale"):
             with self.subTest(case=case):
