@@ -135,9 +135,21 @@ TEST(ValidationTest, FeetechServoIdsMustFitAnIndividualWireAddress) {
   }
 }
 
+TEST(ValidationTest, ValidatesNamedReplayOnlyWhenConfigured) {
+  Config config;
+  auto* policy = config.mutable_ai()->mutable_action_policy();
+  ASSERT_TRUE(ValidateConfig(config).ok());
+  auto* named = policy->mutable_named();
+  EXPECT_EQ(ValidateConfig(config).message(),
+            "ai.action_policy.named.requirements.version must be 1");
+  named->mutable_requirements()->set_version(1);
+  EXPECT_EQ(ValidateConfig(config).message(),
+            "ai.action_policy.named.questions must contain a question");
+}
+
 TEST(ValidationTest, ValidatesNamedActionPolicyBindingsAndLimits) {
   Config config;
-  auto* policy = config.mutable_ai()->mutable_named_action_policy();
+  auto* policy = config.mutable_ai()->mutable_action_policy()->mutable_named();
   ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
       R"pb(
         requirements {
@@ -163,7 +175,7 @@ TEST(ValidationTest, ValidatesNamedActionPolicyBindingsAndLimits) {
   using Policy = ai::inference::NamedActionPolicy;
   auto invalid = [&](const auto& change) {
     Config candidate = config;
-    change(*candidate.mutable_ai()->mutable_named_action_policy());
+    change(*candidate.mutable_ai()->mutable_action_policy()->mutable_named());
     EXPECT_EQ(ValidateConfig(candidate).code(), absl::StatusCode::kInvalidArgument);
   };
   invalid([](Policy& p) { p.mutable_requirements()->set_version(2); });
@@ -208,7 +220,7 @@ TEST(ValidationTest, ValidatesNamedActionPolicyBindingsAndLimits) {
 
 TEST(ValidationTest, ValidatesOperatorGoalActions) {
   Config config;
-  auto* policy = config.mutable_ai()->mutable_named_action_policy();
+  auto* policy = config.mutable_ai()->mutable_action_policy()->mutable_named();
   ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(
       R"pb(
         requirements {
@@ -244,7 +256,7 @@ TEST(ValidationTest, ValidatesOperatorGoalActions) {
   ASSERT_TRUE(ValidateConfig(config).ok());
   auto invalid = [&](auto change) {
     Config candidate = config;
-    change(*candidate.mutable_ai()->mutable_named_action_policy());
+    change(*candidate.mutable_ai()->mutable_action_policy()->mutable_named());
     EXPECT_FALSE(ValidateConfig(candidate).ok());
   };
   invalid([](auto& p) { p.mutable_questions(0)->clear_tracking(); });

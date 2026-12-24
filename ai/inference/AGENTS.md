@@ -88,8 +88,9 @@ bazel test //ai/inference:runtime_test //ai/inference:host_startup_test
 
 ## Named action replay
 
-Replay reads [`ai.named_action_policy`](proto/named_action_policy.proto) and
-checks how each answer maps to a joint command or a no-command outcome. The
+Replay reads [`ai.action_policy.named`](../../config/proto/ai.proto). Its
+[`NamedActionPolicy`](proto/named_action_policy.proto) maps each answer to a
+joint command or a no-command outcome. The
 [rotary-gripper test fixture](testdata/rotary_gripper.pbtxt) supplies the mapping.
 The test collects commands in memory.
 

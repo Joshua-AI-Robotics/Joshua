@@ -57,7 +57,7 @@ class NamedActionPolicyTest(unittest.TestCase):
         )
         cls.policy = text_format.Parse(
             fixture.read_text(), Config()
-        ).ai.named_action_policy
+        ).ai.action_policy.named
 
     def setUp(self):
         self.measured = MeasuredPosition(
