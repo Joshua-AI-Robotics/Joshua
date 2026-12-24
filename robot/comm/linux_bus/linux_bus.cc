@@ -238,12 +238,15 @@ absl::StatusOr<std::shared_ptr<I2cTransport>> OpenI2c(const I2cConfig& c,
     return owner->Fail("Inspect I2C capabilities");
   if (!(capabilities & I2C_FUNC_I2C))
     return absl::UnimplementedError("Adapter does not support combined I2C transactions");
+  // Reject a busy address before changing adapter-wide state. Other targets
+  // sharing this owner remain usable after a rejected address.
+  if (owner->system->Ioctl(owner->fd, I2C_SLAVE, reinterpret_cast<void*>(uintptr_t(c.address()))) <
+      0)
+    return Error("Select I2C target");
   if (owner->system->Ioctl(owner->fd,
                            I2C_TIMEOUT,
-                           reinterpret_cast<void*>(uintptr_t((c.timeout_ms() + 9) / 10))) < 0 ||
-      owner->system->Ioctl(owner->fd, I2C_SLAVE, reinterpret_cast<void*>(uintptr_t(c.address()))) <
-          0)
-    return owner->Fail("Configure I2C target/timeout");
+                           reinterpret_cast<void*>(uintptr_t((c.timeout_ms() + 9) / 10))) < 0)
+    return owner->Fail("Configure I2C adapter timeout");
   return std::shared_ptr<I2cTransport>(new I2c(std::move(owner), c.address()));
 }
 void ShutdownAll() {

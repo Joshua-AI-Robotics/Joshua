@@ -41,6 +41,24 @@ TEST(McuPinResourceTest, ResolvesPhysicalAliasesAndNativeZeroWithoutChangingInpu
     EXPECT_EQ(resolved->SerializeAsString(), again->SerializeAsString());
   }
 }
+TEST(McuPinResourceTest, ProfileRequiresExplicitNumericPinsIncludingZero) {
+  auto b = Config(TEENSY41);
+  auto* c = b.mutable_channels(0);
+  c->clear_step_dir_wiring();
+  auto* pins = c->mutable_step_dir();
+  pins->set_step_pin(2);
+  pins->set_dir_pin(3);
+  EXPECT_FALSE(ResolveMcuBoardPins(b).ok());
+  pins->set_enable_pin(0);
+  ASSERT_TRUE(ResolveMcuBoardPins(b).ok());
+  pins->set_enable_pin(4);
+  pins->clear_step_pin();
+  EXPECT_FALSE(ResolveMcuBoardPins(b).ok());
+  pins->set_step_pin(2);
+  pins->clear_dir_pin();
+  EXPECT_FALSE(ResolveMcuBoardPins(b).ok());
+}
+
 TEST(McuPinResourceTest, LegacyPinsRemainCompatibleWithoutProfiles) {
   auto b = Config(TEENSY41);
   b.clear_pin_profile();
@@ -67,12 +85,22 @@ TEST(McuPinResourceTest, RejectsWrongBoardPowerReservedAndInputOnlyPins) {
   EXPECT_FALSE(ResolveMcuBoardPins(b).ok());
   for (auto id : {0u, 1u, 3u, 6u, 12u, 34u, 36u}) {
     b = Config(ESP32);
-    b.mutable_channels(0)->mutable_step_dir_wiring()->mutable_step()->set_firmware_pin(id);
+    auto* step = b.mutable_channels(0)->mutable_step_dir_wiring()->mutable_step();
+    step->Clear();
+    step->set_firmware_pin(id);
     EXPECT_FALSE(ResolveMcuBoardPins(b).ok()) << id;
   }
   b = Config(ESP32);
-  b.mutable_channels(0)->mutable_step_dir_wiring()->mutable_step()->set_header_pin(1);
-  EXPECT_FALSE(ResolveMcuBoardPins(b).ok());  // Ambiguous header.
+  auto* step = b.mutable_channels(0)->mutable_step_dir_wiring()->mutable_step();
+  step->set_header_pin(1);
+  EXPECT_FALSE(ResolveMcuBoardPins(b).ok());  // J2.1 supplies power.
+  step->set_header_pin(9);
+  step->clear_connector();
+  EXPECT_FALSE(ResolveMcuBoardPins(b).ok());
+  for (auto connector : {"J2", "J3"}) {
+    step->set_connector(connector);
+    EXPECT_TRUE(ResolveMcuBoardPins(b).ok()) << connector;
+  }
 }
 TEST(McuPinResourceTest, CatalogIncludesCompleteOuterConnectorsAndInputOnlyFacts) {
   auto teensy = FindPinProfile("pjrc/teensy41", 1);
@@ -80,6 +108,8 @@ TEST(McuPinResourceTest, CatalogIncludesCompleteOuterConnectorsAndInputOnlyFacts
   ASSERT_TRUE(teensy.ok());
   ASSERT_TRUE(esp.ok());
   EXPECT_EQ((*teensy)->pins.size(), 48);
+  for (auto position : {20, 21})
+    EXPECT_TRUE((*teensy)->RequirePin(position, PinFunction::kSpi, "RIGHT").ok());
   EXPECT_EQ((*esp)->pins.size(), 38);
   for (auto header : {"LEFT", "RIGHT"})
     for (uint32_t n = 1; n <= 24; ++n) EXPECT_TRUE((*teensy)->FindPin(n, header).ok());

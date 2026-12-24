@@ -42,6 +42,9 @@ absl::StatusOr<McuWiring> ResolveMcuWiring(const Board& input) {
       }
       channel.clear_step_dir_wiring();
     } else {
+      if (!setup->has_step_pin() || !setup->has_dir_pin() || !setup->has_enable_pin())
+        return absl::InvalidArgumentError(
+            "Profiled STEP_DIR requires explicit step_pin, dir_pin and enable_pin");
       ids[0] = setup->step_pin();
       ids[1] = setup->dir_pin();
       ids[2] = setup->enable_pin();

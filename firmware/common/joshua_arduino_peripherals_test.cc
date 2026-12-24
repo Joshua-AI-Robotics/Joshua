@@ -19,10 +19,21 @@ unsigned long clock_us = 0;
 namespace {
 unsigned duties[256]{}, ledc_pins[8]{}, frequencies[256]{};
 }
-void pinMode(uint8_t, uint8_t) {}
-void digitalWrite(uint8_t p, uint8_t v) {
-  pin_values[p] = v;
+namespace {
+uint8_t modes[256]{}, latches[256]{}, initial_levels[256]{};
+}
+void pinMode(uint8_t p, uint8_t mode) {
+  modes[p] = mode;
+  if (mode == OUTPUT) initial_levels[p] = pin_values[p] = latches[p];
+}
+void digitalWriteFast(uint8_t p, uint8_t v) {
+  latches[p] = v;
+  if (modes[p] == OUTPUT) pin_values[p] = v;
   ++pin_writes;
+}
+void digitalWrite(uint8_t p, uint8_t v) {
+  if (EXPECTED_NATIVE_BOARD == 1 && modes[p] != OUTPUT) return;
+  digitalWriteFast(p, v);
 }
 int digitalRead(uint8_t p) {
   return pin_values[p];
@@ -58,6 +69,9 @@ class ArduinoPeripheralTest : public ::testing::Test {
   uint32_t message = 0;
   std::array<uint8_t, 96> out{};
   void SetUp() override {
+    std::fill(std::begin(modes), std::end(modes), INPUT);
+    std::fill(std::begin(latches), std::end(latches), LOW);
+    std::fill(std::begin(initial_levels), std::end(initial_levels), 255);
     std::fill(std::begin(duties), std::end(duties), 0);
     Wire = TwoWire();
     Wire1 = TwoWire();
@@ -109,6 +123,8 @@ TEST_F(ArduinoPeripheralTest, SpiModeTranslationAndI2cRepeatedStartUseNativeApis
   const uint8_t clk = teensy ? 13 : 18, mosi = teensy ? 11 : 23, miso = teensy ? 12 : 19,
                 cs = teensy ? 10 : 13;
   Configure(0, {JW_PERIPHERAL_SPI, 0, {clk, mosi, miso, cs}, 1000000, 3, 0, 0});
+  EXPECT_EQ(initial_levels[cs], HIGH);
+  EXPECT_EQ(pin_values[cs], HIGH);
   const auto spi = Call(0, JW_PERIPHERAL_TRANSFER, {JW_PERIPHERAL_SPI, 2, 2, 1, 2});
   ASSERT_EQ(spi.status, JW_STATUS_OK);
   EXPECT_EQ(Bytes(spi.data, spi.data + spi.data_len), (Bytes{2, 0x81, 0x82}));
@@ -131,6 +147,13 @@ TEST_F(ArduinoPeripheralTest, SpiModeTranslationAndI2cRepeatedStartUseNativeApis
             JW_STATUS_OUTCOME_UNKNOWN);
   EXPECT_TRUE(StepDirDeviceRuntime()->estopped);
 }
+TEST_F(ArduinoPeripheralTest, DigitalOutputStartsLowEvenWithHighLatch) {
+  const uint8_t pin = teensy ? 5 : 32;
+  latches[pin] = HIGH;
+  Configure(0, {JW_PERIPHERAL_DIGITAL, 0, {pin, 255, 255, 255}, 0, 0, 0, 1});
+  EXPECT_EQ(initial_levels[pin], LOW);
+  EXPECT_EQ(pin_values[pin], LOW);
+}
 TEST_F(ArduinoPeripheralTest, UartPollsWithoutWaitingAndDigitalUsesLogicalPolarity) {
   const uint8_t tx = teensy ? 1 : 17, rx = teensy ? 0 : 16, pin = teensy ? 5 : 32;
   Configure(0, {JW_PERIPHERAL_UART, 1, {tx, rx, 255, 255}, 115200, 0, 0, 0});
@@ -145,6 +168,7 @@ TEST_F(ArduinoPeripheralTest, UartPollsWithoutWaitingAndDigitalUsesLogicalPolari
   EXPECT_EQ(read.data_len, 1u);
   EXPECT_EQ(read.data[0], 0);
   Configure(1, {JW_PERIPHERAL_DIGITAL, 0, {pin, 255, 255, 255}, 0, 0, 0, 3});
+  EXPECT_EQ(initial_levels[pin], HIGH);
   EXPECT_EQ(pin_values[pin], 1);
   ASSERT_EQ(Call(1, JW_PERIPHERAL_WRITE, {1}).status, JW_STATUS_OK);
   EXPECT_EQ(pin_values[pin], 0);

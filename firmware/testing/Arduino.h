@@ -26,6 +26,7 @@ extern int pin_writes;
 extern unsigned long clock_us;
 void pinMode(uint8_t, uint8_t);
 void digitalWrite(uint8_t, uint8_t);
+void digitalWriteFast(uint8_t, uint8_t);
 unsigned long micros();
 unsigned long millis();
 constexpr int CORE_NUM_DIGITAL = 55;

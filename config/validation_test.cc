@@ -1129,6 +1129,37 @@ Config HostMotorConfig() {
   return config;
 }
 
+TEST(ConfigGpioValidationTest, HostChannelsRequireOneProcessPerBoard) {
+  auto config = HostMotorConfig();
+  auto* board = config.mutable_robot()->mutable_boards(0);
+  auto second = board->channels(0);
+  second.set_index(1);
+  auto* wiring = second.mutable_step_dir_wiring();
+  wiring->mutable_step()->set_header_pin(16);
+  wiring->mutable_direction()->set_header_pin(18);
+  wiring->mutable_enable()->set_header_pin(22);
+  *board->add_channels() = second;
+  auto* actions = config.mutable_robot()->mutable_actions();
+  for (int index : {0, 1}) {
+    auto* action = actions->add_single_actions();
+    action->set_action_type(robot::action::ACTUATOR);
+    action->mutable_node()->set_id(1);
+    action->mutable_node()->set_node_type(ros2::node::ACTUATOR_SUBSCRIBER);
+    auto* motor = action->mutable_actuator();
+    motor->set_actuator_name(index ? "second" : "first");
+    motor->set_board_name(board->name());
+    motor->set_channel(index);
+    motor->set_motor_type(robot::action::MOTOR_STEPPER_NEMA17);
+  }
+  ASSERT_TRUE(ValidateConfig(config).ok()) << ValidateConfig(config);
+  actions->mutable_single_actions(1)->mutable_node()->set_id(2);
+  const auto status = ValidateConfig(config);
+  EXPECT_EQ(status.code(), absl::StatusCode::kInvalidArgument);
+  EXPECT_NE(
+      status.message().find("HOST_GPIO board 'host_stepper' is assigned to multiple node_ids"),
+      std::string::npos);
+}
+
 TEST(ConfigGpioValidationTest, ValidatesExplicitHostMotorTimingWithoutHardware) {
   const auto valid = HostMotorConfig();
   ASSERT_TRUE(ValidateConfig(valid).ok());

@@ -52,21 +52,31 @@ class Pwm final : public PwmOutput {
   }
   absl::Status Close() override {
     std::lock_guard lock(mutex_);
-    if (closed_) return status_;
+    if (closed_ && !release_pending_) return status_;
     closed_ = true;
+    // RELEASE can be busy during motion. DISABLE remains legal and must
+    // complete before a closed handle can leave a deferred release behind.
+    if (!release_pending_) {
+      status_ = e_.Call(JW_PERIPHERAL_DISABLE).status();
+      if (!status_.ok()) return status_;
+    }
     status_ = e_.Call(JW_PERIPHERAL_RELEASE).status();
+    release_pending_ = absl::IsResourceExhausted(status_);
     return status_;
   }
 
  private:
   absl::Status Call(uint8_t op, const std::vector<uint8_t>& d = {}) {
     std::lock_guard lock(mutex_);
+    // Group teardown disables outputs before retrying deferred releases.
+    if (release_pending_ && op == JW_PERIPHERAL_DISABLE) return absl::OkStatus();
     if (closed_) return absl::FailedPreconditionError("PWM closed");
     return e_.Call(op, d).status();
   }
   Endpoint e_;
   std::mutex mutex_;
   bool closed_ = false;
+  bool release_pending_ = false;
   absl::Status status_;
 };
 class Spi final : public robot::comm::SpiTransport {

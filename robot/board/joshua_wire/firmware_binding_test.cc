@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include "config/config_utils.h"
 #include "firmware/common/joshua_peripheral_device.h"
 #include "firmware/common/joshua_stepdir_device.h"
 #include "firmware/common/joshua_wire_stream.h"
@@ -143,6 +144,24 @@ TEST_P(FirmwareBindingTest, FactoryDiscoversCurrentFirmwareAndDrivesConfiguredBa
     EXPECT_EQ(pins[4], 1);  // Active-low enable deasserted synchronously.
     EXPECT_EQ(pins[2], 0);
   }
+}
+
+TEST_P(FirmwareBindingTest, CheckedInTeensyPresetStartsDisabled) {
+  if (GetParam() != TEENSY41) GTEST_SKIP();
+  auto preset =
+      ::config::config_util::LoadConfig("config/config_preset/example/teensy_pin_source.pbtxt");
+  ASSERT_TRUE(preset.ok()) << preset.status();
+  ASSERT_EQ(preset->robot().boards_size(), 1);
+  auto board_config = preset->robot().boards(0);
+  board_config.mutable_comm()->mutable_serial_config()->set_port(
+      config.comm().serial_config().port());
+  auto board = BoardFactory::GetOrCreate(board_config);
+  ASSERT_TRUE(board.ok()) << board.status();
+  std::lock_guard lock(firmware_mutex);
+  EXPECT_EQ(g_channels[0].step_dir.config.step_pin, 2);
+  EXPECT_EQ(g_channels[0].step_dir.config.dir_pin, 3);
+  EXPECT_EQ(g_channels[0].step_dir.config.enable_pin, 4);
+  EXPECT_FALSE(g_channels[0].enabled);
 }
 
 TEST_P(FirmwareBindingTest, ProfileWiringUsesExistingFirmwarePayloadAndSharedCache) {
@@ -328,8 +347,21 @@ TEST_P(FirmwareBindingTest, PeripheralCapabilitiesShareSessionReplayAndTerminalL
   ASSERT_TRUE(channel.ok());
   ASSERT_TRUE((*channel)->Enable().ok());
   EXPECT_EQ((*spi)->Transfer({1}).status().code(), absl::StatusCode::kResourceExhausted);
-  EXPECT_TRUE((*pwm)->Disable().ok());
+  EXPECT_EQ((*pwm)->Close().code(), absl::StatusCode::kResourceExhausted);
+  EXPECT_FALSE((*pwm)->Enable().ok());
+  {
+    std::lock_guard lock(firmware_mutex);
+    EXPECT_TRUE(fake.configured[0]);
+    EXPECT_FALSE(fake.enabled[0]);
+    EXPECT_TRUE(g_channels[0].enabled);
+  }
   ASSERT_TRUE((*channel)->Disable().ok());
+  // Exercise both explicit retry and deferred cleanup during teardown.
+  if (GetParam() == TEENSY41) {
+    ASSERT_TRUE((*pwm)->Close().ok());
+    std::lock_guard lock(firmware_mutex);
+    EXPECT_FALSE(fake.configured[0]);
+  }
   ASSERT_TRUE((*board)->Teardown().ok());
   EXPECT_FALSE((*pwm)->Enable().ok());
   EXPECT_FALSE((*spi)->Transfer({1}).ok());
