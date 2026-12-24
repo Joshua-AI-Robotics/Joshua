@@ -42,6 +42,9 @@ contract for `config/`; child directories inherit it unless they add local rules
 - Preserve protobuf compatibility. Never reuse field numbers or enum values;
   reserve removed numbers and names. Explain changes to defaults or semantics
   and migrate the affected presets and consumers together.
+- Use `ai.action_policy.named` for named action replay. `LoadConfig` rejects
+  `ai.motor_policy` and `ai.named_action_policy` during parsing and points to
+  the replacement field. Comments and string values may contain either name.
 - Keep presets focused and reviewable. Start from the nearest relevant preset,
   keep hardware endpoints and operational limits explicit, and avoid unrelated
   formatting or configuration changes. Validation does not establish hardware

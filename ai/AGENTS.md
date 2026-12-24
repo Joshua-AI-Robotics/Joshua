@@ -4,30 +4,29 @@ Follow the repository [AGENTS.md](../AGENTS.md) and
 [coding guidelines](../AGENTS.md#coding-guidelines). This file owns the rules and architecture
 contract for `ai/`; child directories inherit it unless they add local rules.
 
-The ROS executable starts `host_main` directly with Bazel Python.
-The previous environment launcher and recording pipeline have been retired.
-Use [the adapter guide](models/AGENTS.md) for registration.
-
 ## Architecture contract
 
-Inference adapters own model-specific loading and observation handling. The
-shared host/registry owns model discovery and dispatch; add adapters through the
-existing manifest/spec interface instead of model switches in the shared host.
-Use ROS topics and existing recording interfaces for data flow. Training/demo
-recording remains separate from runtime inference and hardware ownership.
+- A policy adapter owns its weights or client, model-specific preprocessing,
+  prediction and output conversion. The [policy runtime](inference/runtime.py)
+  owns startup, validation, action scheduling and shutdown.
+- `InferenceHost` connects one policy runtime to ROS 2. It publishes scalar
+  commands and hands decoded packets to the skill for named actions. The
+  skill supplies the choice session's command sink. Keep device ownership
+  in the robot stack. Use ROS 2 interfaces for recording.
 
-Keep model-specific dependencies on that model's adapter target and lockfiles.
-Shared host/registry targets use shared dependencies only. Both Bazel imports
-and runtime venv locks must cover the adapter's imports. Never move robot setup
-or device ownership into a model adapter.
+Use the existing registry, manifest and spec to select policies. The protobuf
+preset remains authoritative for robot setup.
+
+Keep provider dependencies on that provider's targets and locks. Shared code
+must work without a model SDK, checkpoint or chat server.
 
 ## Adding a model
 
 1. **Directory** — Add a config proto, adapter, BUILD targets and a manifest
    under `ai/models/<model>/`.
 
-2. **Dependencies** — Declare imports through Bazel. Runtime manifests specify
-   the entrypoint and model identity only.
+2. **Dependencies** — Declare imports on the adapter’s Bazel target. The
+   manifest identifies the model and its entrypoint.
 
 3. **Catalog** — in `ai/proto/ai_model.proto`:
    - new `ModelType` enum value
@@ -65,8 +64,8 @@ or device ownership into a model adapter.
    ] + model_requirement("my_model", "torch")  # model-specific only
    ```
 
-   Keep deps on the model's `adapter` target only — not on shared `host` or
-   `registry`.
+   Keep model dependencies on the provider targets that use them, including
+   the adapter and its client.
 
 6. **Aggregate** — in `ai/models/BUILD`:
    - add `//ai/models/<model>:adapter` to `sources`
@@ -82,8 +81,7 @@ or device ownership into a model adapter.
    ./hooks/lint_check.sh --fix
    ```
 
-See [`random_noise/`](models/random_noise/) for a model using only the base environment.
-
+See the [RandomNoise adapter](models/random_noise/) for a single-step example.
 
 Run adapter/host tests and build the changed adapter plus `//ros2:inference` in
 Docker. Loading a model or replaying data does not authorize motor commands.
@@ -94,77 +92,22 @@ The entry point is [ros2/inference.py](../ros2/inference.py). It starts
 [host_main](inference/host_main.py) in the same interpreter. The host reads
 the model configuration and loads the registered adapter. It never runs pip.
 
-<details>
-<summary>Previous architecture, retained for migration from older presets</summary>
-
-## AI stack
-
-Joshua's AI code is organized around a **model-agnostic inference engine** and
-**per-model plug-ins**. Config presets select which model runs on which node;
-the engine never imports model-specific libraries directly.
-
-| Package | Role |
-| --- | --- |
-| [`inference/`](inference/) | Inference engine: ROS host, launcher, per-model venvs |
-| [`models/`](models/) | Model plug-ins: adapters, config protos, manifests, locks |
-| [`proto/`](proto/) | Shared catalog (`ModelType`, `SingleModel`) |
-
-**Related docs**
-
-- Model plug-ins (adapter contract, worked example): [`models/AGENTS.md`](models/AGENTS.md)
-
----
-
 ## Inference architecture
 
-```
-config preset (.pbtxt)
-       │
-       ▼
-ros2/inference.py  ──▶  inference_launcher
-       │                    reads config → ModelType
-       │                    loads model.textproto manifest
-       │                    ensure_model_env → os.execve
-       ▼
-host_main  ──▶  InferenceHost (rclpy Node)
-       │           decode ROS → Observation
-       │           registry.create_adapter() → InferenceAdapter
-       │           publish ActionCommand → ROS
-       ▼
-ai/models/<model>/adapter.py   (ROS-free plug-in, in model venv)
+```text
+ROS 2 policy execution
+  InferenceHost → registry → adapter selected by the preset
+  InferenceHost owns one PolicyRuntime for that adapter
+    Single-step action  Observations → runtime → scalar commands → ROS publishers
+    Action sequence     ROS timer → runtime → one queued batch per tick
+    Named action        ROS packets → skill → runtime session → checked command → skill sink
 ```
 
-**Engine vs plug-in**
-
-- **Engine** (`ai/inference/`) owns ROS (pub/sub, QoS, decoding, scheduling).
-  You do not edit it to add a model.
-- **Plug-in** (`ai/models/<model>/`) owns model logic in a **dedicated venv**.
-  Adapters receive `Observation` and return `ActionCommand`; they never
-  import `rclpy`.
-
-**Registry** (`ai/models/registry.py`) is manifest-driven: it loads
-`ai/models/<model>/model.textproto` and imports the adapter entrypoint on
-demand. You do not edit `registry.py` when adding a model.
-
----
-
-## Per-model dependencies
-
-Every model runs in its own venv. The launcher always re-execs into a cached
-environment built from **two layers**:
-
-</details>
-
----
-
-## Adding a model
-
-Follow the model registration and verification procedure in [AGENTS.md](AGENTS.md#adding-a-model).
-
-## Bazel vs runtime deps
-
-Declare dependencies on the adapter target. The runtime uses the Python
-interpreter and dependencies packaged by Bazel.
+The [registry](models/registry.py) imports the entrypoint from the selected
+model’s manifest. The ROS 2 entry point runs numeric adapters such as
+RandomNoise. A skill can start the same host with explicit packet bindings
+for named actions. Applications without a ROS node can use the
+[runtime contract](inference/AGENTS.md) directly.
 
 ## Directory navigation
 

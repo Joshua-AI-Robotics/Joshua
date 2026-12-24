@@ -27,6 +27,11 @@ class BoundedParseErrorCollector final : public google::protobuf::io::ErrorColle
                    google::protobuf::io::ColumnNumber column,
                    absl::string_view message) override {
     if (!error_.empty()) return;
+    if (message == R"(Message type "config.Ai" has no field named "motor_policy".)") {
+      message = "Replace ai.motor_policy with ai.action_policy.named";
+    } else if (message == R"(Message type "config.Ai" has no field named "named_action_policy".)") {
+      message = "Replace ai.named_action_policy with ai.action_policy.named";
+    }
     error_ = "line " + std::to_string(line + 1) + ", column " + std::to_string(column + 1) + ": ";
     constexpr size_t kDetailLimit = 4096;
     const size_t remaining = error_.size() < kDetailLimit ? kDetailLimit - error_.size() : 0;

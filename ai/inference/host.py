@@ -1,26 +1,19 @@
-"""ROS2 inference host node.
-
-``InferenceHost`` is a thin, model-agnostic rclpy node. It owns every
-ROS concern -- selecting the SingleModel config for this node, creating
-publishers/subscriptions with the configured QoS, decoding inbound
-messages into canonical ``Observation`` objects, driving the adapter
-(event- or tick-based), and publishing ``ActionCommand`` results.
-
-All model-specific behavior lives in pluggable ``InferenceAdapter``
-implementations resolved via the registry.
-"""
-
 from __future__ import annotations
 
 import time
-from typing import Any, List, NamedTuple, Optional
+from contextlib import ExitStack
+from typing import Any, Callable, List, NamedTuple, Optional, Sequence
 
 from rclpy.node import Node
-from std_msgs.msg import Float32
+from rclpy.qos import QoSProfile
+from robot.perception.proto.perception_packet_pb2 import PerceptionPacket
+from std_msgs.msg import Float32, UInt8MultiArray
 
 from ai.inference.observation_codec import ObservationCodec
+from ai.inference.runtime import ChoicePolicyAdapter, PolicyRuntime
 from ai.inference.types import (
     ActionCommand,
+    AdapterSpec,
     ChannelRole,
     ChannelSpec,
     Observation,
@@ -35,6 +28,41 @@ from ros2.ros2_type_resolver import resolve_message_class_from_enum
 from ros2.utils.qos_setting import create_qos_setting
 
 
+class PacketInput(NamedTuple):
+    receive: Callable[[PerceptionPacket], None]
+    qos: QoSProfile
+
+
+def subscribe_packets(
+    node: Node, model: ai_model_pb2.SingleModel, bindings: Sequence[PacketInput]
+):
+    inputs = model.node.subscriptions
+    if (
+        len(inputs) != len(bindings)
+        or any(not callable(binding.receive) for binding in bindings)
+        or any(
+            not sub.topic or sub.ros2_data_type != ros2_data_type_pb2.UINT8_MULTI_ARRAY
+            for sub in inputs
+        )
+    ):
+        raise ValueError("Expected one binding per configured packet subscription")
+
+    def subscribe(topic, receive, qos):
+        def callback(message):
+            receive(PerceptionPacket.FromString(bytes(message.data)))
+
+        return node.create_subscription(UInt8MultiArray, topic, callback, qos)
+
+    with ExitStack() as cleanup:
+        handles = []
+        for sub, (receive, qos) in zip(inputs, bindings):
+            handle = subscribe(sub.topic, receive, qos)
+            cleanup.callback(node.destroy_subscription, handle)
+            handles.append(handle)
+        cleanup.pop_all()
+        return tuple(handles)
+
+
 class _Publisher(NamedTuple):
     instance: Any
     topic: str
@@ -44,39 +72,59 @@ class _Publisher(NamedTuple):
 class InferenceHost(Node):
     """Model-agnostic ROS2 node hosting a single inference adapter."""
 
-    def __init__(self, node_name: str, node_id: int, config: config_pb2.Config):
-        super().__init__(node_name)
+    def __init__(
+        self,
+        node_name: str,
+        node_id: int,
+        config: config_pb2.Config,
+        *,
+        choice_inputs: Sequence[PacketInput] | None = None,
+        cli_args=None,
+    ):
+        super().__init__(node_name, cli_args=cli_args)
 
-        self.node_id = node_id
-        self.config = config
+        with ExitStack() as startup:
+            startup.callback(self.destroy_node)
+            self.node_id = node_id
+            self.config = config
+            self.single_model_config = self._select_model_config()
+            self._validate_node_config(choice_inputs is not None)
+
+            self.adapter = registry.create_adapter(self.single_model_config, config)
+            self.runtime = PolicyRuntime(
+                self.adapter, validate_spec=self._validate_against_spec
+            )
+            self.packet_subscriptions = None
+            startup.callback(self.shutdown)
+            if choice_inputs is not None:
+                if not isinstance(self.adapter, ChoicePolicyAdapter):
+                    raise ValueError("Choice bindings require a choice adapter")
+                self.packet_subscriptions = subscribe_packets(
+                    self, self.single_model_config, choice_inputs
+                )
+            else:
+                self._start_scalar()
+            startup.pop_all()
+
+    def _start_scalar(self) -> None:
         self._codec = ObservationCodec()
-
-        self.single_model_config = self._select_model_config()
-        self._validate_node_config()
-
-        self.adapter = registry.create_adapter(self.single_model_config, config)
-        self.adapter.validate()
-        self.adapter.initialize()
-        self._spec = self.adapter.spec()
-        self._validate_against_spec()
+        spec = self.runtime.start()
 
         self._pub_handles: List[_Publisher] = []
         self._setup_publishers()
-
-        self._channels: List[ChannelSpec] = []
         self._setup_subscriptions()
 
-        self._timer = None
-        if self._spec.trigger_mode == TriggerMode.TICK:
-            self._setup_tick_timer()
+        if spec.trigger_mode == TriggerMode.TICK:
+            self.create_timer(1.0 / spec.tick_hz, self._on_tick)
+            self.get_logger().info(f"Tick timer running at {spec.tick_hz} Hz.")
 
-        node_cfg = self.single_model_config.node
+        cfg = self.single_model_config.node
         self.get_logger().info(
-            f"Inference host '{node_name}' started "
+            f"Inference host '{self.get_name()}' started "
             f"(adapter={type(self.adapter).__name__}, "
-            f"mode={TriggerMode.Name(self._spec.trigger_mode)}): "
-            f"{', '.join(p.topic for p in node_cfg.publishers)} publish topics, "
-            f"{', '.join(s.topic for s in node_cfg.subscriptions)} subscribe topics."
+            f"mode={TriggerMode.Name(spec.trigger_mode)}): "
+            f"{', '.join(p.topic for p in cfg.publishers)} publish topics, "
+            f"{', '.join(s.topic for s in cfg.subscriptions)} subscribe topics."
         )
 
     def _select_model_config(self) -> ai_model_pb2.SingleModel:
@@ -85,26 +133,25 @@ class InferenceHost(Node):
         if len(models) == 0:
             raise ValueError("No SingleModel entries found in config.ai.models")
 
-        selected = next((m for m in models if m.node.id == self.node_id), None)
-        if not selected:
+        matches = [model for model in models if model.node.id == self.node_id]
+        if len(matches) > 1:
+            raise ValueError(f"Multiple SingleModel entries for node_id={self.node_id}")
+        if not matches:
             raise ValueError(
                 f"No SingleModel found with node_id={self.node_id} in config."
             )
-        return selected
+        return matches[0]
 
-    def _validate_node_config(self) -> None:
+    def _validate_node_config(self, choice: bool) -> None:
         """Generic, model-agnostic node validation."""
         cfg = self.single_model_config
-        if (
-            cfg.model_type == ai_model_pb2.ModelType.MODEL_TYPE_INVALID
-            or not cfg.model_type
-        ):
+        if cfg.model_type == ai_model_pb2.ModelType.MODEL_TYPE_INVALID:
             raise ValueError("Model type must be set in SingleModel config")
 
-        if cfg.node.id == 0:
+        if not choice and cfg.node.id == 0:
             raise ValueError("Node ID must be set in SingleModel config")
 
-        if len(cfg.node.publishers) == 0:
+        if not choice and len(cfg.node.publishers) == 0:
             raise ValueError("At least one publisher is required in SingleModel config")
 
         if len(cfg.node.subscriptions) == 0:
@@ -112,21 +159,31 @@ class InferenceHost(Node):
                 "At least one subscription is required in SingleModel config"
             )
 
-    def _validate_against_spec(self) -> None:
+    def _validate_against_spec(self, spec: AdapterSpec) -> None:
         """Check the node wiring satisfies the adapter's declared schema."""
         cfg = self.single_model_config.node
-        if len(cfg.subscriptions) < self._spec.min_subscriptions:
+        if self.packet_subscriptions is not None:
+            if not spec.HasField("named_action_policy"):
+                raise ValueError("Choice inputs require a named action policy")
+            subscriptions = len(self.packet_subscriptions)
+            publishers = 0
+        elif spec.HasField("named_action_policy"):
             raise ValueError(
-                f"Adapter requires >= {self._spec.min_subscriptions} subscriptions, "
-                f"got {len(cfg.subscriptions)}."
+                "The host cannot dispatch named commands without choice inputs"
             )
-        if len(cfg.publishers) < self._spec.min_publishers:
+        else:
+            subscriptions = len(cfg.subscriptions)
+            publishers = len(cfg.publishers)
+        if subscriptions < spec.min_subscriptions:
             raise ValueError(
-                f"Adapter requires >= {self._spec.min_publishers} publishers, "
-                f"got {len(cfg.publishers)}."
+                f"Adapter requires >= {spec.min_subscriptions} subscriptions, "
+                f"got {subscriptions}."
             )
-        if self._spec.trigger_mode == TriggerMode.TICK and self._spec.tick_hz <= 0:
-            raise ValueError("TICK trigger mode requires spec.tick_hz > 0.")
+        if publishers < spec.min_publishers:
+            raise ValueError(
+                f"Adapter requires >= {spec.min_publishers} publishers, "
+                f"got {publishers}."
+            )
 
     def _setup_publishers(self) -> None:
         qos_setting = create_qos_setting(self.single_model_config.node.qos_setting)
@@ -163,17 +220,11 @@ class InferenceHost(Node):
                 self._make_subscription_callback(channel),
                 qos_setting,
             )
-            self._channels.append(channel)
             self.get_logger().info(
                 f"Created subscriber: {subscription.topic} "
                 f"(type={message_type.__name__}, "
                 f"role={ChannelRole.Name(channel.role)})"
             )
-
-    def _setup_tick_timer(self) -> None:
-        period_s = 1.0 / self._spec.tick_hz
-        self._timer = self.create_timer(period_s, self._on_tick)
-        self.get_logger().info(f"Tick timer running at {self._spec.tick_hz} Hz.")
 
     def _make_subscription_callback(self, channel: ChannelSpec):
         def _callback(msg: Any):
@@ -186,8 +237,9 @@ class InferenceHost(Node):
                     payload=payload,
                     timestamp_ns=time.time_ns(),
                 )
-                commands = self.adapter.on_observation(observation)
+                commands = self.runtime.submit(observation)
             except Exception as e:  # noqa: BLE001 - isolate adapter failures
+                self.runtime.cancel_pending()
                 self.get_logger().error(
                     f"Adapter failed handling '{channel.topic}': {e}"
                 )
@@ -199,8 +251,9 @@ class InferenceHost(Node):
 
     def _on_tick(self) -> None:
         try:
-            commands = self.adapter.on_tick()
+            commands = self.runtime.tick()
         except Exception as e:  # noqa: BLE001 - isolate adapter failures
+            self.runtime.cancel_pending()
             self.get_logger().error(f"Adapter tick failed: {e}")
             return
         if commands:
@@ -245,6 +298,7 @@ class InferenceHost(Node):
             ros_msg.data = value
             publisher.instance.publish(ros_msg)
         except Exception as e:  # noqa: BLE001 - never let publish kill the node
+            self.runtime.cancel_pending()
             self.get_logger().error(
                 f"Error publishing to publisher {command.publisher_index}: {e}"
             )
@@ -266,6 +320,6 @@ class InferenceHost(Node):
 
     def shutdown(self) -> None:
         try:
-            self.adapter.close()
+            self.runtime.close()
         except Exception as e:  # noqa: BLE001
             self.get_logger().error(f"Adapter close failed: {e}")
