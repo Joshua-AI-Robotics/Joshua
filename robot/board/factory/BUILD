@@ -1,5 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_cc//cc:defs.bzl", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 cc_library(
     name = "board_factory",
@@ -10,6 +9,7 @@ cc_library(
         "//firmware/common:joshua_wire_commands",
         "//robot/board/esp32:esp32_board",
         "//robot/board/feetech_bus:feetech_bus_board",
+        "//robot/board/host_gpio:host_gpio_board",
         "//robot/board/interfaces:board_interfaces",
         "//robot/board/joshua_wire:joshua_wire_board",
         "//robot/board/mock:mock_board",

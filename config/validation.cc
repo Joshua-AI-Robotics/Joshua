@@ -15,6 +15,7 @@
 #include "robot/board/factory/board_resolver.h"
 #include "robot/board/feetech_bus/feetech_protocol.h"
 #include "robot/board/joshua_wire/coordinator_policy.h"
+#include "robot/board/pin/pin_resource.h"
 #include "robot/comm/factory/comm_config_validation.h"
 #include "robot/comm/serial/serial_config_validation.h"
 #include "robot/comm/serial/serial_device_identity.h"
@@ -709,7 +710,25 @@ absl::Status ValidateConfig(const config::Config& config) {
   }
   const auto& robot = config.robot();
   ABSL_RETURN_IF_ERROR(ValidateEthercatBoards(robot.boards()));
+  const robot::board::HostGpioBoardConfig* gpio_profile = nullptr;
+  std::set<std::string> gpio_claims;
   for (const auto& board : robot.boards()) {
+    if (board.board_type() == robot::board::HOST_GPIO) {
+      ABSL_RETURN_IF_ERROR(
+          robot::board::ResolveBoardConfig(robot.boards(), "HOST_GPIO", board.name()).status());
+      ABSL_ASSIGN_OR_RETURN(auto pins, robot::board::ResolveHostGpioPins(board));
+      const auto& gpio = board.host_gpio_config();
+      if (gpio_profile && (gpio_profile->profile_id() != gpio.profile_id() ||
+                           gpio_profile->profile_version() != gpio.profile_version()))
+        return absl::InvalidArgumentError(
+            "HOST_GPIO boards must share one host profile and version");
+      gpio_profile = &gpio;
+      for (const auto& pin : pins)
+        if (!gpio_claims.insert(pin.identity()).second)
+          return absl::InvalidArgumentError("Multiple boards claim GPIO " + pin.identity());
+    } else if (board.has_host_gpio_config()) {
+      return absl::InvalidArgumentError("host_gpio_config requires HOST_GPIO");
+    }
     if (board.board_type() == robot::board::FEETECH_BUS) {
       for (const auto& channel : board.channels()) {
         if (!robot::board::feetech::IsValidServoId(channel.servo_bus().servo_id()))

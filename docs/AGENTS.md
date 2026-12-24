@@ -65,6 +65,7 @@ evidence workflow and the outstanding physical qualification gates.
 | Hardware validation catalog, templates, setups, specifications and provenance | [hardware_catalog/AGENTS.md](hardware_catalog/AGENTS.md) |
 | Supported hardware models, aliases, drivers, presets, and intended scope | [SUPPORTED_HARDWARE.md](SUPPORTED_HARDWARE.md) |
 | Separate hardware test records, environments, measured results, and limitations | [TESTED_HARDWARE.md](TESTED_HARDWARE.md) |
+| Host GPIO and pin resources | [Linux GPIO API and profiles](../robot/board/host_gpio/README.md) |
 | Shared JoshuaWire code, test layout and migration adapters | [../firmware/common/AGENTS.md](../firmware/common/AGENTS.md) |
 | JoshuaWire serial validation procedure | [JOSHUA_WIRE_VALIDATION.md](JOSHUA_WIRE_VALIDATION.md) |
 | Repository skills (agent + human playbooks) | [skills/AGENTS.md](skills/AGENTS.md) |

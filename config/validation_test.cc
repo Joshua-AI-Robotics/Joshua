@@ -1190,3 +1190,86 @@ TEST(AudioValidationTest, RejectsDuplicateCaptureButAllowsTopicFanout) {
 }
 }  // namespace
 }  // namespace config
+
+namespace config {
+namespace {
+TEST(ConfigGpioValidationTest, ValidatesWithoutHardwareAndRejectsCrossBoardAliases) {
+  Config config;
+  ASSERT_TRUE(google::protobuf::TextFormat::ParseFromString(R"pb(
+                                                              robot {
+                                                                boards {
+                                                                  name: "gpio"
+                                                                  board_type: HOST_GPIO
+                                                                  host_gpio_config {
+                                                                    profile_id: "raspberrypi/pi5"
+                                                                    profile_version: 1
+                                                                    pins {
+                                                                      name: "switch"
+                                                                      purpose: "panel switch"
+                                                                      pin { header_pin: 11 }
+                                                                      direction: DIGITAL_INPUT
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            )pb",
+                                                            &config));
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  auto copy = config.robot().boards(0);
+  copy.set_name("other_name");
+  copy.mutable_host_gpio_config()->mutable_pins(0)->mutable_pin()->set_signal("J8.GPIO17");
+  *config.mutable_robot()->add_boards() = copy;
+  EXPECT_FALSE(ValidateConfig(config).ok());
+}
+robot::board::Board GpioInput(const std::string& name, int position) {
+  robot::board::Board board;
+  board.set_name(name);
+  board.set_board_type(robot::board::HOST_GPIO);
+  auto* gpio = board.mutable_host_gpio_config();
+  gpio->set_profile_id("raspberrypi/pi5");
+  gpio->set_profile_version(1);
+  auto* pin = gpio->add_pins();
+  pin->set_name("switch");
+  pin->set_purpose("panel switch");
+  pin->set_direction(robot::board::DIGITAL_INPUT);
+  pin->mutable_pin()->set_header_pin(position);
+  return board;
+}
+TEST(ConfigGpioValidationTest, RejectsDuplicateNamesAcrossBoardTypesInEitherOrder) {
+  Config config;
+  auto* boards = config.mutable_robot()->mutable_boards();
+  *boards->Add() = GpioInput("gpio", 11);
+  *boards->Add() = GpioInput("gpio", 13);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  auto* other = boards->Mutable(1);
+  other->clear_host_gpio_config();
+  other->set_board_type(robot::board::MOCK);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  boards->SwapElements(0, 1);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  other->set_name("other");
+  EXPECT_TRUE(ValidateConfig(config).ok());
+}
+TEST(ConfigGpioValidationTest, RequiresOneHostProfileAndSupportedBias) {
+  Config config;
+  auto* boards = config.mutable_robot()->mutable_boards();
+  *boards->Add() = GpioInput("first", 11);
+  *boards->Add() = GpioInput("second", 13);
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  auto* gpio = boards->Mutable(0)->mutable_host_gpio_config();
+  gpio->set_profile_id("nvidia/orin-nano-p3768");
+  EXPECT_FALSE(ValidateConfig(config).ok());
+  boards->RemoveLast();
+  EXPECT_TRUE(ValidateConfig(config).ok());
+  gpio->mutable_pins(0)->set_bias(robot::board::DIGITAL_BIAS_PULL_DOWN);
+  EXPECT_FALSE(ValidateConfig(config).ok());
+}
+TEST(ConfigGpioValidationTest, RejectsGpioConfigOnAnotherBoardType) {
+  Config c;
+  auto* b = c.mutable_robot()->add_boards();
+  b->set_board_type(robot::board::TEENSY41);
+  b->mutable_host_gpio_config();
+  EXPECT_FALSE(ValidateConfig(c).ok());
+}
+}  // namespace
+}  // namespace config
