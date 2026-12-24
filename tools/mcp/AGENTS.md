@@ -383,7 +383,8 @@ skill startup, retargeting and cancellation.
 The transcript belongs
 to the client. Each stdio connection starts at sequence 1, retains four recent
 turns and accepts one active request. A retry of the last completed sequence
-and text returns the cached result. MCP cancellation consumes that sequence.
+and text returns the cached result, including a skill startup failure, without
+opening the skill again. MCP cancellation consumes that sequence.
 The 20-second local monotonic deadline bounds network wait independently of
 RobotTime. Current messages and bounded conversational history go to OpenAI.
 Follow-ups can refer to the first 1,000 characters of a successful status reply,

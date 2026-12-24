@@ -141,6 +141,8 @@ class DecisionsRequests:
             report.update(
                 outcome="failed", reply="The provider returned no usable result."
             )
+        except RuntimeError as error:
+            report.update(outcome="failed", reply=str(error) or "The request failed.")
         finally:
             if "goal_revision" in report and report["outcome"] in {
                 "timeout",

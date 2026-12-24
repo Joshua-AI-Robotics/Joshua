@@ -571,6 +571,26 @@ class DecisionsRequestTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(tracking.start_goal.await_count, 2)
 
+    async def test_skill_startup_failure_is_replayed_on_retry(self):
+        open_skill = Mock(side_effect=RuntimeError("Cannot open recording"))
+        goals = GoalChat(open_skill, self.goal_config)
+        self.addAsyncCleanup(goals.close)
+        self.route = "set_goal"
+        requests = DecisionsRequests(self.api, None, goals=goals)
+        args = {"text": "Track the mug", "sequence": 1}
+        async with create_connected_server_and_client_session(
+            make_server(requests)
+        ) as client:
+            first = await client.call_tool("request_decision", args)
+            retry = await client.call_tool("request_decision", args)
+        for result in (first, retry):
+            self.assertTrue(result.isError)
+            self.assertEqual(result.content[0].text, "Cannot open recording")
+        self.assertEqual(first.structuredContent["outcome"], "failed")
+        self.assertEqual(retry.structuredContent, first.structuredContent)
+        open_skill.assert_called_once()
+        self.assertEqual(self.calls, ["decisions"])
+
     async def test_timed_out_bag_open_never_activates_goal(self):
         opened = closed = 0
         max_active = 0
