@@ -16,7 +16,7 @@ live under `docs/skills/` and link to the current directory contracts.
 
 | Skill | Use it when | Audience |
 |-------|-------------|----------|
-| [joshua-onboarding](joshua-onboarding/SKILL.md) | Onboarding to Joshua for any use case (env setup, sim, hardware, AI, ROS 2, UI, docs, runtime observation) | agents + humans |
+| [joshua-onboarding](joshua-onboarding/SKILL.md) | Onboarding to Joshua for any use case (env setup, sim, hardware, AI, ROS 2, docs, runtime observation) | agents + humans |
 | [joshua-guided-integration](joshua-guided-integration/SKILL.md) | Configuring existing hardware, adding a hardware component/driver, or updating `docs/hardware_catalog/` | agents + humans |
 | [joshua-add-subsystem-doc](joshua-add-subsystem-doc/SKILL.md) | Adding or filling in a subsystem `AGENTS.md` (or nested `AGENTS.md`) | agents + humans |
 
