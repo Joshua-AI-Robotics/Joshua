@@ -40,7 +40,7 @@ async def ask_choice(api, *, model, name, instructions, choices, content):
         or not all(isinstance(label, str) and label.strip() for label in labels)
         or len(set(labels)) != len(labels)
     ):
-        raise ValueError("Expected 2..255 distinct choices")
+        raise DecisionError("invalid_inputs")
     try:
         raw = await api.decisions.with_raw_response.create(
             model=model,

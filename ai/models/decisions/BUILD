@@ -50,6 +50,17 @@ py_library(
 )
 
 py_test(
+    name = "agent_test",
+    srcs = ["tests/agent_test.py"],
+    main = "tests/agent_test.py",
+    deps = [
+        ":agent",
+        ":client",
+        "//ai/inference:agent",
+    ],
+)
+
+py_test(
     name = "adapter_test",
     srcs = ["tests/adapter_test.py"],
     data = [

@@ -19,9 +19,6 @@ class DecisionsAgent:
         context = {"previous_turns": list(request.history)}
         if request.capabilities is not None:
             context["capabilities"] = request.capabilities
-            if request.feedback is not None:
-                context["active_goal"] = request.feedback.goal
-                context["progress"] = asdict(request.feedback)
             instructions = (
                 "Classify the current operator message. Which offered capability does "
                 "the operator request? An ongoing instruction starts a goal. A request "
@@ -30,6 +27,9 @@ class DecisionsAgent:
                 "clarify when a necessary detail is missing and unsupported for "
                 "actions the configured robot cannot perform."
             )
+        if request.feedback is not None:
+            context["active_goal"] = request.feedback.goal
+            context["progress"] = asdict(request.feedback)
         try:
             decision = await ask_choice(
                 self.api,
