@@ -8,7 +8,7 @@ import struct
 import time
 from dataclasses import dataclass
 
-from tools.mcp.config_validation_server import safe_reference
+from tools.mcp.common import safe_reference
 from tools.mcp.observation_source import (
     Availability,
     ObservationLimits,

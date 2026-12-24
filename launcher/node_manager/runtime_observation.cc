@@ -124,7 +124,7 @@ Value Process(const ProcessFact& p) {
   return v;
 }
 bool PrivateRegular(int fd) {
-  struct stat s {};
+  struct stat s{};
   return fstat(fd, &s) == 0 && S_ISREG(s.st_mode) && s.st_uid == geteuid() && !(s.st_mode & 077) &&
          s.st_nlink == 1;
 }
@@ -136,7 +136,7 @@ class SnapshotWriter {
     if (directory_ < 0)
       throw std::runtime_error("Observation directory must exist and not be a symlink.");
     try {
-      struct stat s {};
+      struct stat s{};
       if (fstat(directory_, &s) || s.st_uid != geteuid() || (s.st_mode & 077))
         throw std::runtime_error("Observation directory must be private and owned by this UID.");
       // Pin and inspect existing lease objects before opening for write; no
@@ -154,8 +154,7 @@ class SnapshotWriter {
         }
         lease_ = open(("/proc/self/fd/" + std::to_string(pin)).c_str(),
                       O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-        struct stat original {
-        }, opened{};
+        struct stat original{}, opened{};
         const bool same = lease_ >= 0 && fstat(pin, &original) == 0 &&
                           fstat(lease_, &opened) == 0 && original.st_dev == opened.st_dev &&
                           original.st_ino == opened.st_ino;
@@ -206,7 +205,7 @@ class SnapshotWriter {
 
  private:
   void CheckTarget() {
-    struct stat s {};
+    struct stat s{};
     if (fstatat(directory_, "snapshot.json", &s, AT_SYMLINK_NOFOLLOW) < 0) {
       if (errno == ENOENT) return;
       throw std::runtime_error("Cannot inspect snapshot target.");
@@ -479,8 +478,7 @@ absl::StatusOr<std::unique_ptr<RuntimeObservation>> RuntimeObservation::Prepare(
       return absl::InvalidArgumentError(
           "Require a private observation directory and bounded sensor/source names.");
     if (cfg.general().operation_mode() == config::General::MODE_SIMULATION)
-      return absl::InvalidArgumentError(
-          "Passive observation for simulation (including mirror mode) is unsupported.");
+      return absl::InvalidArgumentError("Passive observation for simulation is unsupported.");
     auto impl = std::make_unique<Impl>();
     Set(impl->config, "source", Text(source));
     Set(impl->config, "name", Text(Bounded(cfg.general().name(), 256)));
@@ -538,7 +536,6 @@ absl::StatusOr<std::unique_ptr<RuntimeObservation>> RuntimeObservation::Prepare(
       Set(selected_source, "channel", Number(s.sts3215_encoder_config().channel()));
     }
     for (const auto& m : cfg.ai().models().single_models()) nodes.push_back(&m.node());
-    for (const auto& d : cfg.ai().data_stores().single_data_stores()) nodes.push_back(&d.node());
     for (const auto& t : cfg.robot().trajectories().single_trajectories())
       nodes.push_back(&t.node());
     if (!sensor.empty() && matches != 1)

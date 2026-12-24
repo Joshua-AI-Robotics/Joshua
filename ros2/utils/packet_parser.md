@@ -1,7 +1,6 @@
 # Packet parser
 
 `packet_parser.cc` bridges compiled ROS message types and internal packets.
-`packet_parser.py` supplies matching field access for Python consumers.
 
 Both packets carry `double timestamp = 2` in seconds. C++ drivers use RobotTime
 directly, and ROS adapters convert between that value and `header.stamp`.
@@ -107,5 +106,4 @@ publishing. That producer API does not use the removed packet/subscription flag.
 
 Add compiled ROS message dispatch in `VisitPositionMessage`. New drivers consume
 `joint` directly and define unit conversions, supported combinations, and limits.
-Keep C++ topic aliases and Python `ACTION_TOPIC_SUFFIX_TO_FIELD` aligned. Perception
-helpers are unchanged. Build/test execution is left to the operator.
+Trajectory playback uses `ActionPacketFromFloat` to match the subscriber topic aliases.

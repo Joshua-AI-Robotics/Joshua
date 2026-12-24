@@ -23,6 +23,8 @@ class System final : public GpioSystem {
   int request_error = 0;
   int info_error = 0;
   bool fail_open = false;
+  bool fail_stat = false;
+  std::map<std::string, dev_t> devices = {{"/dev/gpiochip7", 7}, {"/dev/gpiochip8", 8}};
   bool value = false;
   gpio_v2_line_request requested{};
   int requests = 0;
@@ -45,6 +47,15 @@ class System final : public GpioSystem {
     open_fds.insert(fd);
     fd_paths[fd] = path;
     return fd;
+  }
+  int DeviceId(int fd, dev_t* id) override {
+    EXPECT_TRUE(open_fds.count(fd));
+    if (fail_stat) {
+      errno = EIO;
+      return -1;
+    }
+    *id = devices.at(fd_paths.at(fd));
+    return 0;
   }
   void Close(int fd) override {
     EXPECT_EQ(open_fds.erase(fd), 1);
@@ -149,6 +160,27 @@ TEST(LinuxGpioBackendTest, RejectsWrongPlatformIncludingSubstringAndThirdPartyCa
   EXPECT_TRUE(backend.CheckPlatform(PinProfiles().front()).ok());
   system->compatible = "nvidia,p3768-0000+p3767-0005-super";
   EXPECT_TRUE(backend.CheckPlatform(PinProfiles()[1]).ok());
+}
+TEST(LinuxGpioBackendTest, AliasesOfOneDeviceAcquireOnce) {
+  auto system = std::make_shared<System>();
+  system->paths.push_back("/dev/gpiochip8");
+  system->devices["/dev/gpiochip8"] = 7;
+  LinuxGpioBackend backend(system);
+  {
+    auto line = backend.Request(Resource());
+    ASSERT_TRUE(line.ok()) << line.status();
+    EXPECT_EQ(system->requests, 1);
+    EXPECT_EQ(system->open_fds.size(), 1);
+  }
+  EXPECT_TRUE(system->open_fds.empty());
+}
+TEST(LinuxGpioBackendTest, FailedDeviceIdentificationClosesChipWithoutAcquiring) {
+  auto system = std::make_shared<System>();
+  system->fail_stat = true;
+  LinuxGpioBackend backend(system);
+  EXPECT_FALSE(backend.Request(Resource()).ok());
+  EXPECT_EQ(system->requests, 0);
+  EXPECT_TRUE(system->open_fds.empty());
 }
 TEST(LinuxGpioBackendTest, MissingOrAmbiguousControllerAndLineNeverAcquire) {
   auto system = std::make_shared<System>();

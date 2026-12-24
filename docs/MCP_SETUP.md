@@ -1,4 +1,13 @@
-# Local MCP setup
+# Local MCP setup (opt-in live runtime observation)
+
+> **Not needed for onboarding:** Onboarding, hardware/component discovery,
+> `.pbtxt` config validation, and hardware catalog updates run directly from the
+> repository via `./scripts/install-skills.sh` and
+> [joshua-onboarding](skills/joshua-onboarding/SKILL.md) /
+> [joshua-guided-integration](skills/joshua-guided-integration/SKILL.md).
+> Set up Joshua MCP only when you want an AI IDE to passively observe an
+> already-running Joshua runtime (`get_runtime_status`, `get_recent_logs`,
+> `get_feedback`, and opt-in `get_camera_image`).
 
 From the repository root:
 
@@ -6,12 +15,19 @@ From the repository root:
 ./scripts/joshua_mcp.sh setup
 ```
 
-Setup checks your computer, prepares the read-only server inside Docker,
-verifies component discovery, and registers a detected AI IDE at user scope.
-If several clients are installed, choose one. If yours has no adapter, setup
-prints standard stdio settings to enter in its MCP settings. Reconnect the IDE
-and complete any approval it requires, then ask it to list supported components.
-Saved registration alone does not establish an active IDE connection.
+Setup checks your computer, prepares the read-only runtime observation server
+inside Docker, verifies the MCP stdio protocol, and registers a detected AI IDE
+at user scope. If several clients are installed, choose one. If yours has no
+adapter, setup prints standard stdio settings to enter in its MCP settings.
+Reconnect the IDE and complete any approval it requires, then call
+`get_runtime_status`. A structured reply confirms the IDE reached the server.
+Expect `status_code` of `UNAVAILABLE` with the packaged `serve` command because
+it does not configure a snapshot directory. The IDE may show this as a tool error.
+
+For live status, follow the [runtime snapshot instructions](../tools/mcp/AGENTS.md#optional-runtime-observations)
+to start the standalone observation server with `--observation-dir` pointing to
+the runtime's private snapshot directory. Look for `status_code` of `OK` and
+`availability` of `fresh`. A `stale` snapshot describes an earlier state.
 
 ## Requirements
 
@@ -61,11 +77,12 @@ before rerunning setup. Doctor compares
 saved registrations with the prepared checkout, stack and config root as well
 as the current client settings; a mismatch requires attention.
 
-To inspect configurations elsewhere, pass an absolute `--config-root` directory
-to `setup` and `prepare`. That actual directory is mounted read-only; MCP paths
-are relative to it. For example, `check --config so100/teleoperate.pbtxt` validates
-that candidate without opening its configured devices. A stale inspector keeps
-its prepared behavior until you prepare again; doctor reports its source revision.
+To resolve opt-in camera `--ros-config` files outside the default preset
+directory, pass an absolute `--config-root` directory to `setup` and `prepare`.
+That actual directory is mounted read-only at `/configs`; `--ros-config` paths
+are relative to it. A stale prepared generation keeps its artifacts until you
+prepare again; doctor reports its source revision. (Upgrading from a pre-rename
+generation requires re-running `./scripts/joshua_mcp.sh prepare`.)
 
 ## Other AI applications
 
@@ -125,11 +142,11 @@ freshness, endpoint association and image limits.
 
 ## Recovery and limits
 
-Use `check` for a bounded initialize → tool discovery → component inspection
+Use `check` for a bounded initialize → tool discovery → `get_runtime_status`
 smoke test. `serve` only starts the retained MCP artifacts: it never installs,
 compiles or launches Joshua. Containers have no GPU reservation, physical device
-mount, host network or privileged mode. Successful inspection or config
-validation does not demonstrate physical connectivity or readiness.
+mount, host network or privileged mode. Passive runtime observations do not
+demonstrate physical readiness or authorize motion.
 
 Ordinary EOF and termination clean up the session container. Abrupt kills or
 daemon outages can leave containers behind. Doctor lists containers belonging to

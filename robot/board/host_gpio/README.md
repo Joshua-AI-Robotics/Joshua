@@ -96,8 +96,10 @@ return (*pin)->Write(true);
 true means physical low. Inputs reject writes and output-value policies. Outputs
 require explicit initial and shutdown values; acquisition applies the initial
 value in the kernel request, without a separate direction/write interval.
-`DIGITAL_BIAS_AS_IS` leaves existing pulls alone; other bias requests must be
-supported by the running kernel driver or acquisition fails. A missing pin,
+`DIGITAL_BIAS_AS_IS` leaves existing pulls alone. Orin Nano accepts only this
+setting. Configure its pulls through pinmux or external resistors. Pi 5 accepts
+explicit bias requests, but Linux applies them on a best-effort basis. A
+successful request does not establish the electrical state of the pin. A missing pin,
 unknown version, unqualified alias, duplicate claim or non-GPIO pin fails before
 hardware access.
 
@@ -127,6 +129,9 @@ ambiguous identity fails closed. Discovery is read-only until exclusive kernel
 acquisition; ownership is rechecked there to handle races with other processes.
 Only configured lines are acquired. Multiple names cannot share one line even
 when both are inputs. Offline validation also catches conflicts across boards.
+All HOST_GPIO boards in one configuration share a host profile and version.
+Each must have a unique name across all board types. Discovery counts aliases
+of the same character device once.
 One consuming process owns a board; other processes should consume published
 observations rather than request its lines.
 

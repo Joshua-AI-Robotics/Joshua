@@ -68,6 +68,7 @@ PinProfile RaspberryPi5() {
        "https://github.com/raspberrypi/utils/blob/master/pinctrl/gpiochip_rp1.c",
        "https://github.com/raspberrypi/linux/blob/rpi-6.6.y/arch/arm64/boot/dts/broadcom/"
        "rp1.dtsi"}};
+  profile.supports_bias_config = true;
   using Function = PinFunction;
   profile.peripheral_routes = {
       {Function::kSpi, {23, 19, 21, 24}, 0},
