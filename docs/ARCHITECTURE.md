@@ -19,6 +19,7 @@ initialization, or lifecycle rules. Shared design principles live in
 | Shared robot-layer invariants | [robot/AGENTS.md](../robot/AGENTS.md) |
 | Motor semantics and command conversion | [robot/action/AGENTS.md](../robot/action/AGENTS.md) |
 | Sensor I/O and backend cancellation | [robot/perception/AGENTS.md](../robot/perception/AGENTS.md) |
+| Host GPIO ownership and software STEP/DIR | [robot/board/host_gpio/AGENTS.md](../robot/board/host_gpio/AGENTS.md) |
 | Board protocols, channels, and coordinators | [robot/board/AGENTS.md](../robot/board/AGENTS.md) |
 | Transport capabilities and physical connection ownership | [robot/comm/AGENTS.md](../robot/comm/AGENTS.md) |
 | Component nodes, acquisition scheduling, callbacks, and real-node tests | [ros2/AGENTS.md](../ros2/AGENTS.md) |

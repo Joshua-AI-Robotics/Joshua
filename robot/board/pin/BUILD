@@ -91,3 +91,14 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+cc_library(
+    name = "step_dir_resource",
+    srcs = ["step_dir_resource.cc"],
+    hdrs = ["step_dir_resource.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":pin_resource",
+        "//utils:status_macros",
+    ],
+)

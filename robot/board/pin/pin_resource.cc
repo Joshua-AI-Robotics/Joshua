@@ -105,4 +105,5 @@ absl::StatusOr<std::vector<PinResource>> ResolveHostGpioPins(const Board& config
   }
   return pins;
 }
+
 }  // namespace robot::board
