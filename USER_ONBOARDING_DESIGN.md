@@ -2,11 +2,23 @@
 
 **Design proposal for team review · Updated December 24, 2026**
 
-**Goal: one command, then ask your assistant.** A first-time user should be able to copy one command from the website, open their own project and ask “I plugged in my robotic arm. Can you help me get it working?” Joshua should give a useful next step without asking the user to choose an assistant, install Docker or understand ROS, Bazel, skills or MCP.
+## AX, DX and UX are first-class design goals
+
+**Agent experience (AX), developer experience (DX) and user experience (UX) carry equal weight in Joshua.** We evaluate every onboarding decision from all three perspectives. When a shortcut for one group creates extra work for another, we explain the trade-off and look for a simpler design.
+
+| Experience | What good looks like in Joshua |
+|---|---|
+| **AX · Agent experience** | An assistant can discover what Joshua supports, choose the right tool and interpret its result. It can explain what it verified, what remains unknown and when it needs permission. |
+| **DX · Developer experience** | A developer can reuse a driver, add support for a device and test the change through documented interfaces. One integration works across assistants without duplicating device logic for each client. |
+| **UX · User experience** | A user can describe a task in their own words and get a useful next step. Joshua handles routine setup and asks only for information or consent that matters to the task. |
+
+For example, a developer maintains one SO-100 preset. Any supported assistant can find it. If two arms are connected and their roles are unclear, the assistant asks which arm is the leader. The user can answer without editing a configuration file.
 
 **Status: proposed.** The website installer and release branch are still pending. The examples below are for design review. Publish the shortcut only after the first-use checks in §6 pass.
 
 ## 1. First use
+
+**One command, then ask your assistant.** A first-time user should be able to copy one command from the website, open their project and ask “I plugged in my robotic arm. Can you help me get it working?” They can get started without learning ROS, Bazel, skills or MCP.
 
 | When | What Joshua does |
 |---|---|
@@ -196,8 +208,9 @@ Bind an authorized attachment to the selected source and runtime `instance_id`. 
 
 | Release check | Expected result |
 |---|---|
-| Clean machine with prerequisites, one or both supported clients and no Docker | Run one command. No assistant picker or manual configuration. Every installed supported client discovers the shared skills in an unrelated project. Installation writes no project files. |
-| First prompt in each client with Docker absent, MCP disconnected and no hardware | Ask “Can Joshua work with an SO-100?” The assistant identifies the matching preset, distinguishes software support from physical verification and suggests a next step. No second setup command, device access or host changes. |
+| **AX** · Ask each assistant “Can Joshua work with an SO-100?” with Docker absent, MCP disconnected and no hardware | Each assistant identifies the matching preset, distinguishes software support from physical verification and suggests a next step without device access or host changes. |
+| **DX** · Add a test model that reuses an existing driver in a contributor checkout | A developer follows the integration guide, validates the record and preset, and confirms both assistants find the same configuration in that checkout without client-specific edits. |
+| **UX** · Start with the prerequisites, one or both supported clients and no Docker | A new user runs one command and gets a useful answer in their own project. No assistant picker, manual configuration or second setup command. Every installed supported client discovers the shared skills. Installation writes no project files. |
 | No supported client detected | Report the checkout path and how to read the onboarding instructions directly. Do not report successful client registration. |
 | No Bash or curl | The Git command gets the skills in one step without running the installer. |
 | Unlisted model with a compatible driver | Reuse the driver and offer optional catalog registration. No new driver or hardware access is required to draft the configuration. |
