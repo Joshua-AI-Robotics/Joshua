@@ -43,12 +43,15 @@ class NativeSystem final : public PeripheralSystem {
     std::error_code e;
     return std::filesystem::exists(path, e);
   }
-  absl::StatusOr<std::string> Controller(const std::string& path, bool character) override {
+  absl::StatusOr<PeripheralControllerIdentity> Controller(const std::string& path,
+                                                          bool character) override {
     std::string base = path;
+    std::string device_key;
     if (character) {
       struct stat info {};
       if (stat(path.c_str(), &info) || !S_ISCHR(info.st_mode))
         return absl::InvalidArgumentError("UART selector must name a character device");
+      device_key = "character:" + std::to_string(static_cast<uintmax_t>(info.st_rdev));
       base = "/sys/dev/char/" + std::to_string(major(info.st_rdev)) + ":" +
              std::to_string(minor(info.st_rdev));
     }
@@ -56,7 +59,7 @@ class NativeSystem final : public PeripheralSystem {
     const auto node = std::filesystem::canonical(base + "/device/of_node", error);
     if (error)
       return absl::FailedPreconditionError("Peripheral has no device-tree identity: " + path);
-    return node.filename().string();
+    return PeripheralControllerIdentity{node.filename().string(), device_key};
   }
 };
 class Pwm final : public PwmOutput {
@@ -130,7 +133,7 @@ class LinuxBackend final : public PeripheralBackend {
                               : "pwm@" + map.controller.substr(0, map.controller.find('.'));
     for (const auto& candidate : system_->PwmChips()) {
       ABSL_ASSIGN_OR_RETURN(auto actual, system_->Controller(candidate, false));
-      if (actual != expected) continue;
+      if (actual.name != expected) continue;
       if (!chip.empty()) return absl::FailedPreconditionError("PWM controller is ambiguous");
       chip = candidate;
     }
@@ -202,14 +205,9 @@ class LinuxBackend final : public PeripheralBackend {
       const PeripheralResource& r) override {
     const auto& settings = r.config.uart().settings();
     ABSL_ASSIGN_OR_RETURN(auto actual, system_->Controller(settings.port(), true));
-    if (actual != r.config.uart().controller())
+    if (actual.name != r.config.uart().controller())
       return absl::FailedPreconditionError("UART controller identity mismatch");
-    robot::comm::Comm c;
-    c.set_comm_type(robot::comm::SERIAL);
-    c.set_transport_type(robot::comm::BYTE_STREAM);
-    *c.mutable_serial_config() = settings;
-    ABSL_ASSIGN_OR_RETURN(auto transport, robot::comm::CommFactory::CreateComm(c));
-    return robot::comm::GetCommTransport<robot::comm::ByteStream>(transport);
+    return robot::comm::CommFactory::CreateVerifiedSerialByteStream(settings, actual.device_key);
   }
 
  private:

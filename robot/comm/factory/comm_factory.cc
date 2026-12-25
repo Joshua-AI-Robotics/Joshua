@@ -145,10 +145,14 @@ absl::StatusOr<CommTransport> CreatePairedEthercat(const EthercatConfig& config)
                                         absl::Microseconds(t.response_timeout_us())}};
 }
 
-absl::StatusOr<std::shared_ptr<Serial>> CreateSerial(const robot::comm::SerialConfig& config) {
+absl::StatusOr<std::shared_ptr<Serial>> CreateSerial(
+    const robot::comm::SerialConfig& config,
+    const std::optional<std::string>& expected_device_key = std::nullopt) {
   ABSL_RETURN_IF_ERROR(CommFactory::ValidateSerialConfig(config));
 
   ABSL_ASSIGN_OR_RETURN(auto identity, SerialIoOwner::Identify(config.port()));
+  if (expected_device_key && identity.key != *expected_device_key)
+    return absl::FailedPreconditionError("Serial device differs from verified controller");
   const auto timeout = [](const SerialConfig& c) {
     return c.has_exchange_timeout_ms() ? c.exchange_timeout_ms() : kDefaultSerialExchangeTimeoutMs;
   };
@@ -166,6 +170,8 @@ absl::StatusOr<std::shared_ptr<Serial>> CreateSerial(const robot::comm::SerialCo
     if (!resources.frames.expired())
       return absl::InvalidArgumentError("FRAME_STREAM cannot share a port with request-only users");
     if (auto serial = resources.serial.lock()) {
+      if (expected_device_key && serial->identity().key != *expected_device_key)
+        return absl::FailedPreconditionError("Serial owner differs from verified controller");
       const auto& existing = resources.config;
       if (existing.baudrate() != config.baudrate())
         return absl::InvalidArgumentError("Serial port " + config.port() +
@@ -185,11 +191,12 @@ absl::StatusOr<std::shared_ptr<Serial>> CreateSerial(const robot::comm::SerialCo
       return serial;
     }
   }
-  ABSL_ASSIGN_OR_RETURN(auto serial,
-                        Serial::Create(config.port(),
-                                       static_cast<int>(config.baudrate()),
-                                       std::chrono::milliseconds(config.post_open_settle_ms()),
-                                       SerialOptions(config)));
+  ABSL_ASSIGN_OR_RETURN(
+      auto serial,
+      Serial::Create(expected_device_key ? identity.canonical_path : config.port(),
+                     static_cast<int>(config.baudrate()),
+                     std::chrono::milliseconds(config.post_open_settle_ms()),
+                     SerialOptions(config)));
   if (serial->identity().key != identity.key)
     return absl::UnavailableError("Serial device changed during factory open");
   PortResources resources;
@@ -358,6 +365,19 @@ absl::StatusOr<CommTransport> CommFactory::CreateComm(const robot::comm::Comm& c
 void CommFactory::SetCommTransportFactoryForTesting(
     std::function<absl::StatusOr<CommTransport>(const robot::comm::Comm&)> factory) {
   g_comm_transport_factory_for_testing = std::move(factory);
+}
+
+absl::StatusOr<std::shared_ptr<ByteStream>> CommFactory::CreateVerifiedSerialByteStream(
+    const SerialConfig& config, const std::string& expected_device_key) {
+  if (expected_device_key.empty())
+    return absl::InvalidArgumentError("Missing verified serial device key");
+  Comm comm;
+  comm.set_comm_type(SERIAL);
+  comm.set_transport_type(BYTE_STREAM);
+  *comm.mutable_serial_config() = config;
+  ABSL_RETURN_IF_ERROR(ValidateSerialCommConfig(comm));
+  ABSL_ASSIGN_OR_RETURN(auto serial, CreateSerial(config, expected_device_key));
+  return std::static_pointer_cast<ByteStream>(serial);
 }
 
 std::vector<SerialDiagnostics> CommFactory::SnapshotSerialConnections() {
