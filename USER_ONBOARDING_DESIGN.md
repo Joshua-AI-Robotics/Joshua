@@ -98,8 +98,9 @@ If the user accepts, follow the guided integration workflow in a contributor che
 | Shallow clone of `master` | Less history to download. Code, presets and skills stay together. | Current files still take space. Versions vary by install date. Contributors may need full history. |
 | Shared user-level links | Switch projects or assistants without repeating setup. | Updates affect every project. Moving the checkout requires repairing links and registrations. |
 | Check on use, update on request | Git versions code and skills together without a plugin or background service. | Idle installs can fall behind. Apply updates between sessions. |
-| Defer Docker, ROS, GPU tools and MCP | Users can explore immediately. | The first build or observation takes longer. Explain costs and ask before privileged changes. |
-| Local, read-only MCP over stdio | Users choose the data source. No inbound port or cloud service. | A connection alone can’t confirm the robot’s state. Remote access is out of scope. |
+| Set up Docker, ROS and GPU tools only when needed | Users can explore Joshua immediately. | First use takes longer. Explain setup costs and ask before privileged changes. |
+| Include the local MCP server and activate it on request | Assistants can observe a running robot through a read-only connection. | Users must approve setup and select a data source. |
+| Communicate locally over stdio | No inbound port, cloud service or always-on daemon is required. | Remote MCP access is out of scope. |
 
 Revisit `uvx` or `npx` if updates and removal outgrow the shell installer. Both add a prerequisite and a release workflow.
 
@@ -172,7 +173,9 @@ Read Joshua guides from the installation and user files from the workspace. Neve
 
 ## 5. Local MCP server and runtime attachment
 
-[PR #203](https://github.com/joshuarobotics/Joshua/pull/203) separated guidance from observation. The optional server runs on the user’s machine. Each opted-in assistant starts `scripts/joshua_mcp.sh serve` locally. The script runs the server in Docker and uses standard input and output (stdio). Disconnecting the assistant doesn’t affect the robot runtime. No cloud service, inbound port or always-on daemon is required.
+**Joshua ships with a local, read-only MCP server. Activation is optional.** Users can [explore Joshua and configure hardware](https://github.com/joshuarobotics/Joshua/pull/203) without activating it. Offer setup when they ask to observe a running robot.
+
+Once enabled, each assistant starts `scripts/joshua_mcp.sh serve` on the user’s machine. The script runs the server in Docker and communicates over standard input and output (stdio). Connecting alone doesn’t confirm the robot’s state. Disconnecting leaves the robot runtime unaffected.
 
 The [current setup](https://github.com/joshuarobotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/docs/MCP_SETUP.md#L37-L40) requires Ubuntu 22.04 or 24.04 on x86-64, Python 3, Docker Engine and Compose v2+. These requirements apply to local observation. Builds and simulations have their own prerequisites.
 
