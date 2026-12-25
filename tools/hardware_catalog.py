@@ -36,8 +36,9 @@ LEGACY_HARDWARE_SCOPE = {
     "ti-lp-am243": ["uart"],
 }
 LEGACY_ATTESTATION = {
-    "basis": "Project owner confirmed existing integrated hardware; historical validation "
-    "attestation, not a newly executed or independently reviewed test.",
+    "basis": "Project owner confirmed existing integrated hardware; "
+    "historical validation attestation, not a newly executed or independently "
+    "reviewed test.",
     "date": "2026-12-25",
     "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
     "reviewed_by": "hsmoon5458",
