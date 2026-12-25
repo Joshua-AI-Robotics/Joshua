@@ -7,6 +7,7 @@ cc_library(
     srcs = ["board_resources.cc"],
     hdrs = ["board_resources.h"],
     deps = [
+        "//robot/board/joshua_wire:peripheral_codec",
         "//robot/board/pin:peripheral_resource",
         "//robot/comm/linux_bus:bus_validation",
         "//robot/comm/serial:serial_config_validation",

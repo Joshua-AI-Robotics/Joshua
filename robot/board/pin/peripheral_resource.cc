@@ -110,6 +110,25 @@ absl::StatusOr<std::vector<PeripheralResource>> ResolvePeripheralClaims(
         ABSL_RETURN_IF_ERROR(pin(p.rx(), PinFunction::kUart, {}));
         break;
       }
+      case BoardPeripheral::kDigital: {
+        if (host)
+          return absl::InvalidArgumentError("Host digital pins belong in host_gpio_config.pins");
+        auto d = c.digital();
+        if ((!d.name().empty() && d.name() != c.name()) ||
+            (!d.purpose().empty() && d.purpose() != c.purpose()))
+          return absl::InvalidArgumentError(
+              "Digital pin name/purpose must match peripheral identity");
+        d.set_name(c.name());
+        d.set_purpose(c.purpose());
+        ABSL_ASSIGN_OR_RETURN(auto resolved, ResolvePin(*profile, d));
+        *resource.config.mutable_digital() = d;
+        PeripheralClaim q{PinIdentity(*profile, resolved.info), {}};
+        ABSL_RETURN_IF_ERROR(claim(q));
+        resource.claims.push_back(std::move(q));
+        resource.pins.push_back(resolved.info);
+        resource.digital = std::move(resolved);
+        break;
+      }
       default:
         return absl::InvalidArgumentError("Peripheral operation is absent");
     }

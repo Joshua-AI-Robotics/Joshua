@@ -85,6 +85,25 @@ class ValidationCliTest(unittest.TestCase):
                 self.assertEqual(process.returncode, 0)
                 self.assertEqual(report["result"], "valid")
 
+    def test_esp32_pwm_frequency_respects_native_resolution(self):
+        preset = BINARY.parent / "config_preset/example/esp32_peripherals.pbtxt"
+        source = preset.read_text()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "esp32.pbtxt"
+            for frequency, expected in [(1000, 0), (19531, 0), (19532, 1), (100000, 1)]:
+                with self.subTest(frequency=frequency):
+                    path.write_text(
+                        source.replace(
+                            "frequency_hz: 1000 initial_duty_cycle",
+                            f"frequency_hz: {frequency} initial_duty_cycle",
+                            1,
+                        )
+                    )
+                    process, report = self.run_validator(
+                        "--config", str(path), input_path=path
+                    )
+                    self.assertEqual(process.returncode, expected, report)
+
     def test_camera_pixel_format_is_checked_before_launch(self):
         config = """robot { perceptions { single_perceptions {
           sensor_name: "camera" sensor_type: IMAGE
@@ -409,6 +428,24 @@ robot {
                         )
                     )
                 )
+                if label.startswith("//firmware/"):
+                    self.assertIn(
+                        label,
+                        {
+                            "//firmware/common:joshua_wire_ethercat",
+                            "//firmware/common:joshua_wire_ethercat.h",
+                            "//firmware/common:joshua_wire_peripheral",
+                            "//firmware/common:joshua_wire_peripheral.c",
+                            "//firmware/common:joshua_wire_peripheral.h",
+                            "//firmware/common:joshua_wire",
+                            "//firmware/common:joshua_wire.c",
+                            "//firmware/common:joshua_wire.h",
+                            "//firmware/common:joshua_wire_commands",
+                            "//firmware/common:joshua_wire_commands.c",
+                            "//firmware/common:joshua_wire_commands.h",
+                        },
+                        "validator depends on firmware execution",
+                    )
                 if label.startswith("//simulation:"):
                     self.fail("validator depends on simulation runtime")
                 if label.startswith("//robot/board/factory:"):
@@ -426,6 +463,9 @@ robot {
                         {
                             "//robot/board/joshua_wire:coordinator_policy",
                             "//robot/board/joshua_wire:coordinator_policy.h",
+                            "//robot/board/joshua_wire:peripheral_codec",
+                            "//robot/board/joshua_wire:peripheral_codec.cc",
+                            "//robot/board/joshua_wire:peripheral_codec.h",
                         },
                         "validator depends on the MCU runtime coordinator",
                     )

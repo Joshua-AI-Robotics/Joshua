@@ -10,6 +10,7 @@ struct PeripheralClaim {
 };
 struct PeripheralResource {
   BoardPeripheral config;
+  std::optional<PinResource> digital;
   std::vector<PinInfo> pins;  // PWM; SPI clock/MOSI/MISO/CS; I2C SDA/SCL; UART TX/RX.
   std::vector<PeripheralClaim> claims;
 };

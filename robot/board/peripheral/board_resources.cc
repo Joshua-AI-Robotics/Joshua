@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "robot/board/joshua_wire/peripheral_codec.h"
 #include "robot/comm/linux_bus/bus_validation.h"
 #include "robot/comm/serial/serial_config_validation.h"
 #include "utils/status_macros.h"
@@ -24,8 +25,9 @@ absl::Status ValidateSettings(const PinProfile& profile, const BoardPeripheral& 
     const auto& p = c.uart();
     const auto& settings = p.settings();
     if ((host && (p.bus_index() || p.controller().empty())) ||
-        (!host && (p.bus_index() < 1 || p.bus_index() > profile.uart_count ||
-                   !settings.port().empty() || !p.controller().empty())))
+        (!host &&
+         (p.bus_index() < 1 || p.bus_index() > profile.uart_count || !settings.port().empty() ||
+          !p.controller().empty() || settings.has_io_policy())))
       return absl::InvalidArgumentError(
           "UART requires Linux controller selector or supported MCU bus");
     if (!settings.baudrate() || settings.baudrate() > 4000000 ||
@@ -66,6 +68,9 @@ absl::StatusOr<BoardResources> ResolveBoardResources(const Board& board) {
   ABSL_ASSIGN_OR_RETURN(
       result.peripherals,
       ResolvePeripheralClaims(result.config, *result.profile, result.pins, wiring.outputs));
+  if (!host) {
+    ABSL_RETURN_IF_ERROR(ValidateNativePeripherals(*result.profile, result.peripherals));
+  }
   return result;
 }
 }  // namespace robot::board

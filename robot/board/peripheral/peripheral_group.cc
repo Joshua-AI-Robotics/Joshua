@@ -63,23 +63,26 @@ class Pwm final : public PwmOutput, public Gate<PwmOutput> {
   absl::Status SetDutyCycle(double v) override {
     std::lock_guard lock(mutex_);
     if (!target_) return absl::FailedPreconditionError("PWM handle closed");
+    if (!status_.ok()) return status_;
     return target_->SetDutyCycle(v);
   }
   absl::Status Enable() override {
     std::lock_guard lock(mutex_);
     if (!target_) return absl::FailedPreconditionError("PWM handle closed");
+    if (!status_.ok()) return status_;
     return target_->Enable();
   }
   absl::Status Disable() override {
     std::lock_guard lock(mutex_);
-    if (!target_) return absl::FailedPreconditionError("PWM handle closed");
+    if (!target_) return status_;
     return target_->Disable();
   }
   absl::Status Close() override {
     std::lock_guard lock(mutex_);
     if (!target_) return status_;
     status_ = target_->Close();
-    target_.reset();
+    // Retain a busy endpoint for a later Close or board teardown only.
+    if (!absl::IsResourceExhausted(status_)) target_.reset();
     return status_;
   }
 

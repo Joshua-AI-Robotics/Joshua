@@ -9,9 +9,13 @@ cc_library(
     deps = [
         ":joshua_wire_coordinator",
         ":joshua_wire_session",
+        ":peripheral_backend",
         "//firmware/common:joshua_watchdogs",
+        "//firmware/common:joshua_wire_peripheral",
         "//firmware/common:joshua_wire_profiles",
         "//robot/board/interfaces:board_interfaces",
+        "//robot/board/peripheral:board_resources",
+        "//robot/board/peripheral:peripheral_group",
         "//robot/board/pin:pin_resource",
         "//robot/board/proto:board_cc_proto",
         "//robot/comm/factory:comm_factory",
@@ -61,6 +65,7 @@ cc_test(
     deps = [
         "//config:config_utils",
         "//firmware/common:joshua_wire_stream",
+        "//firmware/common:peripheral_test_firmware",
         "//firmware/common:stepdir_test_firmware",
         "//robot/board/factory:board_factory",
         "//robot/board/joshua_wire/testing:board_config",
@@ -77,6 +82,7 @@ cc_library(
     deps = [
         "//firmware/common:joshua_wire",
         "//firmware/common:joshua_wire_commands",
+        "//firmware/common:joshua_wire_peripheral",
         "//firmware/common:joshua_wire_profiles",
         "//firmware/common:joshua_wire_sensor_stream",
         "//robot/comm/interfaces:correlated_cyclic_transport",
@@ -213,6 +219,40 @@ cc_test(
         "//firmware/common:joshua_wire_stream",
         "//robot/comm/factory:comm_factory",
         "//utils:joshua_runtime",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "peripheral_backend",
+    srcs = ["peripheral_backend.cc"],
+    hdrs = ["peripheral_backend.h"],
+    deps = [
+        ":peripheral_codec",
+        "//firmware/common:joshua_wire_peripheral",
+        "//robot/board/peripheral:peripheral_group",
+        "//utils:status_macros",
+    ],
+)
+
+cc_library(
+    name = "peripheral_codec",
+    srcs = ["peripheral_codec.cc"],
+    hdrs = ["peripheral_codec.h"],
+    visibility = ["//robot/board/peripheral:__pkg__"],
+    deps = [
+        "//firmware/common:joshua_wire_peripheral",
+        "//robot/board/pin:peripheral_resource",
+        "//utils:status_macros",
+    ],
+)
+
+cc_test(
+    name = "peripheral_backend_test",
+    srcs = ["peripheral_backend_test.cc"],
+    deps = [
+        ":peripheral_backend",
+        "//robot/board/peripheral:peripheral_group",
         "@googletest//:gtest_main",
     ],
 )
