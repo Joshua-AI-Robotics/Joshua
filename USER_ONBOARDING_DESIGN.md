@@ -10,10 +10,10 @@ Today the homepage sends visitors to GitHub, where the quick start begins with h
 
 The homepage offers **Get Joshua** with one copy button and a plain Git alternative. Include the installer version, a link to inspect it and the prerequisites for each command. Keep a direct Git link for contributors.
 
-**Proposed command for Bash with curl, Git and mktemp**
+**Proposed command for Bash with curl and Git**
 
 ```bash
-(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' -o "$f" https://joshua-ai-robotics.org/install.sh && test -s "$f" && bash "$f")
+(script=$(curl -qfsSL --proto '=https' https://joshua-ai-robotics.org/install.sh) && test -n "$script" && bash -c "$script")
 ```
 
 The installer runs **without prompts** on a clean machine with the listed prerequisites. The installer locates the shared installation or creates it under `~/Documents/GitHub/Joshua-AI-Robotics`. It links the skills at user scope for detected clients, verifies the links and prints the installation path. The assistant retains its own workspace trust and permission prompts.
@@ -121,7 +121,7 @@ Validate the candidate’s canonical skill files before switching. On success, r
 
 **Removal.** Disconnect Joshua from clients that opted in. Remove only verified Joshua-owned links and the installation record. Leave checkout deletion to the user.
 
-**Installer download.** The subshell creates a private temporary file, limits curl to HTTPS and runs Bash only after a successful, nonempty download. Cleanup runs on shell exit. Preserve the download or installer failure status. Streaming directly into Bash can run partial input and hide a failed transfer. Serve the script with a content length so curl can detect truncation.
+**Installer download.** The subshell holds the script in memory until curl finishes. It follows HTTPS redirects only and runs the installer only if curl succeeds and the script is nonempty. Serve the script with a `Content-Length` header so curl can detect a short transfer. Keep the script small enough to pass as a single argument to `bash -c`. It has no local script path, so resolve files from the verified checkout.
 
 **Trust boundary.** The shortcut trusts the website. A successful download and a recorded checkout SHA do not authenticate the script. Publish an inspectable, versioned installer and a separate verification path for users who want to check its provenance before execution. For example, publish an [artifact attestation](https://cli.github.com/manual/gh_attestation_verify) and document the expected repository and build workflow. Never request `sudo`, install missing system packages or change shell startup files during onboarding.
 
@@ -202,7 +202,8 @@ Bind an authorized attachment to the selected source and runtime `instance_id`. 
 | Repeat setup from another project or simultaneous setup in two clients | One recorded installation, no duplicate clone, no changes to existing branches, worktrees or local edits. |
 | Missing recorded path or conflicting registrations | Display the conflict without creating a second installation. Confirm repair before changing any paths. |
 | Existing unrelated MCP servers | Activating Joshua preserves all other server entries. Each opted-in client uses the same Joshua launcher. |
-| HTTP error, truncated response or empty download | Nonzero exit, no installer execution, no temporary file left behind. A completed installer propagates its own exit status. |
+| HTTP error, redirect to HTTP, short transfer or empty download | Exit with a nonzero status without running the installer. |
+| Successful download, direct or via HTTPS redirect | Run the installer once and return its exit status, including failures. |
 | Missing Git, missing `master` or occupied destination | A specific recovery message, no false success and no lost user files. |
 | Onboarding and MCP start concurrently | One remote check per 24-hour window after success. The MCP handshake completes without waiting for Git. |
 | Offline or missing remote branch on repeat use | Existing checkout remains usable. Freshness is unknown and the previous success timestamp is unchanged. |
