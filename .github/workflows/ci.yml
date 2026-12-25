@@ -20,6 +20,9 @@ jobs:
       - name: Build lint image
         run: docker compose build lint
 
+      - name: Test offline contribution-assignment preview
+        run: python3 hooks/contribution_assignment_preview_test.py
+
       - name: Test lint enforcement
         run: docker compose run --rm -T lint python3 hooks/lint_check_test.py
 

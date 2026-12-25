@@ -61,6 +61,7 @@ evidence workflow and the outstanding physical qualification gates.
 | Typed observation metadata and reader contract | [MCP AGENTS.md](../tools/mcp/AGENTS.md#typed-observation-contract) |
 | Shared C++ robot clock, configuration, and integration checklist | [ROBOT_TIME.md](ROBOT_TIME.md) |
 | AI stack (inference, models, deps) | [../ai/AGENTS.md](../ai/AGENTS.md) |
+| Contributor copyright assignment workflow and inactive preview | [CONTRIBUTION_ASSIGNMENT.md](CONTRIBUTION_ASSIGNMENT.md) |
 | Source-linked catalog of implemented components and representative presets | [SUPPORTED_COMPONENTS.md](SUPPORTED_COMPONENTS.md) |
 | Hardware validation catalog, templates, setups, specifications and provenance | [hardware_catalog/AGENTS.md](hardware_catalog/AGENTS.md) |
 | Supported hardware models, aliases, drivers, presets, and intended scope | [SUPPORTED_HARDWARE.md](SUPPORTED_HARDWARE.md) |

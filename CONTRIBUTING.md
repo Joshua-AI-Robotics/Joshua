@@ -10,6 +10,7 @@ for people and coding agents. Start with its [contribution workflow](AGENTS.md#c
   Run the lint regression tests with `docker compose run --rm lint python3 hooks/lint_check_test.py`.
 - [Pull requests and review](AGENTS.md#pull-requests-and-review)
 - [Contribution rights and licensing](AGENTS.md#contribution-rights-and-licensing)
+- [Contributor copyright assignment workflow and inactive preview](docs/CONTRIBUTION_ASSIGNMENT.md)
 - [Releases and versioning](AGENTS.md#releases-and-versioning) — run `python3 hooks/version_check.py` locally to check that `MODULE.bazel` matches `VERSION`, as CI does.
 - [Hardware catalog contributions](docs/hardware_catalog/AGENTS.md#add-a-device-or-validation-run)
 - [Hardware authorization](AGENTS.md#hardware-safety--read-this-first)
