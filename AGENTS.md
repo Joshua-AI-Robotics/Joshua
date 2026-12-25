@@ -312,8 +312,34 @@ still depend on the repository's branch-protection configuration.
 Report bugs with reproduction steps, environment details, and logs through
 [GitHub issues](https://github.com/Joshua-AI-Robotics/Joshua/issues). Feature requests
 should name the concrete problem and affected setup. Report vulnerabilities through
-[SECURITY.md](SECURITY.md). Contributions use the repository's Apache 2.0 license
-and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+[SECURITY.md](SECURITY.md). Contributions follow the [Code of Conduct](CODE_OF_CONDUCT.md)
+and the rights and licensing rules below.
+
+### Contribution rights and licensing
+
+Submit only material you have the right to contribute. Original contributions
+intentionally submitted for inclusion are offered under the repository's
+[Apache 2.0 license](LICENSE), unless stated otherwise or covered by a valid
+separate agreement. Identify third-party or previously licensed material,
+its source and license, any changes made, and required notices. Do not submit
+employer-owned, confidential, or otherwise restricted material without proper
+authorization. Raise uncertain rights with maintainers privately before merge.
+
+Copyright assignment requires a separate signed agreement with the actual
+rights holder and identified recipient. A commit, pull request, sign-off,
+copyright header, or merge does not by itself establish an assignment. Preserve
+the contributor's authorship credit and any applicable prior license or
+attribution. Do not represent unassigned or third-party material as owned by
+the project. Contributions do not by themselves establish employment, equity,
+management authority, or a right to compensation; separate signed agreements
+and applicable law govern those matters.
+
+Where a contributor agreement is required, maintainers must use a reviewed
+agreement and verify assent and authority before claiming transferred rights.
+Keep signed agreements and private personal information outside public issues,
+PRs and source history. See [NOTICE](NOTICE) and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for existing notices and
+distribution review requirements.
 
 ### Releases and versioning
 
