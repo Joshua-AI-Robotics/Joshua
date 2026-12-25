@@ -38,7 +38,7 @@ class DeviceCatalogTest(unittest.TestCase):
         return copy.deepcopy(self.devices["sunplus-spca2281-xwf-1080p"])
 
     def test_one_file_contains_all_existing_history_and_inline_evidence(self):
-        self.assertEqual(len(self.devices), 5)
+        self.assertIn("nowth-usb-lavalier", self.devices)
         tests = [t for d in self.devices.values() for t in d["validation_history"]]
         self.assertEqual(len(tests), 13)
         self.assertEqual(sum(t["result"] == "failed" for t in tests), 4)
@@ -236,7 +236,7 @@ class DeviceCatalogTest(unittest.TestCase):
     def test_queries_are_device_first_and_history_paginates(self):
         result = query_catalog()
         validate_query_report(result)
-        self.assertEqual(len(result["data"]["entries"]), 5)
+        self.assertEqual(len(result["data"]["entries"]), len(self.devices))
         self.assertNotIn("notes", json.dumps(result["data"]["entries"]))
         self.assertEqual(
             query_catalog(kind="camera")["data"]["entries"][0]["id"],
@@ -310,7 +310,10 @@ class DeviceCatalogTest(unittest.TestCase):
             )
             d.pop("compatibility", None)
             (root / "another-camera.json").write_text(json.dumps(d))
-            self.assertEqual(len(load_devices(root, check_files=False)), 6)
+            self.assertEqual(
+                set(load_devices(root, check_files=False)),
+                set(self.devices) | {"another-camera"},
+            )
 
     def test_history_allows_append_and_integration_notes_but_preserves_past_tests(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -370,7 +373,8 @@ class DeviceCatalogTest(unittest.TestCase):
 
     def test_cli_queries_honor_explicit_kind_without_filtering_by_default(self):
         for view, kind, count in (
-            ("devices", None, 5),
+            ("devices", None, len(self.devices)),
+            ("devices", "sensor", 1),
             ("devices", "camera", 1),
             ("devices", "board", 4),
             ("devices", "actuator", 0),

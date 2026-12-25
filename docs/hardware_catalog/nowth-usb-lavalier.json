@@ -1,0 +1,39 @@
+{
+  "schema_version": 2,
+  "id": "nowth-usb-lavalier",
+  "kind": "sensor",
+  "manufacturer": "NowTH",
+  "model": "USB Lavalier Microphone (B0929CQSX4)",
+  "aliases": ["USB PnP Sound Device"],
+  "revisions": [],
+  "identifiers": {
+    "asin": "B0929CQSX4",
+    "usb_vid_pid": "08bb:2902"
+  },
+  "capabilities": ["audio-capture"],
+  "specifications": [],
+  "integration": {
+    "status": "integrated",
+    "driver": "AlsaAudio",
+    "implementations": [
+      "robot/perception/audio/alsa_audio.cc",
+      "ros2/audio_publisher.cc"
+    ],
+    "presets": ["config/config_preset/example/nowth_usb_microphone.pbtxt"],
+    "guide": "robot/perception/AGENTS.md",
+    "support_scope": "Linux USB audio capture via ALSA plughw. The example requests 16 kHz mono signed 16-bit PCM in 320-frame chunks on /audio/pcm."
+  },
+  "documentation": ["https://www.amazon.com/dp/B0929CQSX4"],
+  "maintainers": [],
+  "category_details": {
+    "quantity": "Microphone signal",
+    "units": "PCM counts",
+    "calibration": null
+  },
+  "validation_history": [],
+  "support_history": [],
+  "limitations": [
+    "The observed unit advertises 44100 and 48000 Hz mono S16_LE capture. The example relies on ALSA rate conversion.",
+    "The USB ID and card name are generic. Check arecord -l and /proc/asound/cards before selecting CARD=Device, especially with multiple USB inputs."
+  ]
+}
