@@ -52,31 +52,39 @@ class Pwm final : public PwmOutput {
   }
   absl::Status Close() override {
     std::lock_guard lock(mutex_);
-    if (closed_ && !release_pending_) return status_;
-    closed_ = true;
-    // RELEASE can be busy during motion. DISABLE remains legal and must
-    // complete before a closed handle can leave a deferred release behind.
-    if (!release_pending_) {
-      status_ = e_.Call(JW_PERIPHERAL_DISABLE).status();
+    if (state_ == State::kClosed) return status_;
+    if (state_ == State::kOpen) state_ = State::kDisablePending;
+    if (state_ == State::kDisablePending) {
+      status_ = RetryDisable();
       if (!status_.ok()) return status_;
     }
     status_ = e_.Call(JW_PERIPHERAL_RELEASE).status();
-    release_pending_ = absl::IsResourceExhausted(status_);
+    state_ = absl::IsResourceExhausted(status_) ? State::kReleasePending : State::kClosed;
     return status_;
   }
 
  private:
   absl::Status Call(uint8_t op, const std::vector<uint8_t>& d = {}) {
     std::lock_guard lock(mutex_);
-    // Group teardown disables outputs before retrying deferred releases.
-    if (release_pending_ && op == JW_PERIPHERAL_DISABLE) return absl::OkStatus();
-    if (closed_) return absl::FailedPreconditionError("PWM closed");
+    if (op == JW_PERIPHERAL_DISABLE) {
+      if (state_ == State::kDisablePending) return RetryDisable();
+      if (state_ == State::kReleasePending) return absl::OkStatus();
+    }
+    if (state_ != State::kOpen) return absl::FailedPreconditionError("PWM closed");
     return e_.Call(op, d).status();
+  }
+  enum class State { kOpen, kDisablePending, kReleasePending, kClosed };
+  absl::Status RetryDisable() {
+    status_ = e_.Call(JW_PERIPHERAL_DISABLE).status();
+    if (status_.ok())
+      state_ = State::kReleasePending;
+    else if (!absl::IsResourceExhausted(status_))
+      state_ = State::kClosed;
+    return status_;
   }
   Endpoint e_;
   std::mutex mutex_;
-  bool closed_ = false;
-  bool release_pending_ = false;
+  State state_ = State::kOpen;
   absl::Status status_;
 };
 class Spi final : public robot::comm::SpiTransport {

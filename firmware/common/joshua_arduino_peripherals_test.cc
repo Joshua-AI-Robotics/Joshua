@@ -79,6 +79,7 @@ class ArduinoPeripheralTest : public ::testing::Test {
     Serial1 = HardwareSerial();
     SPI = SPIClass();
     SPI1 = SPIClass();
+    spi_begin_fails = false;
     StepDirDeviceInit(33, "adapter-test", [](uint8_t p) { return p < 40; });
     ASSERT_TRUE(JoshuaArduinoPeripheralsInit());
     ASSERT_EQ(Core(JW_CMD_RESET_SESSION, {}).status, JW_STATUS_OK);
@@ -145,6 +146,27 @@ TEST_F(ArduinoPeripheralTest, SpiModeTranslationAndI2cRepeatedStartUseNativeApis
   Wire.short_read = true;
   EXPECT_EQ(Call(1, JW_PERIPHERAL_TRANSFER, {JW_PERIPHERAL_I2C, 0, 2}).status,
             JW_STATUS_OUTCOME_UNKNOWN);
+  EXPECT_TRUE(StepDirDeviceRuntime()->estopped);
+}
+TEST_F(ArduinoPeripheralTest, Esp32SpiStartupFailureDoesNotAcknowledgeConfiguration) {
+  if (teensy) GTEST_SKIP();
+  spi_begin_fails = true;
+  const jw_peripheral_config_t config{JW_PERIPHERAL_SPI, 0, {18, 23, 19, 13}, 1000000, 0, 0, 0};
+  Bytes bytes(18);
+  ASSERT_EQ(jw_encode_peripheral_config(bytes.data(), bytes.size(), &config), 18);
+  EXPECT_EQ(Call(0, JW_PERIPHERAL_CONFIGURE, bytes).status, JW_STATUS_OUTCOME_UNKNOWN);
+  EXPECT_TRUE(StepDirDeviceRuntime()->estopped);
+  EXPECT_EQ(pin_values[13], HIGH);
+  EXPECT_EQ(modes[13], INPUT);
+}
+TEST_F(ArduinoPeripheralTest, Esp32UartStartupFailureDoesNotAcknowledgeConfiguration) {
+  if (teensy) GTEST_SKIP();
+  Serial1.fail_begin = true;
+  const jw_peripheral_config_t config{JW_PERIPHERAL_UART, 1, {17, 16, 255, 255}, 115200, 0, 0, 0};
+  Bytes bytes(18);
+  ASSERT_EQ(jw_encode_peripheral_config(bytes.data(), bytes.size(), &config), 18);
+  EXPECT_EQ(Call(0, JW_PERIPHERAL_CONFIGURE, bytes).status, JW_STATUS_OUTCOME_UNKNOWN);
+  EXPECT_FALSE(Serial1.started);
   EXPECT_TRUE(StepDirDeviceRuntime()->estopped);
 }
 TEST_F(ArduinoPeripheralTest, DigitalOutputStartsLowEvenWithHighLatch) {

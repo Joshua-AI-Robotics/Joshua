@@ -237,6 +237,7 @@ struct HostStepDirScheduler::State {
   std::mutex mutex;
   std::condition_variable changed;
   bool stopping = false;
+  bool started = false;
   // Interrupt a short unlocked spin on commands as well as shutdown.
   std::atomic<uint64_t> generation{0};
   void Wake() {
@@ -297,7 +298,8 @@ HostStepDirScheduler::~HostStepDirScheduler() {
 absl::Status HostStepDirScheduler::Start(
     const std::vector<HostStepDirResource>& channels,
     const std::map<std::string, std::shared_ptr<DigitalPin>>& pins) {
-  if (!channels_.empty() || state_->stopping)
+  std::lock_guard lock(state_->mutex);
+  if (!channels_.empty() || state_->started || state_->stopping)
     return absl::FailedPreconditionError("STEP/DIR scheduler already used");
   for (const auto& resource : channels) {
     auto enable = pins.find(resource.enable.identity());
@@ -311,16 +313,21 @@ absl::Status HostStepDirScheduler::Start(
     if (!channels_.emplace(resource.index, std::move(channel)).second)
       return absl::InvalidArgumentError("Duplicate STEP/DIR channel");
   }
-  if (channels_.empty()) return absl::OkStatus();
-  try {
-    worker_ = joshua::StartWorker("host STEP/DIR", [this] { Run(); });
-  } catch (...) {
-    return absl::ResourceExhaustedError("Cannot start board STEP/DIR scheduler");
+  if (!channels_.empty()) {
+    try {
+      worker_ = joshua::StartWorker("host STEP/DIR", [this] { Run(); });
+    } catch (...) {
+      return absl::ResourceExhaustedError("Cannot start board STEP/DIR scheduler");
+    }
   }
+  state_->started = true;
   return absl::OkStatus();
 }
 
 absl::StatusOr<std::shared_ptr<BoardChannel>> HostStepDirScheduler::Open(uint32_t index) const {
+  std::lock_guard lock(state_->mutex);
+  if (!state_->started || state_->stopping)
+    return absl::FailedPreconditionError("STEP/DIR scheduler is not running");
   if (channels_.empty()) return absl::UnimplementedError("No host STEP/DIR channels configured");
   auto it = channels_.find(index);
   if (it == channels_.end()) return absl::NotFoundError("Host STEP/DIR channel is undeclared");

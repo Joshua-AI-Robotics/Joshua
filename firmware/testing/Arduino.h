@@ -40,7 +40,8 @@ class FakeArduinoSerial {
     started = true;
   }
   void begin(int, int, int rx_pin, int tx_pin) {
-    started = true;
+    started = !fail_begin;
+    if (!started) return;
     rx = rx_pin;
     tx = tx_pin;
   }
@@ -53,6 +54,10 @@ class FakeArduinoSerial {
   void setTX(int p) {
     tx = p;
   }
+  explicit operator bool() const {
+    return started;
+  }
+  bool fail_begin = false;
   bool started = false;
   int rx = -1, tx = -1;
   void setTimeout(unsigned long) {}

@@ -17,11 +17,11 @@ class System final : public PeripheralSystem {
   std::vector<std::string> PwmChips() override {
     return chips;
   }
-  absl::StatusOr<std::string> Controller(const std::string&, bool) override {
-    return "pwm@98000";
+  absl::StatusOr<PeripheralControllerIdentity> Controller(const std::string&, bool) override {
+    return PeripheralControllerIdentity{"pwm@98000", {}};
   }
   absl::StatusOr<std::string> Read(const std::string& path) override {
-    if (path.ends_with("/npwm")) return "4\n";
+    if (path.size() >= 5 && path.compare(path.size() - 5, 5, "/npwm") == 0) return "4\n";
     return values.at(path) + "\n";
   }
   bool Exists(const std::string&) override {
@@ -35,7 +35,7 @@ class System final : public PeripheralSystem {
       exported = false;
     else if (path.find("/export") != std::string::npos)
       exported = true;
-    if (path.starts_with(base)) {
+    if (path.compare(0, base.size(), base) == 0) {
       if (path != base + "period" && values[base + "period"] == "0")
         return absl::InvalidArgumentError("Zero period");
       if (path == base + "period" &&

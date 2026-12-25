@@ -257,7 +257,8 @@ Teardown disables digital outputs and PWM before releasing bus endpoints and
 invalidates every retained handle. SPI/I2C errors are returned without automatic
 retry; a failed write may already have reached the target. Kernel SPI/I2C ioctls
 have driver-dependent completion time; configured I2C timeout is quantized by
-Linux and is not a hard wall-clock deadline. EmergencyStop cannot preempt an
+Linux and is not a hard wall-clock deadline. A successful I2C timeout change
+is adapter-wide and persists after closing its descriptor. EmergencyStop cannot preempt an
 in-flight kernel ioctl. Hardware stop timing, loopback and electrical behavior
 remain unqualified. Tests use fake syscalls/sysfs and real temporary file locks;
 no physical peripherals are exercised.

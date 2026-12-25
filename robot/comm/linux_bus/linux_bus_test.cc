@@ -6,6 +6,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <limits>
 #include <set>
 
 #include "gtest/gtest.h"
@@ -138,7 +139,13 @@ TEST(LinuxBusTest, I2cRepeatedStartSharesOwnerAndChecksShortCompletion) {
   ASSERT_TRUE(second.ok());
   EXPECT_EQ(io->open.size(), 1);
   EXPECT_EQ(*(*first)->Transfer({0x10}, 3), (std::vector<uint8_t>{0x5a, 0x5a, 0x5a}));
+  const auto transfers = io->messages;
   EXPECT_FALSE((*first)->Transfer(std::vector<uint8_t>(32), 1).ok());
+  EXPECT_EQ((*first)->Transfer({1, 2}, std::numeric_limits<size_t>::max()).status().code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ((*first)->Transfer(std::vector<uint8_t>(33), 0).status().code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(io->messages, transfers);
   io->short_transfer = true;
   EXPECT_FALSE((*second)->Transfer({}, 1).ok());
   EXPECT_FALSE((*first)->Transfer({}, 1).ok());
