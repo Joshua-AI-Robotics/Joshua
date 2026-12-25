@@ -9,6 +9,7 @@ absl::StatusOr<McuWiring> ResolveMcuWiring(const Board& input) {
   McuWiring wiring;
   auto& config = wiring.config;
   config = input;
+  if (config.board_type() == HOST_GPIO) return wiring;
   if (!config.has_pin_profile()) {
     for (const auto& channel : config.channels())
       if (channel.has_step_dir_wiring())

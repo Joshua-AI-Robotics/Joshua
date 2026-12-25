@@ -44,6 +44,7 @@ cc_test(
     srcs = ["pin_resource_test.cc"],
     deps = [
         ":pin_resource",
+        "//robot/board/peripheral:board_resources",
         "@googletest//:gtest_main",
     ],
 )

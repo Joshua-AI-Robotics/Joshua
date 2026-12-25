@@ -1,5 +1,6 @@
 #include "robot/board/host_gpio/host_gpio_board.h"
 
+#include <set>
 #include <utility>
 
 #include "absl/strings/str_cat.h"
@@ -113,6 +114,9 @@ absl::Status HostGpioBoard::InitResolved(const Board& config, const BoardResourc
                                 configured.empty() ? "/run/lock/joshua" : configured));
   }
   used_ = true;
+  std::set<std::string> public_names;
+  for (const auto& pin : config.host_gpio_config().pins()) public_names.insert(pin.name());
+  std::map<std::string, std::shared_ptr<DigitalPin>> acquired;
   for (auto& resource : resources) {
     auto request = backend_->Request(resource);
     if (!request.ok()) {
@@ -130,9 +134,13 @@ absl::Status HostGpioBoard::InitResolved(const Board& config, const BoardResourc
                        rollback.ok() ? "" : absl::StrCat("; rollback: ", rollback.message())));
     }
     auto pin = std::make_shared<Pin>(resource, std::move(*request));
-    pins_.emplace(pin->resource().config.name(), pin);
+    acquired.emplace(pin->resource().identity(), pin);
+    if (public_names.count(pin->resource().config.name()))
+      pins_.emplace(pin->resource().config.name(), pin);
     acquisition_order_.push_back(std::move(pin));
   }
+  auto started = scheduler_.Start(plan.channels, acquired);
+  if (!started.ok()) return CombineErrors(started, ClosePins());
   auto group = PeripheralGroup::Open(plan.peripherals, peripheral_backend_);
   if (!group.ok()) {
     const auto cleanup = ClosePins();
@@ -146,9 +154,10 @@ absl::Status HostGpioBoard::InitResolved(const Board& config, const BoardResourc
   return absl::OkStatus();
 }
 
-absl::StatusOr<std::shared_ptr<BoardChannel>> HostGpioBoard::OpenChannel(uint32_t) {
-  return absl::UnimplementedError(
-      "HOST_GPIO supports digital pins; PWM and STEP/DIR need qualified backends");
+absl::StatusOr<std::shared_ptr<BoardChannel>> HostGpioBoard::OpenChannel(uint32_t index) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!initialized_) return absl::FailedPreconditionError("GPIO board is not initialized");
+  return scheduler_.Open(index);
 }
 
 absl::StatusOr<std::shared_ptr<DigitalPin>> HostGpioBoard::OpenDigitalPin(const std::string& name) {
@@ -160,7 +169,7 @@ absl::StatusOr<std::shared_ptr<DigitalPin>> HostGpioBoard::OpenDigitalPin(const 
 }
 
 absl::Status HostGpioBoard::ClosePins() {
-  absl::Status result;
+  auto result = scheduler_.Close();
   for (auto it = acquisition_order_.rbegin(); it != acquisition_order_.rend(); ++it)
     result = CombineErrors(result, (*it)->Close());
   if (peripherals_) result = CombineErrors(result, peripherals_->Close());

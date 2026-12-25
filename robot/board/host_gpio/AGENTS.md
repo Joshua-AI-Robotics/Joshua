@@ -3,6 +3,12 @@
 Follow the repository [instructions](../../../AGENTS.md). The [API and operator
 guide](README.md) owns configuration examples, wiring and qualification status.
 
+`HostGpioBoard` owns exclusive GPIO requests, cooperative pin reservations and
+the lifetime of every host channel. Motor STEP, direction and enable pins are
+private to their channel; `OpenDigitalPin` must not expose those handles.
+Board teardown stops all axes and joins the shared worker,
+then releases pins and peripherals. Retained channels cannot revive closed pins.
+
 `HostStepDirPulse` owns position-target, direction and pulse-phase state. It
 emits at most one edge per service call, measures holds after completed writes,
 and never catches up with bursts. The board owns one shared scheduler.

@@ -4,6 +4,23 @@
 
 #include "utils/status_macros.h"
 namespace robot::board {
+absl::StatusOr<std::vector<PinResource>> ResolveHostPins(
+    const Board& board, const std::vector<HostStepDirResource>& channels) {
+  ABSL_ASSIGN_OR_RETURN(auto pins, ResolveHostGpioPins(board));
+  std::set<std::string> names, claims;
+  for (const auto& pin : pins) {
+    names.insert(pin.config.name());
+    claims.insert(pin.identity());
+  }
+  for (const auto& channel : channels) {
+    for (const auto* pin : {&channel.enable, &channel.step, &channel.direction}) {
+      if (!names.insert(pin->config.name()).second || !claims.insert(pin->identity()).second)
+        return absl::InvalidArgumentError("STEP/DIR conflicts with another host GPIO claim");
+      pins.push_back(*pin);
+    }
+  }
+  return pins;
+}
 bool HostStepDirTimingSupported(const StepDirConfig& config,
                                 const HostSoftwareStepDirConfig& timing) {
   const auto rate = config.max_pulse_rate_hz();

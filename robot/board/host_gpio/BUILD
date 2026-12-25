@@ -28,6 +28,7 @@ cc_library(
     hdrs = ["host_gpio_board.h"],
     deps = [
         ":gpio_backend",
+        ":host_step_dir",
         ":linux_gpio_backend",
         ":peripheral_backend",
         ":resource_leases",
@@ -44,6 +45,7 @@ cc_test(
     srcs = ["host_gpio_board_test.cc"],
     deps = [
         ":host_gpio_board",
+        "//utils:joshua_runtime",
         "@googletest//:gtest_main",
     ],
 )

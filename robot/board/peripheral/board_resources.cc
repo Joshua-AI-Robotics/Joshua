@@ -56,7 +56,11 @@ absl::StatusOr<BoardResources> ResolveBoardResources(const Board& board) {
     ABSL_ASSIGN_OR_RETURN(result.profile,
                           FindPinProfile(board.host_gpio_config().profile_id(),
                                          board.host_gpio_config().profile_version()));
-    ABSL_ASSIGN_OR_RETURN(result.pins, ResolveHostGpioPins(board));
+    ABSL_ASSIGN_OR_RETURN(result.channels, ResolveHostStepDirChannels(board));
+    for (const auto& channel : result.channels)
+      if (!HostStepDirTimingSupported(channel.config, channel.timing))
+        return absl::InvalidArgumentError("Unsupported host software STEP/DIR timing");
+    ABSL_ASSIGN_OR_RETURN(result.pins, ResolveHostPins(board, result.channels));
   } else if (!board.peripherals().empty()) {
     if (!wiring.profile) return absl::InvalidArgumentError("MCU peripherals require pin_profile");
     result.profile = wiring.profile;

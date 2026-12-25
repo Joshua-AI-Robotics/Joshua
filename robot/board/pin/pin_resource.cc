@@ -83,14 +83,14 @@ absl::StatusOr<std::vector<PinResource>> ResolveHostGpioPins(const Board& config
   if (config.board_type() != HOST_GPIO || !config.has_host_gpio_config() || config.name().empty())
     return absl::InvalidArgumentError("HOST_GPIO requires a board name and host_gpio_config");
   if (config.has_comm() || config.has_firmware() || config.has_joshua_wire_host_policy() ||
-      config.protocol() != BOARD_PROTOCOL_UNSPECIFIED || !config.channels().empty())
+      config.has_pin_profile() || config.protocol() != BOARD_PROTOCOL_UNSPECIFIED)
     return absl::InvalidArgumentError(
-        "HOST_GPIO digital pins do not accept comm, firmware, protocol or motor channels");
+        "HOST_GPIO uses host_gpio_config without comm, firmware, protocol or pin_profile");
   const auto& c = config.host_gpio_config();
   ABSL_ASSIGN_OR_RETURN(const auto* profile, FindPinProfile(c.profile_id(), c.profile_version()));
   if (profile->backend != PinBackend::kLinux)
     return absl::InvalidArgumentError("HOST_GPIO requires a Linux pin source");
-  if (c.pins().empty() && config.peripherals().empty())
+  if (c.pins().empty() && config.peripherals().empty() && config.channels().empty())
     return absl::InvalidArgumentError("HOST_GPIO has no configured pins/peripherals");
   std::set<std::string> names, claims;
   std::vector<PinResource> pins;

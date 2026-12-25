@@ -17,4 +17,6 @@ bool HostStepDirTimingSupported(const StepDirConfig& config,
                                 const HostSoftwareStepDirConfig& timing);
 absl::StatusOr<std::vector<HostStepDirResource>> ResolveHostStepDirChannels(const Board& config);
 
+absl::StatusOr<std::vector<PinResource>> ResolveHostPins(const Board&,
+                                                         const std::vector<HostStepDirResource>&);
 }  // namespace robot::board

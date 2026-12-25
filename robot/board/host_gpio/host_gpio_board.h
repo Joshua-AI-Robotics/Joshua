@@ -6,6 +6,7 @@
 #include <string>
 
 #include "robot/board/host_gpio/gpio_backend.h"
+#include "robot/board/host_gpio/host_step_dir.h"
 #include "robot/board/host_gpio/resource_leases.h"
 #include "robot/board/interfaces/board_interface.h"
 #include "robot/board/peripheral/peripheral_group.h"
@@ -44,6 +45,7 @@ class HostGpioBoard final : public BoardInterface {
   bool initialized_ = false;
   bool used_ = false;  // One lifecycle; deliberate reconstruction after teardown/fault.
   std::map<std::string, std::shared_ptr<Pin>> pins_;
+  HostStepDirScheduler scheduler_;
   std::vector<std::shared_ptr<Pin>> acquisition_order_;
 };
 

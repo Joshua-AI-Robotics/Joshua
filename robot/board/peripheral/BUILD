@@ -9,6 +9,7 @@ cc_library(
     deps = [
         "//robot/board/joshua_wire:peripheral_codec",
         "//robot/board/pin:peripheral_resource",
+        "//robot/board/pin:step_dir_resource",
         "//robot/comm/linux_bus:bus_validation",
         "//robot/comm/serial:serial_config_validation",
         "//utils:status_macros",

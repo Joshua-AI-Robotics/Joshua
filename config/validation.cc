@@ -332,6 +332,9 @@ absl::StatusOr<std::vector<Connection>> ResolveConnections(
     const google::protobuf::RepeatedPtrField<robot::board::Board>& boards,
     const std::vector<DeviceDependencies>& devices) {
   std::vector<Connection> connections;
+  // A host board acquires all of its pins at initialization. Its factory
+  // cache is process-local, even when channels have disjoint pin sets.
+  std::map<std::string, uint32_t> host_nodes;
   for (const auto& device : devices) {
     for (const auto& name : device.resources.scalar_boards) {
       ABSL_ASSIGN_OR_RETURN(auto board,
@@ -346,6 +349,18 @@ absl::StatusOr<std::vector<Connection>> ResolveConnections(
       ABSL_ASSIGN_OR_RETURN(auto resolved,
                             robot::board::ResolveChannelConfig(
                                 boards, device.owner, reference.board_name, reference.channel));
+      if (resolved.board->board_type() == robot::board::HOST_GPIO) {
+        const auto [it, inserted] = host_nodes.emplace(resolved.board->name(), device.node.id());
+        if (!inserted && it->second != device.node.id())
+          return absl::InvalidArgumentError(absl::StrCat("HOST_GPIO board '",
+                                                         resolved.board->name(),
+                                                         "' is assigned to multiple node_ids (",
+                                                         it->second,
+                                                         ", ",
+                                                         device.node.id(),
+                                                         ")"));
+        continue;
+      }
       connections.push_back({device.owner, device.node.id(), resolved.board->comm()});
     }
     for (const auto& comm : device.resources.comms) {
