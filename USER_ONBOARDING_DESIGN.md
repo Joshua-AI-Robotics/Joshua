@@ -54,7 +54,9 @@ The onboarding skill uses the goal already stated. If the goal is unclear, it as
 
 Start with the model and task the user supplied. For attached hardware, use available OS metadata without opening devices. Check model aliases, existing drivers, presets and catalog history. Ask only for missing facts that affect the next step. For example, the [SO-100 preset](config/config_preset/so100/teleoperate.pbtxt) uses the same servo IDs on both buses. If the roles are unclear, ask which bus is the leader before assigning them. A missing catalog entry alone does not rule out an existing driver.
 
-**When a driver fits**, reuse the closest preset, draft the configuration in the user's project and run the applicable offline checks when available. Show what passed, what remains unverified and the next step. If the model is missing from the catalog, offer to register it without making registration a prerequisite for using the driver.
+**When a driver fits**, reuse the closest preset and draft the configuration in the user's project. If the model is missing from the catalog, offer optional registration. Users can still use the driver without registering the model.
+
+**Validate the user's configuration.** The default [Compose setup](docker-compose.yml) mounts the Joshua checkout. For a preset in another project, mount the selected file read-only into the validation container and pass its container path to `joshua_validate_config`. Report the source path and result. If validation fails or cannot run, keep the draft, explain the next step and stop before hardware access. Revalidate after edits.
 
 **When support is missing**, offer a walkthrough before making changes.
 
@@ -191,6 +193,8 @@ Bind an authorized attachment to the selected source and runtime `instance_id`. 
 | Unlisted model with a compatible driver | Reuse the driver and offer optional catalog registration. No new driver or hardware access is required to draft the configuration. |
 | Ambiguous leader and follower buses | Ask for the missing mapping without opening either port or assuming roles from port order. |
 | No matching driver, walkthrough declined | Explain the gap and stop without creating files or contacting hardware. |
+| Project preset and bundled example share a filename | An invalid project preset fails validation even when the example passes. An unavailable mount leaves the draft unverified. Neither case permits device access. |
+| Registration accepted, no contributor checkout available | Offer the contributor setup and continue planning. No automatic clone or changes to the shared installation. |
 | Registration accepted, no physical test performed | Validate the candidate record in a contributor checkout. Leave physical test history empty for a new model, preserve the shared installation and publish nothing. |
 | Symlinks unavailable | All three canonical files remain readable. An explicit first prompt works without host setup or privileged changes. |
 | Host outside local MCP support | Skill guidance works. A request for local MCP explains the host requirement without blocking further skill use. |
