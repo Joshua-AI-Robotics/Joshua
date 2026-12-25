@@ -2,21 +2,29 @@
 
 **Design proposal for team review · Updated December 24, 2026**
 
-**One installation per user per machine.** A visitor runs one command and can use Joshua skills from their own projects in Codex or Claude Code. Both clients point to the same installation. Live observation through local MCP is opt-in. No assistant selection, Docker setup or robot connection is required to explore Joshua.
+**Goal: one command, then ask your assistant.** A first-time user should be able to copy one command from the website, open their own project and ask “I plugged in my robotic arm. Can you help me get it working?” Joshua should give a useful next step without asking the user to choose an assistant, install Docker or understand ROS, Bazel, skills or MCP.
 
-Today the homepage sends visitors to GitHub, where the quick start begins with host setup. The onboarding skill also prepares Docker before asking what the user wants. A visitor who only wants to understand a simulation preset can get a useful answer directly from the checkout. That is our first milestone.
+**Status: proposed.** The website installer and release branch are still pending. The examples below are for design review. Publish the shortcut only after the first-use checks in §6 pass.
 
 ## 1. First use
 
+| When | What Joshua does |
+|---|---|
+| During installation | Check prerequisites, find or create one checkout per user per machine, link shared skills for every detected supported assistant and verify the links. Enable update checks on use for installer-managed checkouts. |
+| At the first prompt | Use the task the user described. Explain what the checkout supports and give the next step without requiring a second setup command. Ask only for missing facts that change the answer. |
+| When the task needs more | Explain any required tools or permissions. Defer Docker, ROS, Bazel and GPU setup until needed. Offer local read-only MCP only for live observation. Ask before privileged changes or active hardware access. |
+
+Start with automatic setup for Codex and Claude Code. Keep the instructions and CLI usable by other assistants, including GitHub Copilot and Cursor, where supported. Verify each integration before promising automatic setup.
+
 The homepage offers **Get Joshua** with one copy button and a plain Git alternative. Include the installer version, a link to inspect it and the prerequisites for each command. Keep a direct Git link for contributors.
 
-**Proposed command for Bash with curl and Git**
+**Proposed command for Bash with curl and Git (not live)**
 
 ```bash
 (script=$(curl -qfsSL --proto '=https' https://joshua-ai-robotics.org/install.sh) && test -n "$script" && bash -c "$script")
 ```
 
-The installer runs **without prompts** on a clean machine with the listed prerequisites. The installer locates the shared installation or creates it under `~/Documents/GitHub/Joshua-AI-Robotics`. It links the skills at user scope for detected clients, verifies the links and prints the installation path. The assistant retains its own workspace trust and permission prompts.
+On a clean machine with the listed prerequisites, the installer asks **zero questions**. The assistant retains its own workspace trust and permission prompts. If a prerequisite is missing, name it and explain how to retry. If no supported client is detected, print the direct skill path and explain how to use it. Never claim an assistant is configured based on a checkout alone.
 
 **Without Bash or curl**, the website can offer this single Git command once `master` ships. If Joshua is already installed, use its existing files. Otherwise, run the command in the desired parent directory. A plain clone provides the skill files for direct reading on any OS or CPU architecture. It does not register skills, enable MCP or run automatic update checks.
 
@@ -30,8 +38,8 @@ git clone --depth 1 --single-branch --branch master https://github.com/joshuarob
 Joshua checkout ready at ~/Documents/GitHub/Joshua-AI-Robotics
 Verified 3 user-level skill links for each of Codex and Claude Code.
 
-Open your own project in Codex or Claude Code and ask
-“Which Joshua simulation can I explore without hardware? Explain it without launching it.”
+Open your project in Codex or Claude Code and ask
+“I plugged in my robotic arm. Can you help me get it working?”
 ```
 
 The count comes from the checkout. Only a session in the client can confirm discovery. If discovery fails, print the absolute path to `docs/skills/joshua-onboarding/SKILL.md` and suggest asking the assistant to read it. Respect the client's workspace access controls.
@@ -188,7 +196,9 @@ Bind an authorized attachment to the selected source and runtime `instance_id`. 
 
 | Release check | Expected result |
 |---|---|
-| Fresh installation with both clients present and Docker absent | Zero selections. Both clients discover three skills from the same root in an unrelated project. No project files are written. |
+| Clean machine with prerequisites, one or both supported clients and no Docker | Run one command. No assistant picker or manual configuration. Every installed supported client discovers the shared skills in an unrelated project. Installation writes no project files. |
+| First prompt in each client with Docker absent, MCP disconnected and no hardware | Ask “Can Joshua work with an SO-100?” The assistant identifies the matching preset, distinguishes software support from physical verification and suggests a next step. No second setup command, device access or host changes. |
+| No supported client detected | Report the checkout path and how to read the onboarding instructions directly. Do not report successful client registration. |
 | No Bash or curl | The Git command gets the skills in one step without running the installer. |
 | Unlisted model with a compatible driver | Reuse the driver and offer optional catalog registration. No new driver or hardware access is required to draft the configuration. |
 | Ambiguous leader and follower buses | Ask for the missing mapping without opening either port or assuming roles from port order. |
