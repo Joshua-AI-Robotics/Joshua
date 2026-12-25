@@ -121,7 +121,10 @@ int jw_peripheral_route_valid(unsigned board, const jw_peripheral_config_t* c) {
       (board == 1 ? (c->timeout_ms != 50 || (c->value0 != 100000 && c->value0 != 400000))
                   : c->timeout_ms > 5))
     return 0;
-  if (board == 2) return c->kind != 3 ? (c->kind != 4 || c->bus <= 2) : c->bus <= 1;
+  if (board == 2) {
+    if (c->kind == JW_PERIPHERAL_PWM && c->value0 > JW_ESP32_PWM_MAX_HZ) return 0;
+    return c->kind != 3 ? (c->kind != 4 || c->bus <= 2) : c->bus <= 1;
+  }
   if (c->kind == JW_PERIPHERAL_PWM) {
     const uint8_t pwm[] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13,
                            14, 15, 18, 19, 22, 23, 24, 25, 28, 29, 33, 36, 37};

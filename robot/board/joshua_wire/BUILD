@@ -246,3 +246,13 @@ cc_library(
         "//utils:status_macros",
     ],
 )
+
+cc_test(
+    name = "peripheral_backend_test",
+    srcs = ["peripheral_backend_test.cc"],
+    deps = [
+        ":peripheral_backend",
+        "//robot/board/peripheral:peripheral_group",
+        "@googletest//:gtest_main",
+    ],
+)

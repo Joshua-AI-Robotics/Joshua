@@ -28,6 +28,12 @@ TEST(PeripheralCodecTest, StrictBoundsRoutesAndSuccessAcknowledgments) {
   EXPECT_TRUE(jw_peripheral_route_valid(1, &c));
   auto reserved = Pwm(2);
   EXPECT_FALSE(jw_peripheral_route_valid(2, &reserved));
+  auto esp32_pwm = Pwm(4, JW_ESP32_PWM_MAX_HZ);
+  EXPECT_TRUE(jw_peripheral_route_valid(2, &esp32_pwm));
+  ++esp32_pwm.value0;
+  EXPECT_FALSE(jw_peripheral_route_valid(2, &esp32_pwm));
+  esp32_pwm.value0 = 100000;
+  EXPECT_FALSE(jw_peripheral_route_valid(2, &esp32_pwm));
   auto i2c = jw_peripheral_config_t{JW_PERIPHERAL_I2C, 0, {18, 19, 255, 255}, 100000, 0x48, 50, 0};
   EXPECT_TRUE(jw_peripheral_route_valid(1, &i2c));
   i2c.timeout_ms = 5;

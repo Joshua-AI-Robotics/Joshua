@@ -7,10 +7,12 @@ struct SPISettings {
   uint8_t order, mode;
   SPISettings(uint32_t s, uint8_t o, uint8_t m) : speed(s), order(o), mode(m) {}
 };
+inline bool spi_begin_fails = false;
 class SPIClass {
  public:
   explicit SPIClass(int = 0) {}
   unsigned begins = 0, transactions = 0, ends = 0;
+  bool started = false;
   uint8_t mode = 0;
   int clock = -1, mosi = -1, miso = -1;
   void setSCK(int p) {
@@ -24,8 +26,11 @@ class SPIClass {
   }
   void begin() {
     ++begins;
+    started = true;
   }
   void begin(int c, int i, int o, int) {
+    started = !spi_begin_fails;
+    if (!started) return;
     clock = c;
     miso = i;
     mosi = o;
@@ -33,6 +38,10 @@ class SPIClass {
   }
   void end() {
     ++ends;
+    started = false;
+  }
+  void* bus() {
+    return started ? this : nullptr;
   }
   void beginTransaction(SPISettings s) {
     mode = s.mode;

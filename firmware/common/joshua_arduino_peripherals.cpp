@@ -94,9 +94,9 @@ jw_status_t Configure(void*, unsigned i, const jw_peripheral_config_t* c) {
     case JW_PERIPHERAL_PWM:
 #ifdef ESP32
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
-      if (!ledcAttachChannel(p, c->value0, 12, i)) return JW_STATUS_ERROR;
+      if (!ledcAttachChannel(p, c->value0, JW_ESP32_PWM_RESOLUTION_BITS, i)) return JW_STATUS_ERROR;
 #else
-      if (ledcSetup(i, c->value0, 12) == 0) return JW_STATUS_ERROR;
+      if (ledcSetup(i, c->value0, JW_ESP32_PWM_RESOLUTION_BITS) == 0) return JW_STATUS_ERROR;
       ledcAttachPin(p, i);
 #endif
 #else
@@ -110,6 +110,7 @@ jw_status_t Configure(void*, unsigned i, const jw_peripheral_config_t* c) {
       if (!Other(i, c->kind, c->bus)) {
 #ifdef ESP32
         Spi(c->bus)->begin(p, c->pins[2], c->pins[1], -1);
+        if (!Spi(c->bus)->bus()) return JW_STATUS_ERROR;
 #else
         Spi(c->bus)->setSCK(p);
         Spi(c->bus)->setMOSI(c->pins[1]);
@@ -134,6 +135,7 @@ jw_status_t Configure(void*, unsigned i, const jw_peripheral_config_t* c) {
     case JW_PERIPHERAL_UART:
 #ifdef ESP32
       Uart(c->bus)->begin(c->value0, SERIAL_8N1, c->pins[1], p);
+      if (!*Uart(c->bus)) return JW_STATUS_ERROR;
 #else
       Uart(c->bus)->setTX(p);
       Uart(c->bus)->setRX(c->pins[1]);
