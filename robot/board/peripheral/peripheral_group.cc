@@ -42,7 +42,7 @@ class Uart final : public robot::comm::ByteStream, public Gate<robot::comm::Byte
   using Gate::Gate;
   absl::Status Open() override {
     std::lock_guard lock(mutex_);
-    return target_ ? absl::OkStatus() : absl::FailedPreconditionError("UART handle closed");
+    return target_ ? target_->Open() : absl::FailedPreconditionError("UART handle closed");
   }
   absl::Status Write(const std::vector<uint8_t>& v) override {
     if (v.empty()) return absl::InvalidArgumentError("UART operation cannot be empty");
