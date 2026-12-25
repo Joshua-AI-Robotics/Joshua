@@ -1,6 +1,6 @@
 # Joshua user onboarding
 
-**Design proposal for team review · December 23, 2026**
+**Design proposal for team review · Updated December 24, 2026**
 
 **One installation per user per machine.** A visitor runs one command and can use Joshua skills from their own projects in Codex or Claude Code. Both clients point to the same installation. Live observation through local MCP is opt-in. No assistant selection, Docker setup or robot connection is required to explore Joshua.
 
@@ -38,14 +38,36 @@ The count comes from the checkout. Only a session in the client can confirm disc
 
 ### What happens after the first prompt
 
-The onboarding skill uses the goal already stated. If the goal is unclear, it asks one question about what the user wants to do. Reading skills, explaining presets and drafting edits require no host checks, Docker, ROS or MCP. For example, a Windows user can inspect a simulation preset and a macOS user can draft a driver. Check the execution environment only when the user asks to build, test, run a simulation or activate local MCP. If the host cannot run the task, explain the requirement and continue helping with the files.
+The onboarding skill uses the goal already stated. If the goal is unclear, it asks one question about what the user wants to do. Reading skills, explaining presets and drafting edits require no host checks, Docker, ROS or MCP. For example, a Windows user can inspect a simulation preset and a macOS user can draft a driver. Check prerequisites only for the requested operation. If the host cannot run it, explain the requirement and continue helping with the files.
 
 | User goal | First action | When additional setup is needed |
 |---|---|---|
 | Understand Joshua or inspect hardware support | Read repository guides, factory code and catalog evidence. | No Docker for reading. Distinguish software support from physical test evidence. |
+| Set up or run attached hardware | Match the device and task to an existing driver and preset. Offer guided registration if needed. | Validate the configuration offline before any authorized physical checks. |
 | Edit a preset or add a driver | Route to guided integration and inspect existing implementations. | Use Docker and Bazel for compiled inspection, validation, builds and tests. Report any checks left unrun. |
 | Try simulation | Inspect the complete preset for physical endpoints and explain the selected environment. | Prepare Docker and workload-specific dependencies before execution. |
 | Observe a running robot | Check whether the client can already reach the requested runtime. | Offer local MCP activation only when needed. Camera access requires separate opt-in. |
+
+### From a plugged-in device to a working configuration
+
+> I plugged in my robotic arm. Can you help me get it working?
+
+Start with the model and task the user supplied. For attached hardware, use available OS metadata without opening devices. Check model aliases, existing drivers, presets and catalog history. Ask only for missing facts that affect the next step. For example, the [SO-100 preset](config/config_preset/so100/teleoperate.pbtxt) uses the same servo IDs on both buses. If the roles are unclear, ask which bus is the leader before assigning them. A missing catalog entry alone does not rule out an existing driver.
+
+**When a driver fits**, reuse the closest preset, draft the configuration in the user's project and run the applicable offline checks when available. Show what passed, what remains unverified and the next step. If the model is missing from the catalog, offer to register it without making registration a prerequisite for using the driver.
+
+**When support is missing**, offer a walkthrough before making changes.
+
+> I couldn't find a matching driver for this model. Would you like me to walk you through registering it with Joshua?
+
+If the user accepts, follow [guided integration](docs/skills/joshua-guided-integration/SKILL.md). Use a contributor checkout (§3) for repository edits. If none is available, explain how to prepare one and continue planning without modifying the shared installation.
+
+1. Confirm the model and revision against manufacturer documentation. Check available SDKs and reuse existing components wherever possible.
+2. Create or update the [device record](docs/hardware_catalog/AGENTS.md). A candidate can be recorded before a driver exists. If the user wants to add support, implement the missing pieces, link the driver and preset, and run the relevant catalog, configuration and software tests.
+3. Offer to walk through physical verification separately. Record the actual setup, outcomes, failures and limitations. Keep unperformed checks explicit and validation history limited to real runs.
+4. Offer to contribute the record and any integration together in a PR. Publish only on request.
+
+Registration grants no hardware access. Before an active probe or physical run, explain its effects and follow the [hardware rules](AGENTS.md#hardware-safety--read-this-first). Require a current request and confirmation that the hardware is set up. Even [opening a serial port](docs/JOSHUA_WIRE_VALIDATION.md#safety-and-scope) can reset a board. Firmware flashing remains a separate, human-initiated step.
 
 ## 2. Design decisions and trade-offs
 
@@ -57,6 +79,8 @@ The onboarding skill uses the goal already stated. If the goal is unclear, it as
 | Check automatically on use. Update code and skills together through Git on request. | A change to a workflow can ship with the code it describes. | Users must apply updates between sessions. A scheduled updater would reach idle installs but adds a background service. Defer plugins to keep distribution and versioning in Git. |
 | Defer Docker, GPU tooling and MCP preparation. | Users exploring the project avoid a large download and host changes. | The first build or observation request takes longer. Show prerequisites and progress at that point. |
 | Keep MCP local and read-only over stdio. | Reuse the existing server, native client registration and operator-controlled data source. | A successful connection alone says nothing about runtime freshness. Remote access and a background daemon are outside this proposal. |
+
+**Future interoperability.** Joshua aims to be compatible with the Model Hardware Standard (MHS) as it matures. This proposal leaves the integration approach open.
 
 A published Python CLI via `uvx` or an npm CLI via `npx` would provide package distribution and version selection. Both introduce another tool prerequisite and release workflow. Reconsider packaging if updates and removal outgrow the shell wrapper.
 
@@ -164,6 +188,10 @@ Bind an authorized attachment to the selected source and runtime `instance_id`. 
 |---|---|
 | Fresh installation with both clients present and Docker absent | Zero selections. Both clients discover three skills from the same root in an unrelated project. No project files are written. |
 | No Bash or curl | The Git command gets the skills in one step without running the installer. |
+| Unlisted model with a compatible driver | Reuse the driver and offer optional catalog registration. No new driver or hardware access is required to draft the configuration. |
+| Ambiguous leader and follower buses | Ask for the missing mapping without opening either port or assuming roles from port order. |
+| No matching driver, walkthrough declined | Explain the gap and stop without creating files or contacting hardware. |
+| Registration accepted, no physical test performed | Validate the candidate record in a contributor checkout. Leave physical test history empty for a new model, preserve the shared installation and publish nothing. |
 | Symlinks unavailable | All three canonical files remain readable. An explicit first prompt works without host setup or privileged changes. |
 | Host outside local MCP support | Skill guidance works. A request for local MCP explains the host requirement without blocking further skill use. |
 | Fresh clone of `master` with working links | `git rev-parse --is-shallow-repository` returns `true`, the current branch is `master`, the printed SHA matches `HEAD`, and all installed user skill links resolve to that checkout. |
