@@ -65,17 +65,17 @@ Use the user’s stated goal. If it’s unclear, ask one question. Reading and d
 |---|---|
 | Check hardware support | Compare guides, driver factories and catalog history. Distinguish implemented support from physical test results. |
 | Set up a device | Find a compatible driver and preset. Validate offline before any physical checks. |
-| Edit a preset or add a driver | Follow [guided integration](docs/skills/joshua-guided-integration/SKILL.md). Use Docker and Bazel for compiled inspection, validation, builds and tests. Report skipped checks. |
+| Edit a preset or add a driver | Follow [guided integration](../docs/skills/joshua-guided-integration/SKILL.md). Use Docker and Bazel for compiled inspection, validation, builds and tests. Report skipped checks. |
 | Try a simulation | Inspect the full preset for physical endpoints. Explain the environment and prepare only the dependencies needed to run it. |
 | Observe a running robot | Check the existing connection first. Offer local Model Context Protocol (MCP) setup if needed. Camera access requires separate consent. |
 
 ### Example · Setting up a robotic arm
 
-Use the model, aliases and available OS metadata without opening devices. The [SO-100 preset](config/config_preset/so100/teleoperate.pbtxt) uses the same servo IDs on both buses. If their roles are unclear, ask which bus connects to the leader.
+Use the model, aliases and available OS metadata without opening devices. The [SO-100 preset](../config/config_preset/so100/teleoperate.pbtxt) uses the same servo IDs on both buses. If their roles are unclear, ask which bus connects to the leader.
 
 **If a driver fits**, adapt the closest preset in the user’s project. A missing catalog entry doesn’t rule out support. Offer registration as an option.
 
-Validate the exact file after every edit. The default [Compose setup](docker-compose.yml) mounts the Joshua checkout. For an external preset, mount the selected file read-only and pass its container path to `joshua_validate_config`. Report the source path and result. If validation fails or can’t run, keep the draft, explain why and stop before hardware access.
+Validate the exact file after every edit. The default [Compose setup](../docker-compose.yml) mounts the Joshua checkout. For an external preset, mount the selected file read-only and pass its container path to `joshua_validate_config`. Report the source path and result. If validation fails or can’t run, keep the draft, explain why and stop before hardware access.
 
 **If support is missing**, ask before making changes.
 
@@ -84,11 +84,11 @@ Validate the exact file after every edit. The default [Compose setup](docker-com
 If the user accepts, follow the guided integration workflow in a contributor checkout (§3). If none exists, explain how to prepare one and continue planning without touching the shared installation.
 
 1. Confirm the model and revision in the manufacturer’s docs. Check available SDKs and reuse existing components.
-2. Add or update the [device record](docs/hardware_catalog/AGENTS.md). A candidate can precede a driver. If requested, implement missing support, link the driver and preset, and test the catalog, configuration and code.
+2. Add or update the [device record](../docs/hardware_catalog/AGENTS.md). A candidate can precede a driver. If requested, implement missing support, link the driver and preset, and test the catalog, configuration and code.
 3. Offer physical verification separately. Record actual runs, including setup, failures and limitations. Identify untested cases.
 4. Offer to contribute the record and integration together. Publish only on request.
 
-**Registration grants no hardware access.** Even [opening a serial port](docs/JOSHUA_WIRE_VALIDATION.md#safety-and-scope) can reset a board. Before any probe or physical run, explain the effects. The [hardware rules](AGENTS.md#hardware-safety--read-this-first) require the user to request the action and confirm the setup in the current turn. Firmware flashing remains a separate, human-initiated step.
+**Registration grants no hardware access.** Even [opening a serial port](../docs/JOSHUA_WIRE_VALIDATION.md#safety-and-scope) can reset a board. Before any probe or physical run, explain the effects. The [hardware rules](../AGENTS.md#hardware-safety--read-this-first) require the user to request the action and confirm the setup in the current turn. Firmware flashing remains a separate, human-initiated step.
 
 ## 2. Design decisions and trade-offs
 
