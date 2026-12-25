@@ -174,6 +174,27 @@ cc_library(
     includes = ["usr/include/libevdev-1.0"],
     linkopts = ["-levdev"],
 )
+
+# libcamera for native CSI cameras (e.g. Raspberry Pi Camera modules)
+cc_library(
+    name = "libcamera",
+    hdrs = glob(["usr/include/libcamera/**/*.h"], allow_empty = True),
+    includes = ["usr/include/libcamera"],
+    linkopts = select({
+        ":cpu_x86_64": [
+            "-L/usr/lib/x86_64-linux-gnu",
+            "-Wl,-rpath,/usr/lib/x86_64-linux-gnu",
+        ],
+        ":cpu_aarch64": [
+            "-L/usr/lib/aarch64-linux-gnu",
+            "-Wl,-rpath,/usr/lib/aarch64-linux-gnu",
+        ],
+        "//conditions:default": [],
+    }) + [
+        "-lcamera",
+        "-lcamera-base",
+    ],
+)
 """
     # Create symlinks (delete first if they exist)
     ctx.delete("usr")

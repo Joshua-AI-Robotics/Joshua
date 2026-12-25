@@ -14,6 +14,9 @@
 #include "robot/perception/audio/alsa_audio.h"
 #include "robot/perception/audio/audio_config.h"
 #include "robot/perception/camera/cv_camera.h"
+#ifdef JOSHUA_ENABLE_LIBCAMERA
+#include "robot/perception/camera/libcamera_camera.h"
+#endif
 #include "robot/perception/interfaces/perception_interface.h"
 #include "robot/perception/lidar/lds01_driver.h"
 #include "robot/perception/position/sts3215_position_sensor.h"
@@ -90,6 +93,28 @@ const std::vector<SensorImplementation>& PerceptionFactory::Implementations() {
          return std::make_unique<CvCamera>(sensor);
        },
        "camera driver requires IMAGE."},
+#ifdef JOSHUA_ENABLE_LIBCAMERA
+      {SinglePerception::kLibcameraConfig,
+       IMAGE,
+       "installed",
+       [](const SinglePerception& sensor,
+          const auto&) -> absl::StatusOr<std::unique_ptr<PerceptionInterface>> {
+         ABSL_RETURN_IF_ERROR(ValidateLibcameraConfig(sensor.libcamera_config()));
+         return std::make_unique<LibcameraCamera>(sensor);
+       },
+       "libcamera driver requires IMAGE."},
+#else
+      {SinglePerception::kLibcameraConfig,
+       IMAGE,
+       "unimplemented",
+       [](const SinglePerception&,
+          const auto&) -> absl::StatusOr<std::unique_ptr<PerceptionInterface>> {
+         return absl::UnimplementedError(
+             "libcamera backend is not enabled in this build (pass "
+             "--define=enable_libcamera=true)");
+       },
+       "libcamera driver requires IMAGE."},
+#endif
       {SinglePerception::kLds01Config,
        RANGE_SCAN,
        "installed",

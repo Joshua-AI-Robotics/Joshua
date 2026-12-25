@@ -95,6 +95,13 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # ============================================
+# Install libcamera for native CSI camera support
+# ============================================
+RUN apt-get update && apt-get install -y \
+    libcamera-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# ============================================
 # Install Git and Git LFS
 # ============================================
 RUN apt-get update && apt-get install -y \

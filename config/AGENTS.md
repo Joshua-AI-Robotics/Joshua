@@ -341,7 +341,7 @@ semantic validation tests, which do not open hardware.
 ## Sensor configuration
 
 Each `single_perceptions` entry declares `sensor_name`, `sensor_type`, and one
-concrete config: `opencv_config` for `IMAGE`, `lds01_config` for `RANGE_SCAN`, or
+concrete config: `opencv_config` or `libcamera_config` for `IMAGE`, `lds01_config` for `RANGE_SCAN`, or
 `sts3215_encoder_config` for `POSITION`. Sensor names also identify output
 perception packets. Legacy `perception_type` and `camera`/`encoder`/`lidar`
 wrappers are no longer accepted.
