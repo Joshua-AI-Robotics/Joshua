@@ -10,13 +10,13 @@ Today the homepage sends visitors to GitHub, where the quick start begins with h
 
 The homepage offers **Get Joshua** with one copy button and a plain Git alternative. Include the installer version, a link to inspect it and the prerequisites for each command. Keep a direct Git link for contributors.
 
-**Proposed installer for shells with Bash, curl and Git**
+**Proposed command for Bash with curl, Git and mktemp**
 
 ```bash
-curl -fsSL https://joshua-ai-robotics.org/install.sh | bash
+(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' -o "$f" https://joshua-ai-robotics.org/install.sh && test -s "$f" && bash "$f")
 ```
 
-The normal installer path has **zero installer prompts**. The installer locates the shared installation or creates it under `~/Documents/GitHub/Joshua-AI-Robotics`. It links the skills at user scope for detected clients, verifies the links and prints the installation path. The assistant retains its own workspace trust and permission prompts.
+The installer runs **without prompts** on a clean machine with the listed prerequisites. The installer locates the shared installation or creates it under `~/Documents/GitHub/Joshua-AI-Robotics`. It links the skills at user scope for detected clients, verifies the links and prints the installation path. The assistant retains its own workspace trust and permission prompts.
 
 **Without Bash or curl**, the website can offer this single Git command once `master` ships. If Joshua is already installed, use its existing files. Otherwise, run the command in the desired parent directory. A plain clone provides the skill files for direct reading on any OS or CPU architecture. It does not register skills, enable MCP or run automatic update checks.
 
@@ -95,16 +95,20 @@ Validate the candidate’s canonical skill files before switching. On success, r
 
 **Removal.** Disconnect Joshua from clients that opted in. Remove only verified Joshua-owned links and the installation record. Leave checkout deletion to the user.
 
-**Trust boundary.** A piped script executes code served by the website. A recorded commit identifies the installed source but cannot authenticate the script itself. Publish an inspectable, versioned installer and independently verifiable checksums for the installer alongside the shortcut. Keep all side effects inside a function and invoke it only on the final line to reduce the risk of partial execution if the transfer fails. Offer a download-and-verify route for users who require verification before execution. Never request `sudo`, install missing system packages or change shell startup files during onboarding.
+**Installer download.** The subshell creates a private temporary file, limits curl to HTTPS and runs Bash only after a successful, nonempty download. Cleanup runs on shell exit. Preserve the download or installer failure status. Streaming directly into Bash can run partial input and hide a failed transfer. Serve the script with a content length so curl can detect truncation.
+
+**Trust boundary.** The shortcut trusts the website. A successful download and a recorded checkout SHA do not authenticate the script. Publish an inspectable, versioned installer and a separate verification path for users who want to check its provenance before execution. For example, publish an [artifact attestation](https://cli.github.com/manual/gh_attestation_verify) and document the expected repository and build workflow. Never request `sudo`, install missing system packages or change shell startup files during onboarding.
 
 ## 4. Skill discovery and compatibility
 
-Each skill lives in `docs/skills/<name>/SKILL.md` under the shared installation. Use the existing [skill installer](https://github.com/joshuarobotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/scripts/install-skills.sh#L126-L159) where supported. Detect clients without a picker. Create user-level directory links for `joshua-onboarding`, `joshua-guided-integration` and `joshua-add-subsystem-doc`.
+Each skill lives in `docs/skills/<name>/SKILL.md` under the shared installation. Adapt the existing [skill installer](https://github.com/joshuarobotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/scripts/install-skills.sh#L126-L159) where supported. Detect clients without a picker. Create user-level directory links for `joshua-onboarding`, `joshua-guided-integration` and `joshua-add-subsystem-doc`.
 
 | Client | Example user-level link | Target under the shared installation |
 |---|---|---|
-| Codex | `$CODEX_HOME/skills/joshua-onboarding` (default `~/.codex/skills/joshua-onboarding`) | `docs/skills/joshua-onboarding` |
+| Codex | `~/.agents/skills/joshua-onboarding` | `docs/skills/joshua-onboarding` |
 | Claude Code | `~/.claude/skills/joshua-onboarding` | `docs/skills/joshua-onboarding` |
+
+Use the [documented Codex user directory](https://developers.openai.com/codex/skills/) for new installs. Joshua's current `--target codex` writes under `$CODEX_HOME/skills` (default `~/.codex/skills`). Check both locations before writing. Reuse a working existing link to this installation. If a legacy link needs migration, explain the change and confirm it first. Avoid duplicate entries and leave unrelated skills intact.
 
 Resolve Joshua reference files relative to the installation. Resolve the user's project files relative to their workspace. Never install a second copy in that workspace. Check that each link resolves to the intended skill directory. Report conflicts and leave personal files, foreign links and unrelated clients untouched. Never pass `--force` automatically.
 
@@ -123,12 +127,32 @@ Each opted-in client registers `joshua` at user scope with the absolute launcher
 | Stage | Current behavior | Proposed behavior |
 |---|---|---|
 | Prepare | `joshua_mcp.sh doctor` checks readiness. `setup` can prepare Docker artifacts and check the protocol. | Explain cost and request consent before setup. Reuse a working generation. |
-| Register | Setup registers Codex or Claude Code at user scope and also invokes the global skill installer. | Reuse a matching user registration. Stop on conflicting paths. Skills are already handled at onboarding. Ask for a client only if the requesting client cannot be identified. |
-| Attach | Packaged setup reports `not_attached`. The standalone server accepts a snapshot directory. | Mount the operator-selected private snapshot directory from the same host read-only in the packaged server container. Keep the existing ownership, boot and time namespace checks. |
-| Verify | Without snapshots, `get_runtime_status` can return `UNAVAILABLE` even after a successful handshake. | Report protocol, registration and live status separately. Call data live only when the requested runtime returns `OK` and `fresh`. Explain stale or unavailable data. |
+| Register | Setup registers Codex or Claude Code at user scope and also invokes the global skill installer. | Keep skills in onboarding. Reuse an enabled, matching registration. Check the effective server in the invoking project before connecting (§5.1). Ask for a client only if it cannot be identified. |
+| Attach | Packaged setup reports `not_attached`. The standalone server accepts a snapshot directory. | Check access from the packaged reader before saving an attachment. Mount only the operator-selected snapshot directory read-only (§5.2). |
+| Verify | Without snapshots, `get_runtime_status` can return `UNAVAILABLE` after a successful handshake. | Report registration, protocol, source identity, snapshot age and monitoring phase separately (§5.3). |
 | Refresh | Source or image changes can require preparation and reconnection. | On the next observation request, offer a refresh if artifacts are stale. Preserve the working generation on failure. |
 
+### 5.1 Verify the server in the user's project
+
+Pass the invoking workspace separately from the Joshua installation root. A user-level entry can be correct in the installation and overridden in the user's project. Before registering or reporting a connection, on first use in each workspace, and after configuration changes, resolve the active client's effective `joshua` entry there. Compare its enabled state, stdio transport, absolute launcher, arguments and environment with the [expected registration](https://github.com/joshuarobotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/scripts/mcp_setup.py#L17-L39). Include project and managed settings in that check.
+
+If a different server wins, the entry is disabled or the effective target cannot be verified, skip the tool call. Identify the workspace and configuration scope when available. Preserve the override and offer client-specific guidance. Recheck after resolution. Keep file-based skills available throughout.
+
+### 5.2 Check snapshot access before attachment
+
+The [default Compose runtime](https://github.com/joshuarobotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/tools/mcp/AGENTS.md#L224-L240) runs as root. The [packaged reader](https://github.com/joshuarobotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/scripts/mcp_runtime.py#L406) normally runs as the invoking user. A read-only mount alone cannot resolve an ownership mismatch.
+
+Before persisting the selection, test the proposed mount under the reader's actual identity and namespace. Require a private directory and, when present, a private snapshot file owned by the reader's effective UID as visible in the container. Keep the directory pinned and retain the [reader's file, boot and clock checks](https://github.com/joshuarobotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/tools/mcp/snapshot_observer.py#L292-L377) at attachment and read time. If the host cannot supply the required clock identity, explain the unsupported setup. For a mismatch, explain how the operator can configure matching identities. Preserve the previous attachment, never widen permissions or elevate the reader, and never substitute the previous source for the requested one.
+
 The launcher writes snapshots with `--observation_dir`. The standalone reader uses `--observation-dir` for the same directory. If the running process has no configured snapshot source, explain the prerequisite and stop. Never start or restart a robot to satisfy observation. Current snapshot observation excludes simulation. Camera images remain a separate permission and configuration path.
+
+### 5.3 Distinguish recent data from a running system
+
+Bind an authorized attachment to the selected source and runtime `instance_id`. If the expected instance cannot be established, report identity as unverified. Never silently follow a new instance after a restart. A successful read (`status_code=OK`) and a recent snapshot (`availability=fresh`) describe the data. The launcher also [publishes a final snapshot](https://github.com/joshuarobotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/launcher/node_manager/node_manager.cc#L883-L927). Report `data.phase` with the snapshot age.
+
+- `monitoring` means the last publication occurred during monitoring. It cannot establish current readiness or physical state.
+- `shutdown_requested` means shutdown was requested. `monitor_finished` means monitoring ended. Neither qualifies as live, even at one second old.
+- Label stale data as historical. If the snapshot is missing, invalid, from another instance or has an unknown phase, report that current state cannot be confirmed.
 
 ## 6. Rollout and acceptance criteria
 
@@ -146,12 +170,17 @@ The launcher writes snapshots with `--observation_dir`. The standalone reader us
 | Repeat setup from another project or simultaneous setup in two clients | One recorded installation, no duplicate clone, no changes to existing branches, worktrees or local edits. |
 | Missing recorded path or conflicting registrations | Display the conflict without creating a second installation. Confirm repair before changing any paths. |
 | Existing unrelated MCP servers | Activating Joshua preserves all other server entries. Each opted-in client uses the same Joshua launcher. |
-| Missing Git, interrupted download, missing `master` or occupied destination | A specific recovery message, no false success and no lost user files. |
+| HTTP error, truncated response or empty download | Nonzero exit, no installer execution, no temporary file left behind. A completed installer propagates its own exit status. |
+| Missing Git, missing `master` or occupied destination | A specific recovery message, no false success and no lost user files. |
 | Onboarding and MCP start concurrently | One remote check per 24-hour window after success. The MCP handshake completes without waiting for Git. |
 | Offline or missing remote branch on repeat use | Existing checkout remains usable. Freshness is unknown and the previous success timestamp is unchanged. |
 | Remote advances while an assistant is open | Detection leaves files untouched. An explicit update between sessions fast-forwards an eligible checkout. |
 | Explicit update on a modified, divergent or contributor checkout | No branch or worktree changes. The user receives a specific explanation. |
 | New, renamed or removed skill | After reopening, the canonical files and any supported discovery paths reflect the updated skill set without Docker. |
+| Existing Codex skill in the legacy directory | One discoverable skill per name after a rerun. No duplicate user links or unapproved replacements. |
+| Installation A is valid but workspace B overrides `joshua` | Block observation in B without invoking either server or modifying the override. Verify the matching case in a clean workspace. |
+| Private snapshots with matching and mismatched UIDs | A matching reader can read a valid fixture. A nonroot reader rejects a root-owned `0700` directory or wrong-owner file and preserves prior settings. |
+| One-second-old snapshots for all three phases | Age stays fresh. The final two phases report shutdown requested or monitoring ended. A different instance is never reported as the selected runtime. |
 | MCP unavailable, stale, fresh or denied | Each condition is distinguishable. No implicit camera access, hardware launch or host modification. |
 
 For a first-user pilot, record time from copying the command to the first useful answer, completion without help, and failure stage. Measure the first live observation separately. Collect timings only with permission. Establish a baseline before setting time targets.
