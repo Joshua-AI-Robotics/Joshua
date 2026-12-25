@@ -21,11 +21,32 @@ MAX_CATALOG_BYTES = 33554432
 MAX_RESPONSE_BYTES = 60000
 QUERY_OPERATION = "query_hardware_catalog"
 QUERY_SCOPE = "hardware_validation_catalog"
-QUALIFICATION_POLICY = {"version": 1, "integrated_status": "verified_and_validated"}
+QUALIFICATION_POLICY = {
+    "version": 2,
+    "integrated_status": "implemented_validated_reviewed",
+}
+LEGACY_HARDWARE_SCOPE = {
+    "espressif-esp32-devkitc": ["uart"],
+    "feetech-sts3215": ["position-command", "position-feedback"],
+    "hlds-lds-01": ["range-scan"],
+    "nvidia-jetson-orin-nano-devkit": ["digital-io"],
+    "pjrc-teensy-41": ["usb-serial"],
+    "raspberry-pi-5": ["digital-io"],
+    "sunplus-spca2281-xwf-1080p": ["image-capture"],
+    "ti-lp-am243": ["uart"],
+}
+LEGACY_ATTESTATION = {
+    "basis": "Project owner confirmed existing integrated hardware; historical validation "
+    "attestation, not a newly executed or independently reviewed test.",
+    "date": "2026-12-25",
+    "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+    "reviewed_by": "hsmoon5458",
+}
+
 QUERY_LIMITATIONS = [
     "Historical results apply only to their recorded setup and "
     "software. Missing provenance remains unknown. Integrated "
-    "means verified implementation and reviewed Joshua-system validation "
+    "means implemented, validated under Joshua and reviewed "
     "within the recorded scope, not permission to operate hardware. No device "
     "was opened."
 ]
@@ -191,7 +212,7 @@ def validate_device(device, root=ROOT, check_files=True):
     if integration["implemented"] != source_exists:
         raise ValueError("Implemented requires a driver, source and runnable example")
     if integration["status"] == "integrated" and not integration["implemented"]:
-        raise ValueError("Integrated requires verified implementation")
+        raise ValueError("Integrated requires implementation")
     if check_files:
         for path in (
             integration["implementations"]
@@ -399,6 +420,15 @@ def validate_device(device, root=ROOT, check_files=True):
             and not set(review["capabilities"]) <= demonstrated
         ):
             raise ValueError("Support claim has no passing evidence in its cited runs")
+    legacy = integration.get("legacy_attestation")
+    if legacy and (
+        device["kind"] == "software"
+        or device["id"] not in LEGACY_HARDWARE_SCOPE
+        or legacy
+        != dict(LEGACY_ATTESTATION, capabilities=LEGACY_HARDWARE_SCOPE[device["id"]])
+        or not set(legacy["capabilities"]) <= set(device["capabilities"])
+    ):
+        raise ValueError("Invalid Integrated legacy attestation")
     if integration["status"] != "integrated":
         return
     active = [r for r in reviews.values() if r["id"] not in superseded]
@@ -408,6 +438,17 @@ def validate_device(device, root=ROOT, check_files=True):
         if r["status"] in ("limited", "unsupported", "regression")
         for capability in r["capabilities"]
     }
+    legacy = integration.get("legacy_attestation")
+    legacy_caps = LEGACY_HARDWARE_SCOPE.get(device["id"])
+    if legacy and (
+        device["kind"] != "software"
+        and legacy_caps
+        and legacy == dict(LEGACY_ATTESTATION, capabilities=legacy_caps)
+        and set(legacy_caps) <= set(device["capabilities"])
+        and not set(legacy_caps) & negatives
+    ):
+        # One-time owner-attested migration. Historical test facts remain unchanged.
+        return
     contexts = {"joshua_hardware"}
     if device["kind"] == "software":
         contexts.add("joshua_software")
@@ -778,6 +819,11 @@ def check_history(base_commit, root=ROOT):
             previous[k] != updated[k] for k in ("id", "kind", "manufacturer", "model")
         ):
             raise ValueError("Device identity changed; use a new device ID")
+        if previous["integration"].get("legacy_attestation") and (
+            updated["integration"].get("legacy_attestation")
+            != previous["integration"]["legacy_attestation"]
+        ):
+            raise ValueError("Historical owner attestation changed or removed")
         for section in ("validation_history", "support_history"):
             entries = {entry["id"]: entry for entry in updated[section]}
             if any(entries.get(old["id"]) != old for old in previous[section]):

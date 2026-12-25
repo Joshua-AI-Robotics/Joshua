@@ -14,7 +14,7 @@ the directory or query MCP; setup, run, assessment and evidence stay in each rec
 - Integration: driver/factory references, presets, supported features and operating
   or firmware-guide links. `implemented` records a source-linked path with a
   driver/module and checked-in preset or runnable example. `integrated` is
-  reserved for verified implementation and reviewed Joshua-system validation.
+  reserved for implementation, validation under Joshua, and review.
   Candidate/unsupported/retired devices are not Integrated.
 - `validation_history`: complete dated tests, each with its setup, firmware/source
   hashes, environment, procedure/specification version, acceptance criteria,
@@ -125,8 +125,9 @@ results; the schema and existing records define those fields.
 
 ## Integrated qualification
 
-The single public label is Integrated. Promotion is a human-reviewed decision
-with a mechanically checked record: implemented source references, a passing
+The single public label is Integrated: (1) implemented, (2) validated under Joshua,
+and (3) reviewed. Verification is included in validation; there is no separate
+verification status. New promotions are human-reviewed decisions with a mechanically checked record: implemented source references, a passing
 Joshua-system run with complete provenance, nonempty checksummed configuration,
 reviewer identity/time/reference, and available checksum-backed evidence for
 each claimed capability. Set the run's optional `validation_context` explicitly:
@@ -147,6 +148,20 @@ Reviewers verify hashes, test setup, source versions, physical observations
 and applicability; the checker cannot independently authenticate remote evidence
 or human identity. Integrated does not establish safety certification,
 production readiness or permission to operate.
+
+### Existing hardware migration
+
+The project owner confirmed on 2026-12-25 that existing implemented hardware
+is Integrated. The eight exact model records have a one-time scoped
+`legacy_attestation` of historical validation and owner review. This is
+not a new test run, does not establish a measured result, and does not replace
+historical unknowns or failed runs. The limited UART scope for AM243 excludes
+its unresolved EtherCAT endurance failures; the ESP32 scope is UART, not
+physical motor motion. Existing support limitations remain. Hardware with no
+implementation (Arduino Uno), discovery targets, unmerged integrations and
+device software are excluded from this migration. New model entries and
+expanded support claims require the normal recorded evidence and review.
+An overlapping active negative assessment blocks the attested scope as well.
 
 ## History and queries
 
@@ -172,9 +187,8 @@ maintain.
 All five devices and thirteen historical tests were consolidated from the former
 split layout. Setup, criteria, measured values, small original narratives and
 missing-attribution explanations are preserved inline. Four failures remain
-visible. No device was tested or evidence review attributed during migration. The four
-previously source-integrated records are candidates with implementation references
-preserved; new source-backed records likewise begin as candidates. Historical
+visible. No device was tested or evidence review attributed during migration. The eight implemented hardware records retain Integrated through the explicitly
+scoped owner attestation. Software records begin as candidates. Historical
 results and attribution remain unchanged.
 
 Validate schema, references, evidence hashes, timestamps, attribution and result

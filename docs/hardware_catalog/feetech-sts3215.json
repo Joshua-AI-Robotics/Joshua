@@ -15,7 +15,7 @@
   ],
   "specifications": [],
   "integration": {
-    "status": "candidate",
+    "status": "integrated",
     "implemented": true,
     "driver": "Sts3215Driver / Sts3215PositionSensor",
     "implementations": [
@@ -28,7 +28,17 @@
       "config/config_preset/so100/encoder_publish.pbtxt"
     ],
     "guide": "docs/SUPPORTED_COMPONENTS.md",
-    "support_scope": "Configured serial servo position command and position readback from the same actuator."
+    "support_scope": "Configured serial servo position command and position readback from the same actuator.",
+    "legacy_attestation": {
+      "date": "2026-12-25",
+      "reviewed_by": "hsmoon5458",
+      "basis": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test.",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+      "capabilities": [
+        "position-command",
+        "position-feedback"
+      ]
+    }
   },
   "documentation": [],
   "maintainers": [],

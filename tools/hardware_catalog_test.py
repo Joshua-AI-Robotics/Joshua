@@ -43,11 +43,22 @@ class DeviceCatalogTest(unittest.TestCase):
         self.assertEqual(len(tests), 13)
         self.assertEqual(sum(t["result"] == "failed" for t in tests), 4)
         self.assertEqual(sum(d["kind"] == "software" for d in self.devices.values()), 5)
+        self.assertEqual(
+            sum(
+                d["integration"]["status"] == "integrated"
+                for d in self.devices.values()
+            ),
+            8,
+        )
         self.assertFalse(
             any(
                 d["integration"]["status"] == "integrated"
                 for d in self.devices.values()
+                if d["kind"] == "software"
             )
+        )
+        self.assertEqual(
+            self.devices["arduino-uno"]["integration"]["status"], "unsupported"
         )
         for test in tests:
             self.assertIsNone(test["executed_by"])
@@ -63,6 +74,7 @@ class DeviceCatalogTest(unittest.TestCase):
     def qualified_fixture(self):
         device = self.camera()
         device["integration"]["status"] = "integrated"
+        device["integration"].pop("legacy_attestation", None)
         run = copy.deepcopy(device["validation_history"][0])
         run.update(
             id="synthetic-qualification",
@@ -98,6 +110,38 @@ class DeviceCatalogTest(unittest.TestCase):
         device["validation_history"].append(run)
         device["support_history"].append(review)
         return device, run, review
+
+    def test_legacy_attestation_is_scoped_to_existing_hardware(self):
+        d = self.camera()
+        validate_device(d, check_files=False)
+        d["id"] = "new-camera"
+        d["validation_history"] = []
+        d["support_history"] = []
+        d.pop("compatibility", None)
+        with self.assertRaisesRegex(ValueError, "Integrated"):
+            validate_device(d, check_files=False)
+        d = self.camera()
+        d["integration"]["legacy_attestation"]["capabilities"] = ["unrelated"]
+        with self.assertRaisesRegex(ValueError, "Integrated"):
+            validate_device(d, check_files=False)
+
+    def test_legacy_attestation_cannot_override_regression(self):
+        d = self.camera()
+        regression = copy.deepcopy(d["support_history"][0])
+        regression.update(
+            id="regression",
+            status="regression",
+            validated_by=dict(
+                provider="github", username="fixture-reviewer", organization=None
+            ),
+            validated_at="2026-12-26T00:00:00Z",
+            review_reference="https://example.invalid/review",
+        )
+        d["support_history"].append(regression)
+        with self.assertRaisesRegex(ValueError, "Integrated"):
+            validate_device(d, check_files=False)
+        d["integration"]["status"] = "candidate"
+        validate_device(d, check_files=False)
 
     def test_integrated_requires_scoped_reviewed_joshua_evidence(self):
         d, run, review = self.qualified_fixture()
@@ -190,6 +234,8 @@ class DeviceCatalogTest(unittest.TestCase):
                 support_history=[],
             )
             d.pop("compatibility")
+            d["integration"].pop("legacy_attestation", None)
+            d["integration"]["status"] = "candidate"
             (root / "collision.json").write_text(json.dumps(d))
             with self.assertRaisesRegex(ValueError, "alias"):
                 load_devices(root, check_files=False)
@@ -286,6 +332,7 @@ class DeviceCatalogTest(unittest.TestCase):
             ):
                 with self.subTest(status=status, capability=capability, run_id=run_id):
                     device = copy.deepcopy(self.devices["ti-lp-am243"])
+                    device["integration"]["status"] = "candidate"
                     review = copy.deepcopy(device["support_history"][0])
                     review.update(
                         id="reviewed-uart",
@@ -450,6 +497,8 @@ class DeviceCatalogTest(unittest.TestCase):
                 support_history=[],
             )
             d.pop("compatibility", None)
+            d["integration"].pop("legacy_attestation", None)
+            d["integration"]["status"] = "candidate"
             (root / "another-camera.json").write_text(json.dumps(d))
             self.assertEqual(len(load_devices(root, check_files=False)), 15)
 

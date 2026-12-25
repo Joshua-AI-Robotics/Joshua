@@ -14,7 +14,7 @@
   ],
   "specifications": [],
   "integration": {
-    "status": "candidate",
+    "status": "integrated",
     "implemented": true,
     "driver": "HostGpioBoard",
     "implementations": [
@@ -25,7 +25,16 @@
       "config/config_preset/example/pi5_gpio.pbtxt"
     ],
     "guide": "robot/board/host_gpio/README.md",
-    "support_scope": "Linux digital I/O via the J8 pin profile and HOST_GPIO board."
+    "support_scope": "Linux digital I/O via the J8 pin profile and HOST_GPIO board.",
+    "legacy_attestation": {
+      "date": "2026-12-25",
+      "reviewed_by": "hsmoon5458",
+      "basis": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test.",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+      "capabilities": [
+        "digital-io"
+      ]
+    }
   },
   "documentation": [],
   "maintainers": [],

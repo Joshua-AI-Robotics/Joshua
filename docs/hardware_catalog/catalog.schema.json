@@ -199,6 +199,39 @@
         },
         "implemented": {
           "type": "boolean"
+        },
+        "legacy_attestation": {
+          "type": "object",
+          "properties": {
+            "date": {
+              "const": "2026-12-25"
+            },
+            "reviewed_by": {
+              "const": "hsmoon5458"
+            },
+            "basis": {
+              "const": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test."
+            },
+            "reference": {
+              "const": "https://github.com/joshuarobotics/Joshua/pull/213"
+            },
+            "capabilities": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "date",
+            "reviewed_by",
+            "basis",
+            "reference",
+            "capabilities"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
