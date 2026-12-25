@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "id": "openethercatsociety-soes",
+  "kind": "software",
+  "manufacturer": "Open EtherCAT Society",
+  "model": "SOES",
+  "aliases": [],
+  "revisions": [],
+  "identifiers": {},
+  "capabilities": [
+    "ethercat-device"
+  ],
+  "specifications": [],
+  "integration": {
+    "status": "candidate",
+    "implemented": true,
+    "driver": "SOES",
+    "implementations": [
+      "firmware/am243/joshua_dual_transport/scripts/build_soes.sh"
+    ],
+    "presets": [
+      "config/config_preset/example/am243_jw_ethercat_demo.pbtxt"
+    ],
+    "guide": "firmware/am243/AGENTS.md",
+    "support_scope": "AM243 firmware slave-stack build path; endurance qualification remains open."
+  },
+  "documentation": [],
+  "maintainers": [],
+  "category_details": {
+    "category": "Device communication",
+    "description": "AM243 firmware slave-stack build path; endurance qualification remains open."
+  },
+  "limitations": [
+    "Implementation references are not a reviewed Joshua-system validation; no qualifying evidence is recorded here."
+  ],
+  "validation_history": [],
+  "support_history": []
+}

@@ -14,7 +14,8 @@
   ],
   "specifications": [],
   "integration": {
-    "status": "integrated",
+    "status": "candidate",
+    "implemented": true,
     "driver": "JoshuaWireBoard / AM243",
     "implementations": [
       "robot/board/joshua_wire/joshua_wire_board.cc"

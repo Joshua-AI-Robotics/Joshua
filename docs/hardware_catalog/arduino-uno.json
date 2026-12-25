@@ -13,6 +13,7 @@
   "specifications": [],
   "integration": {
     "status": "unsupported",
+    "implemented": false,
     "driver": null,
     "implementations": [],
     "presets": [],

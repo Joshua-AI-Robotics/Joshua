@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "id": "hlds-lds-01",
+  "kind": "sensor",
+  "manufacturer": "Hitachi-LG Data Storage",
+  "model": "LDS-01",
+  "aliases": [
+    "LDS01"
+  ],
+  "revisions": [],
+  "identifiers": {},
+  "capabilities": [
+    "range-scan"
+  ],
+  "specifications": [],
+  "integration": {
+    "status": "candidate",
+    "implemented": true,
+    "driver": "Lds01Driver",
+    "implementations": [
+      "robot/perception/lidar/lds01_driver.cc",
+      "ros2/lidar_publisher.cc"
+    ],
+    "presets": [
+      "config/config_preset/example/lds01_lidar.pbtxt"
+    ],
+    "guide": "docs/SUPPORTED_COMPONENTS.md",
+    "support_scope": "Configured serial range scan and ROS 2 PointCloud2 publisher."
+  },
+  "documentation": [
+    "https://emanual.robotis.com/docs/en/platform/turtlebot3/appendix_lds_01/"
+  ],
+  "maintainers": [],
+  "category_details": {
+    "quantity": "range",
+    "units": "m",
+    "calibration": null
+  },
+  "limitations": [
+    "Source and example exist; no attributed physical scan accuracy or reviewed support assessment is retained here."
+  ],
+  "validation_history": [],
+  "support_history": []
+}

@@ -15,6 +15,7 @@ versioned specifications, dated runs and reviewed assessments. Results retain
 operator/reviewer identities and times, measurements, limitations and failures.
 The original camera-only [model list](SUPPORTED_HARDWARE.md) and
 [test view](TESTED_HARDWARE.md) remain generated compatibility entrypoints.
+Integrated requires verified implementation and reviewed Joshua-system evidence.
 A test does not automatically add a model or broaden its support scope; an absent model is not necessarily
 incompatible with an existing driver.
 

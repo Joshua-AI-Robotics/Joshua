@@ -14,7 +14,8 @@
   ],
   "specifications": [],
   "integration": {
-    "status": "integrated",
+    "status": "candidate",
+    "implemented": true,
     "driver": "JoshuaWireBoard / TeensyBoard",
     "implementations": [
       "robot/board/teensy/teensy_board.h"

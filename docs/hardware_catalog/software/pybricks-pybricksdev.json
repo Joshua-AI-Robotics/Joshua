@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "id": "pybricks-pybricksdev",
+  "kind": "software",
+  "manufacturer": "Pybricks",
+  "model": "Pybricks",
+  "aliases": [],
+  "revisions": [],
+  "identifiers": {},
+  "capabilities": [
+    "ble-tooling"
+  ],
+  "specifications": [],
+  "integration": {
+    "status": "candidate",
+    "implemented": true,
+    "driver": "Pybricks",
+    "implementations": [
+      "tools/pybricks/pybricks_driver.py"
+    ],
+    "presets": [
+      "tools/pybricks/pybricks_ble_smoke.py"
+    ],
+    "guide": "tools/AGENTS.md",
+    "support_scope": "Standalone Bluetooth developer tooling; not a launcher-supported board."
+  },
+  "documentation": [],
+  "maintainers": [],
+  "category_details": {
+    "category": "Hardware control",
+    "description": "Standalone Bluetooth developer tooling; not a launcher-supported board."
+  },
+  "limitations": [
+    "Implementation references are not a reviewed Joshua-system validation; no qualifying evidence is recorded here."
+  ],
+  "validation_history": [],
+  "support_history": []
+}

@@ -15,7 +15,8 @@
   ],
   "specifications": [],
   "integration": {
-    "status": "integrated",
+    "status": "candidate",
+    "implemented": true,
     "driver": "CvCamera / OpenCV V4L2",
     "implementations": [
       "robot/perception/camera/cv_camera.cc"

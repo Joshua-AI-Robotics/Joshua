@@ -13,7 +13,8 @@
   ],
   "specifications": [],
   "integration": {
-    "status": "integrated",
+    "status": "candidate",
+    "implemented": true,
     "driver": "JoshuaWireBoard / Esp32Board",
     "implementations": [
       "robot/board/esp32/esp32_board.h"
