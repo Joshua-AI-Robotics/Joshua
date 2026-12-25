@@ -570,7 +570,8 @@ mutation-classified. No automatic new action retries follow a transport failure.
 
 Configuration preflights shared pin/timer/bus claims before native setup. A slot
 must RELEASE before reconfiguration. PWM starts disabled; all PWM slots use one
-frequency to protect native shared timers. I2C shared buses require identical
+frequency to protect native shared timers. The ESP32 reference uses 12-bit LEDC
+resolution; the 80 MHz clock bounds its admitted frequency to 19,531 Hz. I2C shared buses require identical
 routes, clock and timeout, with exclusive target addresses. SPI shares only an
 identical clock/MOSI/MISO route; endpoints have exclusive CS. UART ports are
 exclusive. Bus errors after an attempted operation fault the whole runtime,

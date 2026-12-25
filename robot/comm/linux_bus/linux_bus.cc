@@ -171,7 +171,7 @@ class I2c final : public I2cTransport {
       : owner_(std::move(owner)), address_(address) {}
   absl::StatusOr<std::vector<uint8_t>> Transfer(const std::vector<uint8_t>& write,
                                                 size_t read_count) override {
-    if (write.size() + read_count == 0 || write.size() + read_count > 32)
+    if ((write.empty() && read_count == 0) || write.size() > 32 || read_count > 32 - write.size())
       return absl::InvalidArgumentError("I2C combined transfer must be 1..32 bytes");
     std::lock_guard lock(owner_->mutex);
     ABSL_RETURN_IF_ERROR(owner_->Ready());

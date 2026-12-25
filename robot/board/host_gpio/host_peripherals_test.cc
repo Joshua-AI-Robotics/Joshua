@@ -40,8 +40,9 @@ class I2cFake final : public robot::comm::I2cTransport {
 class UartFake final : public robot::comm::ByteStream {
  public:
   std::vector<uint8_t> bytes;
+  bool closed = false;
   absl::Status Open() override {
-    return absl::OkStatus();
+    return closed ? absl::FailedPreconditionError("serial owner closed") : absl::OkStatus();
   }
   absl::Status Write(const std::vector<uint8_t>& v) override {
     bytes = v;
@@ -54,6 +55,7 @@ class UartFake final : public robot::comm::ByteStream {
 class Backend final : public PeripheralBackend {
  public:
   std::shared_ptr<PwmFake> pwm = std::make_shared<PwmFake>();
+  std::shared_ptr<UartFake> uart = std::make_shared<UartFake>();
   int calls = 0;
   bool fail_spi = false;
   absl::StatusOr<std::shared_ptr<PwmOutput>> Pwm(const PeripheralResource&) override {
@@ -74,7 +76,7 @@ class Backend final : public PeripheralBackend {
   absl::StatusOr<std::shared_ptr<robot::comm::ByteStream>> Uart(
       const PeripheralResource&) override {
     ++calls;
-    return std::make_shared<UartFake>();
+    return uart;
   }
 };
 absl::StatusOr<std::shared_ptr<PeripheralGroup>> OpenGroup(
@@ -151,6 +153,9 @@ TEST(PeripheralGroupTest, ExposesTypedCapabilitiesAndInvalidatesAllRetainedHandl
   EXPECT_FALSE((*u)->Read(0).ok());
   EXPECT_TRUE((*u)->Write(std::vector<uint8_t>(64, 1)).ok());
   EXPECT_EQ((*u)->Read(64)->size(), 64);
+  EXPECT_TRUE((*u)->Open().ok());
+  backend->uart->closed = true;
+  EXPECT_EQ((*u)->Open().code(), absl::StatusCode::kFailedPrecondition);
   ASSERT_TRUE((*group)->Close().ok());
   EXPECT_TRUE(backend->pwm->closed);
   EXPECT_FALSE(backend->pwm->enabled);

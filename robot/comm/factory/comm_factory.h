@@ -69,6 +69,8 @@ class CommFactory {
   static const std::vector<CommImplementation>& Implementations();
   // Serial connections share one port and must agree on baud rate and timing.
   static absl::StatusOr<CommTransport> CreateComm(const robot::comm::Comm& config);
+  static absl::StatusOr<std::shared_ptr<ByteStream>> CreateVerifiedSerialByteStream(
+      const SerialConfig& config, const std::string& expected_device_key);
   // Read-only snapshots of currently leased physical serial connections.
   static std::vector<SerialDiagnostics> SnapshotSerialConnections();
   // Pure validation, safe before opening hardware and usable by config checks.
