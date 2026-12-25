@@ -12,7 +12,7 @@
   ],
   "specifications": [],
   "integration": {
-    "status": "candidate",
+    "status": "integrated",
     "implemented": true,
     "driver": "Pybricks",
     "implementations": [
@@ -22,7 +22,16 @@
       "tools/pybricks/pybricks_ble_smoke.py"
     ],
     "guide": "tools/AGENTS.md",
-    "support_scope": "Standalone Bluetooth developer tooling; not a launcher-supported board."
+    "support_scope": "Standalone Bluetooth developer tooling; not a launcher-supported board.",
+    "legacy_attestation": {
+      "basis": "Project owner confirmed existing integrated device software as verified and integrated; historical validation attestation, not a newly executed or independently reviewed test.",
+      "date": "2026-12-25",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/214",
+      "reviewed_by": "hsmoon5458",
+      "capabilities": [
+        "ble-tooling"
+      ]
+    }
   },
   "documentation": [],
   "maintainers": [],

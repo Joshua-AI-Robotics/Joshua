@@ -210,10 +210,16 @@
               "const": "hsmoon5458"
             },
             "basis": {
-              "const": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test."
+              "enum": [
+                "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test.",
+                "Project owner confirmed existing integrated device software as verified and integrated; historical validation attestation, not a newly executed or independently reviewed test."
+              ]
             },
             "reference": {
-              "const": "https://github.com/joshuarobotics/Joshua/pull/213"
+              "enum": [
+                "https://github.com/joshuarobotics/Joshua/pull/213",
+                "https://github.com/joshuarobotics/Joshua/pull/214"
+              ]
             },
             "capabilities": {
               "type": "array",
@@ -231,7 +237,29 @@
             "reference",
             "capabilities"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "properties": {
+                "basis": {
+                  "const": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test."
+                },
+                "reference": {
+                  "const": "https://github.com/joshuarobotics/Joshua/pull/213"
+                }
+              }
+            },
+            {
+              "properties": {
+                "basis": {
+                  "const": "Project owner confirmed existing integrated device software as verified and integrated; historical validation attestation, not a newly executed or independently reviewed test."
+                },
+                "reference": {
+                  "const": "https://github.com/joshuarobotics/Joshua/pull/214"
+                }
+              }
+            }
+          ]
         }
       },
       "required": [
