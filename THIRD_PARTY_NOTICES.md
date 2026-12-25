@@ -1,12 +1,15 @@
 # Third-Party Notices
 
-Joshua source code in this repository (excluding third-party components listed
-below) is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE)
-and [NOTICE](NOTICE).
+The current Joshua project license is the Apache License, Version 2.0.
+See [LICENSE](LICENSE) and [NOTICE](NOTICE). For applicable material distributed
+under the earlier MIT license, retain the
+[historical MIT license and notice](LICENSE-MIT-HISTORICAL).
 
-This project includes third-party software. Each component is licensed under its
-own terms. Refer to the respective project sites for full and up-to-date license
-texts.
+Third-party components and derived material are governed by their applicable
+licenses, not relicensed by Joshua's project license. This inventory is a
+non-exhaustive summary of dependency and attribution information, not a
+complete software bill of materials or a clearance to distribute an artifact.
+Use the exact upstream revision and its license terms for the component in use.
 
 ## Dependencies and Licenses (summary)
 
@@ -26,6 +29,7 @@ texts.
 - PyArrow: Apache-2.0 — https://arrow.apache.org/
 - libevdev: MIT — https://www.freedesktop.org/wiki/Software/libevdev/
 - SOEM (Simple Open EtherCAT Master) v2.0.0: GPLv3 or commercial license — https://github.com/OpenEtherCATsociety/SOEM/tree/v2.0.0
+- SOES (Simple Open EtherCAT Slave): GPLv2 with upstream linking exception — https://github.com/OpenEtherCATsociety/SOES/tree/6ef7b9415e936c061ad30626ca00004bdde2ac62
 
 ## SOEM
 
@@ -41,12 +45,48 @@ Upstream copyright notices:
 SOEM v2.0.0 is dual-licensed under the [GNU General Public License, version 3](https://www.gnu.org/licenses/gpl-3.0.html)
 or a commercial license available from RT-Labs. See the
 [upstream v2.0.0 license notice](https://github.com/OpenEtherCATsociety/SOEM/blob/v2.0.0/LICENSE.md)
-for the applicable terms and commercial licensing contact.
+for the applicable terms and commercial licensing contact. The exact upstream
+notice is retained in [third_party/soem/LICENSE.md](third_party/soem/LICENSE.md).
 
-## Notes
+The wrapper and patches do not grant a commercial license or remove GPL
+obligations. Before distributing an artifact linked with SOEM, verify the
+actual dependency graph and applicable GPLv3 or commercial terms. A runtime
+preset that does not use EtherCAT does not itself establish that a binary
+excludes SOEM.
 
-- Some licenses require attribution or inclusion of their license text in distributions.
-- Always verify current license terms in upstream repositories.
+## SOES
+
+The distinct SOES firmware slave stack is pinned to
+`6ef7b9415e936c061ad30626ca00004bdde2ac62` in
+[MODULE.bazel](MODULE.bazel). Its upstream license is GPLv2 with a specific
+linking exception; the exception does not remove the source-availability
+requirements for the SOES material itself.
+
+Upstream copyright notices:
+
+- Copyright (C) 2007-2017 Arthur Ketels
+- Copyright (C) 2012-2017 rt-labs
+
+The upstream notice, including the exception and EtherCAT trademark notice,
+is retained (blank-line whitespace normalized) in [third_party/soes/LICENSE](third_party/soes/LICENSE).
+See the [pinned upstream LICENSE](https://github.com/OpenEtherCATsociety/SOES/blob/6ef7b9415e936c061ad30626ca00004bdde2ac62/LICENSE)
+and the [SOES wrapper instructions](third_party/soes/AGENTS.md). Joshua applies
+the patch recorded in that directory. For any distributed firmware containing
+SOES, verify the exact license, source and notice obligations, including the
+applicable patch and corresponding source. The external TI SDK and PRU firmware
+have separate terms; their inclusion and redistribution rights must be reviewed
+independently.
+
+## Distribution review
+
+Before distributing Joshua source or built artifacts, verify the dependencies
+actually included at that revision and configuration. Keep a versioned component
+inventory with upstream references, licenses, modifications, required notices,
+and any applicable source or redistribution obligations. Include required license
+texts and notices in distributions; an upstream link alone is not necessarily
+sufficient. Review externally licensed SDKs, model weights, datasets, hardware
+metadata and container packages separately. Exclude unresolved material from the
+affected release artifact until its obligations are addressed.
 
 ## NVIDIA Jetson.GPIO pin mappings
 
