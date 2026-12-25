@@ -21,11 +21,34 @@ MAX_CATALOG_BYTES = 33554432
 MAX_RESPONSE_BYTES = 60000
 QUERY_OPERATION = "query_hardware_catalog"
 QUERY_SCOPE = "hardware_validation_catalog"
+QUALIFICATION_POLICY = {
+    "version": 2,
+    "integrated_status": "implemented_validated_reviewed",
+}
+LEGACY_HARDWARE_SCOPE = {
+    "espressif-esp32-devkitc": ["uart"],
+    "feetech-sts3215": ["position-command", "position-feedback"],
+    "hlds-lds-01": ["range-scan"],
+    "nvidia-jetson-orin-nano-devkit": ["digital-io"],
+    "pjrc-teensy-41": ["usb-serial"],
+    "raspberry-pi-5": ["digital-io"],
+    "sunplus-spca2281-xwf-1080p": ["image-capture"],
+    "ti-lp-am243": ["uart"],
+}
+LEGACY_ATTESTATION = {
+    "basis": "Project owner confirmed existing integrated hardware; "
+    "historical validation attestation, not a newly executed or independently "
+    "reviewed test.",
+    "date": "2026-12-25",
+    "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+    "reviewed_by": "hsmoon5458",
+}
+
 QUERY_LIMITATIONS = [
     "Historical results apply only to their recorded setup and "
-    "software. Missing provenance remains unknown. Integration "
-    "means an implemented software path, not physical "
-    "qualification or permission to operate hardware. No device "
+    "software. Missing provenance remains unknown. Integrated "
+    "means implemented, validated under Joshua and reviewed "
+    "within the recorded scope, not permission to operate hardware. No device "
     "was opened."
 ]
 QUERY_INPUT_SCHEMA = {
@@ -182,14 +205,15 @@ def operator_identity(operator):
 
 def validate_device(device, root=ROOT, check_files=True):
     integration = device["integration"]
-    if integration["status"] == "integrated" and (
-        not integration["driver"]
-        or not integration["implementations"]
-        or not integration["presets"]
-    ):
-        raise ValueError(
-            "Integrated hardware needs a driver, implementation and preset"
-        )
+    source_exists = bool(
+        integration["driver"]
+        and integration["implementations"]
+        and integration["presets"]
+    )
+    if integration["implemented"] != source_exists:
+        raise ValueError("Implemented requires a driver, source and runnable example")
+    if integration["status"] == "integrated" and not integration["implemented"]:
+        raise ValueError("Integrated requires implementation")
     if check_files:
         for path in (
             integration["implementations"]
@@ -355,7 +379,29 @@ def validate_device(device, root=ROOT, check_files=True):
     reviews = {review["id"]: review for review in device["support_history"]}
     if len(reviews) != len(device["support_history"]):
         raise ValueError("Duplicate support review ID")
+    superseded = set()
     for review in reviews.values():
+        prior_id = review["supersedes"]
+        if prior_id:
+            prior = reviews.get(prior_id)
+            if (
+                not prior
+                or prior_id == review["id"]
+                or not review["validated_at"]
+                or review["status"] == "historical_unreviewed"
+                or set(prior["capabilities"]) != set(review["capabilities"])
+                or (
+                    prior["validated_at"]
+                    and utc_time(review["validated_at"])
+                    <= utc_time(prior["validated_at"])
+                )
+                or prior_id in superseded
+            ):
+                raise ValueError(
+                    "Support supersession must be later, unique and cover the "
+                    "same capabilities"
+                )
+            superseded.add(prior_id)
         if not set(review["run_ids"]) <= set(tests):
             raise ValueError("Support review references an unknown test")
         demonstrated = {
@@ -375,16 +421,105 @@ def validate_device(device, root=ROOT, check_files=True):
             and not set(review["capabilities"]) <= demonstrated
         ):
             raise ValueError("Support claim has no passing evidence in its cited runs")
+    legacy = integration.get("legacy_attestation")
+    if legacy and (
+        device["kind"] == "software"
+        or device["id"] not in LEGACY_HARDWARE_SCOPE
+        or legacy
+        != dict(LEGACY_ATTESTATION, capabilities=LEGACY_HARDWARE_SCOPE[device["id"]])
+        or not set(legacy["capabilities"]) <= set(device["capabilities"])
+    ):
+        raise ValueError("Invalid Integrated legacy attestation")
+    if integration["status"] != "integrated":
+        return
+    active = [r for r in reviews.values() if r["id"] not in superseded]
+    negatives = {
+        capability
+        for r in active
+        if r["status"] in ("limited", "unsupported", "regression")
+        for capability in r["capabilities"]
+    }
+    legacy = integration.get("legacy_attestation")
+    legacy_caps = LEGACY_HARDWARE_SCOPE.get(device["id"])
+    if legacy and (
+        device["kind"] != "software"
+        and legacy_caps
+        and legacy == dict(LEGACY_ATTESTATION, capabilities=legacy_caps)
+        and set(legacy_caps) <= set(device["capabilities"])
+        and not set(legacy_caps) & negatives
+    ):
+        # One-time owner-attested migration. Historical test facts remain unchanged.
+        return
+    contexts = {"joshua_hardware"}
+    if device["kind"] == "software":
+        contexts.add("joshua_software")
+
+    def qualifying_capabilities(run, review):
+        if (
+            run.get("validation_context") not in contexts
+            or run["provenance"] != "complete"
+            or run["result"] != "passed"
+            or run["review_status"] not in ("reviewed", "independently_reproduced")
+            or not run["validated_at"]
+            or utc_time(review["validated_at"]) < utc_time(run["validated_at"])
+            or not any(c["sha256"] for c in run["setup"]["configuration"])
+        ):
+            return set()
+        available = {
+            e["id"]
+            for e in run["evidence"]
+            if e["availability"] in ("retained", "inline", "external") and e["sha256"]
+        }
+        passed = {
+            c["check_id"]
+            for c in run["checks"]
+            if c["outcome"] == "passed" and set(c["evidence_ids"]) <= available
+        }
+        return {
+            c["capability"] for c in run["specification"]["checks"] if c["id"] in passed
+        }
+
+    for review in active:
+        capabilities = set(review["capabilities"])
+        if (
+            review["status"] != "supported"
+            or not capabilities <= set(device["capabilities"])
+            or capabilities & negatives
+        ):
+            continue
+        demonstrated = set().union(
+            *(
+                qualifying_capabilities(tests[run_id], review)
+                for run_id in review["run_ids"]
+            )
+        )
+        if capabilities <= demonstrated:
+            return
+    raise ValueError(
+        "Integrated requires a current supported, reviewed Joshua-system "
+        "validation without unresolved conflicts"
+    )
+
+
+def record_path(device):
+    folder = "software/" if device["kind"] == "software" else ""
+    return f"docs/hardware_catalog/{folder}{device['id']}.json"
 
 
 def load_devices(directory=CATALOG_ROOT, root=ROOT, check_files=True):
     directory = Path(directory)
+    if read_json(directory / "qualification/policy.json") != QUALIFICATION_POLICY:
+        raise ValueError("Unknown catalog qualification policy")
     schema = read_json(directory / "catalog.schema.json")
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
     devices = {}
     total = 0
-    for path in sorted(directory.glob("*.json")):
+    identities = {}
+    paths = list(directory.glob("*.json")) + list(
+        (directory / "software").glob("*.json")
+    )
+    for path in sorted(paths):
         if path.name == "catalog.schema.json":
             continue
         total += path.stat().st_size
@@ -399,6 +534,18 @@ def load_devices(directory=CATALOG_ROOT, root=ROOT, check_files=True):
             raise ValueError(f"{path}: {error.message}") from error
         if path.stem != device["id"] or device["id"] in devices:
             raise ValueError("Duplicate or mismatched device ID")
+        if (path.parent != directory) != (device["kind"] == "software"):
+            raise ValueError("Software records belong in the software directory")
+        names = [device["id"], device["model"], *device["aliases"]]
+        for name in names:
+            key = name.strip().casefold()
+            if not key or (key in identities and identities[key] != device["id"]):
+                raise ValueError("Duplicate or blank catalog identity/alias")
+            identities[key] = device["id"]
+        if len({a.strip().casefold() for a in device["aliases"]}) != len(
+            device["aliases"]
+        ):
+            raise ValueError("Duplicate case-insensitive alias")
         validate_device(device, root, check_files)
         devices[device["id"]] = device
     for device in devices.values():
@@ -475,7 +622,7 @@ def device_summary(device):
             "integration",
         )
     } | {
-        "source": f"docs/hardware_catalog/{device['id']}.json",
+        "source": record_path(device),
         "validation": {
             "tests": len(device["validation_history"]),
             "passed": sum(
@@ -651,7 +798,7 @@ def check_history(base_commit, root=ROOT):
     for name in names:
         relative = name.removeprefix("docs/hardware_catalog/")
         if (
-            "/" in relative
+            ("/" in relative and not relative.startswith("software/"))
             or not name.endswith(".json")
             or relative == "catalog.schema.json"
         ):
@@ -673,6 +820,11 @@ def check_history(base_commit, root=ROOT):
             previous[k] != updated[k] for k in ("id", "kind", "manufacturer", "model")
         ):
             raise ValueError("Device identity changed; use a new device ID")
+        if previous["integration"].get("legacy_attestation") and (
+            updated["integration"].get("legacy_attestation")
+            != previous["integration"]["legacy_attestation"]
+        ):
+            raise ValueError("Historical owner attestation changed or removed")
         for section in ("validation_history", "support_history"):
             entries = {entry["id"]: entry for entry in updated[section]}
             if any(entries.get(old["id"]) != old for old in previous[section]):
@@ -702,6 +854,7 @@ def scaffold(ident, kind, schema):
         specifications=[],
         integration=dict(
             status="candidate",
+            implemented=False,
             driver=None,
             implementations=[],
             presets=[],
@@ -711,7 +864,12 @@ def scaffold(ident, kind, schema):
         documentation=[],
         maintainers=[],
         category_details={
-            k: [] if v["type"] == "array" else None for k, v in category.items()
+            k: (
+                "REPLACE " + k
+                if v.get("type") == "string" or "enum" in v
+                else [] if v.get("type") == "array" else None
+            )
+            for k, v in category.items()
         },
         limitations=["REPLACE untested features and identity gaps"],
         validation_history=[],
@@ -741,6 +899,7 @@ def main(argv=None):
             "power",
             "assembly",
             "other",
+            "software",
         ),
     )
     parser.add_argument("--id")

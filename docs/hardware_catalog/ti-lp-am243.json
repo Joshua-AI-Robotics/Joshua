@@ -15,6 +15,7 @@
   "specifications": [],
   "integration": {
     "status": "integrated",
+    "implemented": true,
     "driver": "JoshuaWireBoard / AM243",
     "implementations": [
       "robot/board/joshua_wire/joshua_wire_board.cc"
@@ -24,7 +25,16 @@
       "config/config_preset/example/am243_jw_ethercat_demo.pbtxt"
     ],
     "guide": "firmware/am243/AGENTS.md",
-    "support_scope": "JoshuaWire UART and explicit TI/SOES EtherCAT profiles; software-only actuator channel. TI vendor demo is historical; SOES endurance is blocked."
+    "support_scope": "JoshuaWire UART and explicit TI/SOES EtherCAT profiles; software-only actuator channel. TI vendor demo is historical; SOES endurance is blocked.",
+    "legacy_attestation": {
+      "date": "2026-12-25",
+      "reviewed_by": "hsmoon5458",
+      "basis": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test.",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+      "capabilities": [
+        "uart"
+      ]
+    }
   },
   "documentation": [],
   "maintainers": [],

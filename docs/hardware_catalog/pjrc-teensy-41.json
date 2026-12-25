@@ -15,6 +15,7 @@
   "specifications": [],
   "integration": {
     "status": "integrated",
+    "implemented": true,
     "driver": "JoshuaWireBoard / TeensyBoard",
     "implementations": [
       "robot/board/teensy/teensy_board.h"
@@ -24,7 +25,16 @@
       "config/config_preset/example/teensy_mixed_scalar.pbtxt"
     ],
     "guide": "firmware/teensy/41/AGENTS.md",
-    "support_scope": "JoshuaWire serial integration; stationary USB fault checks are recorded. Mixed-scalar physical qualification and physical motion/timing remain open."
+    "support_scope": "JoshuaWire serial integration; stationary USB fault checks are recorded. Mixed-scalar physical qualification and physical motion/timing remain open.",
+    "legacy_attestation": {
+      "date": "2026-12-25",
+      "reviewed_by": "hsmoon5458",
+      "basis": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test.",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+      "capabilities": [
+        "usb-serial"
+      ]
+    }
   },
   "documentation": [],
   "maintainers": [],

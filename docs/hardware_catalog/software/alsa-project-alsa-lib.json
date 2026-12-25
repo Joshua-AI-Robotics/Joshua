@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "id": "alsa-project-alsa-lib",
+  "kind": "software",
+  "manufacturer": "ALSA Project",
+  "model": "ALSA",
+  "aliases": [],
+  "revisions": [],
+  "identifiers": {},
+  "capabilities": [
+    "audio-capture"
+  ],
+  "specifications": [],
+  "integration": {
+    "status": "candidate",
+    "implemented": true,
+    "driver": "ALSA",
+    "implementations": [
+      "robot/perception/audio/alsa_audio.cc"
+    ],
+    "presets": [
+      "config/config_preset/example/publish_audio.pbtxt"
+    ],
+    "guide": "robot/perception/AGENTS.md",
+    "support_scope": "Linux audio capture path through ALSA."
+  },
+  "documentation": [],
+  "maintainers": [],
+  "category_details": {
+    "category": "Sensor capture",
+    "description": "Linux audio capture path through ALSA."
+  },
+  "limitations": [
+    "Implementation references are not a reviewed Joshua-system validation; no qualifying evidence is recorded here."
+  ],
+  "validation_history": [],
+  "support_history": []
+}

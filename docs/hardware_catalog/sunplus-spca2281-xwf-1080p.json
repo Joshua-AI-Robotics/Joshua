@@ -16,6 +16,7 @@
   "specifications": [],
   "integration": {
     "status": "integrated",
+    "implemented": true,
     "driver": "CvCamera / OpenCV V4L2",
     "implementations": [
       "robot/perception/camera/cv_camera.cc"
@@ -24,7 +25,16 @@
       "config/config_preset/example/sunplus_spca2281.pbtxt"
     ],
     "guide": "robot/perception/AGENTS.md",
-    "support_scope": "Image capture through the existing OpenCV/V4L2 driver using the example preset on Linux."
+    "support_scope": "Image capture through the existing OpenCV/V4L2 driver using the example preset on Linux.",
+    "legacy_attestation": {
+      "date": "2026-12-25",
+      "reviewed_by": "hsmoon5458",
+      "basis": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test.",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+      "capabilities": [
+        "image-capture"
+      ]
+    }
   },
   "documentation": [],
   "maintainers": [],

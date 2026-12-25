@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "id": "opencv-opencv",
+  "kind": "software",
+  "manufacturer": "OpenCV",
+  "model": "OpenCV",
+  "aliases": [],
+  "revisions": [],
+  "identifiers": {},
+  "capabilities": [
+    "image-capture"
+  ],
+  "specifications": [],
+  "integration": {
+    "status": "candidate",
+    "implemented": true,
+    "driver": "OpenCV",
+    "implementations": [
+      "robot/perception/camera/cv_camera.cc"
+    ],
+    "presets": [
+      "config/config_preset/example/publish_camera.pbtxt"
+    ],
+    "guide": "robot/perception/AGENTS.md",
+    "support_scope": "Configured camera acquisition through OpenCV."
+  },
+  "documentation": [],
+  "maintainers": [],
+  "category_details": {
+    "category": "Sensor capture",
+    "description": "Configured camera acquisition through OpenCV."
+  },
+  "limitations": [
+    "Implementation references are not a reviewed Joshua-system validation; no qualifying evidence is recorded here."
+  ],
+  "validation_history": [],
+  "support_history": []
+}

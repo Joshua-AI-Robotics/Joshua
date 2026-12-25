@@ -1,6 +1,10 @@
 filegroup(
     name = "records",
-    srcs = glob(["*.json"]),
+    srcs = glob([
+        "*.json",
+        "software/*.json",
+        "qualification/policy.json",
+    ]),
     visibility = ["//visibility:public"],
 )
 

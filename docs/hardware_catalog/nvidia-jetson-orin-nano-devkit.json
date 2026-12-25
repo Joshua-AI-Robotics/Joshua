@@ -1,0 +1,51 @@
+{
+  "schema_version": 2,
+  "id": "nvidia-jetson-orin-nano-devkit",
+  "kind": "host",
+  "manufacturer": "NVIDIA",
+  "model": "Jetson Orin Nano Developer Kit",
+  "aliases": [
+    "Orin Nano P3768"
+  ],
+  "revisions": [],
+  "identifiers": {},
+  "capabilities": [
+    "digital-io"
+  ],
+  "specifications": [],
+  "integration": {
+    "status": "integrated",
+    "implemented": true,
+    "driver": "HostGpioBoard",
+    "implementations": [
+      "robot/board/host_gpio/host_gpio_board.cc",
+      "robot/board/pin/profiles/jetson_orin_nano.cc"
+    ],
+    "presets": [
+      "config/config_preset/example/orin_nano_gpio.pbtxt"
+    ],
+    "guide": "robot/board/host_gpio/README.md",
+    "support_scope": "Linux digital I/O via the P3768-0000 J12 carrier pin profile and HOST_GPIO board.",
+    "legacy_attestation": {
+      "date": "2026-12-25",
+      "reviewed_by": "hsmoon5458",
+      "basis": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test.",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+      "capabilities": [
+        "digital-io"
+      ]
+    }
+  },
+  "documentation": [],
+  "maintainers": [],
+  "category_details": {
+    "architecture": "aarch64",
+    "os_kernel": "Linux GPIO ABI v2",
+    "resources": null
+  },
+  "limitations": [
+    "Source and preset exist on develop; no attributed physical test or reviewed support assessment is retained here."
+  ],
+  "validation_history": [],
+  "support_history": []
+}

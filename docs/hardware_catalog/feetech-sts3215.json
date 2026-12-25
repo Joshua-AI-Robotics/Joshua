@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "id": "feetech-sts3215",
+  "kind": "actuator",
+  "manufacturer": "Feetech",
+  "model": "STS3215",
+  "aliases": [
+    "STS 3215"
+  ],
+  "revisions": [],
+  "identifiers": {},
+  "capabilities": [
+    "position-command",
+    "position-feedback"
+  ],
+  "specifications": [],
+  "integration": {
+    "status": "integrated",
+    "implemented": true,
+    "driver": "Sts3215Driver / Sts3215PositionSensor",
+    "implementations": [
+      "robot/action/motors/drivers/sts3215_driver.cc",
+      "robot/perception/position/sts3215_position_sensor.cc",
+      "robot/board/feetech_bus/feetech_bus_board.cc"
+    ],
+    "presets": [
+      "config/config_preset/so100/teleoperate.pbtxt",
+      "config/config_preset/so100/encoder_publish.pbtxt"
+    ],
+    "guide": "docs/SUPPORTED_COMPONENTS.md",
+    "support_scope": "Configured serial servo position command and position readback from the same actuator.",
+    "legacy_attestation": {
+      "date": "2026-12-25",
+      "reviewed_by": "hsmoon5458",
+      "basis": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test.",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+      "capabilities": [
+        "position-command",
+        "position-feedback"
+      ]
+    }
+  },
+  "documentation": [],
+  "maintainers": [],
+  "category_details": {
+    "units": "rad",
+    "feedback": "Integrated position sensor",
+    "load": null
+  },
+  "limitations": [
+    "The encoder is part of this servo, not a separate catalog model. No attributed physical validation is retained here."
+  ],
+  "validation_history": [],
+  "support_history": []
+}

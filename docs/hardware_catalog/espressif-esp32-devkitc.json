@@ -14,6 +14,7 @@
   "specifications": [],
   "integration": {
     "status": "integrated",
+    "implemented": true,
     "driver": "JoshuaWireBoard / Esp32Board",
     "implementations": [
       "robot/board/esp32/esp32_board.h"
@@ -22,7 +23,16 @@
       "config/config_preset/example/esp32_stepper_demo.pbtxt"
     ],
     "guide": "firmware/esp32/AGENTS.md",
-    "support_scope": "JoshuaWire UART integration and native/cross-build coverage. No physical ESP32 run is retained in this catalog."
+    "support_scope": "JoshuaWire UART integration and native/cross-build coverage. No physical ESP32 run is retained in this catalog.",
+    "legacy_attestation": {
+      "date": "2026-12-25",
+      "reviewed_by": "hsmoon5458",
+      "basis": "Project owner confirmed existing integrated hardware; historical validation attestation, not a newly executed or independently reviewed test.",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/213",
+      "capabilities": [
+        "uart"
+      ]
+    }
   },
   "documentation": [],
   "maintainers": [],
