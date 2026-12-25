@@ -114,6 +114,23 @@ class HostStepDirTest : public ::testing::Test {
   std::unique_ptr<Pulse> pulse;
 };
 
+TEST_F(HostStepDirTest, FailedSchedulerStartupDoesNotExposeEarlierChannels) {
+  HostStepDirScheduler scheduler;
+  auto invalid = resource;
+  invalid.index = resource.index + 1;
+  invalid.config.set_max_pulse_rate_hz(0);
+  const std::map<std::string, std::shared_ptr<DigitalPin>> pins{
+      {resource.enable.identity(), enable},
+      {resource.step.identity(), step},
+      {resource.direction.identity(), direction},
+  };
+  EXPECT_EQ(scheduler.Start({resource, invalid}, pins).code(), absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(scheduler.Open(resource.index).status().code(), absl::StatusCode::kFailedPrecondition);
+  EXPECT_FALSE(enable->value);
+  EXPECT_TRUE(events.empty());
+  EXPECT_TRUE(scheduler.Close().ok());
+}
+
 TEST_F(HostStepDirTest, AppliesSetupAndPulseWidthsAndStopsAtExactCount) {
   Start(2);
   ASSERT_TRUE(Tick(0).ok());
