@@ -71,3 +71,23 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+cc_library(
+    name = "peripheral_resource",
+    srcs = ["peripheral_resource.cc"],
+    hdrs = ["peripheral_resource.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":pin_resource",
+        "//utils:status_macros",
+    ],
+)
+
+cc_test(
+    name = "peripheral_resource_test",
+    srcs = ["peripheral_resource_test.cc"],
+    deps = [
+        "//robot/board/peripheral:board_resources",
+        "@googletest//:gtest_main",
+    ],
+)

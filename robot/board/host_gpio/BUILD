@@ -29,7 +29,11 @@ cc_library(
     deps = [
         ":gpio_backend",
         ":linux_gpio_backend",
+        ":peripheral_backend",
+        ":resource_leases",
         "//robot/board/interfaces:board_interfaces",
+        "//robot/board/peripheral:board_resources",
+        "//robot/board/peripheral:peripheral_group",
         "//utils:status_macros",
         "@abseil-cpp//absl/strings",
     ],
@@ -49,6 +53,54 @@ cc_test(
     srcs = ["linux_gpio_backend_test.cc"],
     deps = [
         ":linux_gpio_backend",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "peripheral_backend",
+    srcs = ["peripheral_backend.cc"],
+    hdrs = ["peripheral_backend.h"],
+    deps = [
+        "//robot/board/interfaces:board_interfaces",
+        "//robot/board/peripheral:peripheral_group",
+        "//robot/board/pin:peripheral_resource",
+        "//robot/comm/factory:comm_factory",
+        "//utils:status_macros",
+    ],
+)
+
+cc_library(
+    name = "resource_leases",
+    srcs = ["resource_leases.cc"],
+    hdrs = ["resource_leases.h"],
+    deps = ["@abseil-cpp//absl/status:statusor"],
+)
+
+cc_test(
+    name = "peripheral_backend_test",
+    srcs = ["peripheral_backend_test.cc"],
+    deps = [
+        ":peripheral_backend",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "resource_leases_test",
+    srcs = ["resource_leases_test.cc"],
+    deps = [
+        ":resource_leases",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "host_peripherals_test",
+    srcs = ["host_peripherals_test.cc"],
+    deps = [
+        "//robot/board/peripheral:board_resources",
+        "//robot/board/peripheral:peripheral_group",
         "@googletest//:gtest_main",
     ],
 )

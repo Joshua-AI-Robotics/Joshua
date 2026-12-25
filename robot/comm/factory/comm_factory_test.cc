@@ -2,6 +2,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -186,6 +187,31 @@ TEST_F(CommFactorySerialCacheTest, SymlinkAndDevicePathShareOneByteStream) {
   alias.mutable_serial_config()->set_baudrate(115200);
   alias.mutable_serial_config()->set_post_open_settle_ms(1);
   EXPECT_EQ(CommFactory::CreateComm(alias).status().code(), absl::StatusCode::kInvalidArgument);
+}
+
+TEST_F(CommFactorySerialCacheTest, VerifiedSerialIdentityRejectsRetargetedAlias) {
+  struct stat info {};
+  ASSERT_EQ(stat(alias_port_.c_str(), &info), 0);
+  const std::string key = "character:" + std::to_string(static_cast<uintmax_t>(info.st_rdev));
+  auto settings = comm_.serial_config();
+  settings.set_port(alias_port_);
+  auto opened = CommFactory::CreateVerifiedSerialByteStream(settings, key);
+  ASSERT_TRUE(opened.ok()) << opened.status();
+  auto existing = CommFactory::CreateComm(comm_);
+  ASSERT_TRUE(existing.ok()) << existing.status();
+  EXPECT_EQ(*opened, *GetCommTransport<ByteStream>(*existing));
+  const int second = posix_openpt(O_RDWR | O_NOCTTY);
+  ASSERT_GE(second, 0);
+  ASSERT_EQ(grantpt(second), 0);
+  ASSERT_EQ(unlockpt(second), 0);
+  const char* second_port = ptsname(second);
+  ASSERT_NE(second_port, nullptr);
+  std::filesystem::remove(alias_port_);
+  std::filesystem::create_symlink(second_port, alias_port_);
+  EXPECT_EQ(CommFactory::CreateVerifiedSerialByteStream(settings, key).status().code(),
+            absl::StatusCode::kFailedPrecondition);
+  EXPECT_EQ(CommFactory::SnapshotSerialConnections().size(), 1);
+  close(second);
 }
 
 TEST_F(CommFactorySerialCacheTest, AliasesShareOwnerAndLastLeaseRetiresGeneration) {

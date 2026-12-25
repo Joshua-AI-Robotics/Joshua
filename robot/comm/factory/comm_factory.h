@@ -14,8 +14,10 @@
 #include "robot/comm/interfaces/byte_stream.h"
 #include "robot/comm/interfaces/correlated_cyclic_transport.h"
 #include "robot/comm/interfaces/frame_stream_transport.h"
+#include "robot/comm/interfaces/i2c_transport.h"
 #include "robot/comm/interfaces/message_transport.h"
 #include "robot/comm/interfaces/serial_diagnostics.h"
+#include "robot/comm/interfaces/spi_transport.h"
 #include "robot/comm/proto/comm.pb.h"
 
 namespace robot::comm {
@@ -34,7 +36,9 @@ using CommTransport = std::variant<std::shared_ptr<ByteStream>,
                                    std::shared_ptr<MessageTransport>,
                                    std::shared_ptr<CorrelatedCyclicTransport>,
                                    PairedTransports,
-                                   std::shared_ptr<FrameStreamTransport>>;
+                                   std::shared_ptr<FrameStreamTransport>,
+                                   std::shared_ptr<SpiTransport>,
+                                   std::shared_ptr<I2cTransport>>;
 
 template <typename Transport>
 absl::StatusOr<std::shared_ptr<Transport>> GetCommTransport(const CommTransport& transport) {
@@ -65,6 +69,8 @@ class CommFactory {
   static const std::vector<CommImplementation>& Implementations();
   // Serial connections share one port and must agree on baud rate and timing.
   static absl::StatusOr<CommTransport> CreateComm(const robot::comm::Comm& config);
+  static absl::StatusOr<std::shared_ptr<ByteStream>> CreateVerifiedSerialByteStream(
+      const SerialConfig& config, const std::string& expected_device_key);
   // Read-only snapshots of currently leased physical serial connections.
   static std::vector<SerialDiagnostics> SnapshotSerialConnections();
   // Pure validation, safe before opening hardware and usable by config checks.

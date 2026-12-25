@@ -48,6 +48,13 @@ struct PinInfo {
   bool Supports(PinFunction function) const;
 };
 
+struct PeripheralPinRoute {
+  PinFunction function;
+  std::vector<uint32_t> pins;  // SPI clock/MOSI/MISO/CS; I2C SDA/SCL; UART TX/RX.
+  std::optional<uint32_t> chip_select;
+  std::string controller;
+};
+
 struct PinProfile {
   std::string id;
   uint32_t version;
@@ -64,6 +71,7 @@ struct PinProfile {
   unsigned spi_count = 0;
   unsigned i2c_count = 0;
   unsigned uart_count = 0;
+  std::vector<PeripheralPinRoute> peripheral_routes;
 
   // Supply/ground/reserved positions remain inspectable. RequirePin additionally
   // checks the requested function and rejects reserved positions for drivers.
