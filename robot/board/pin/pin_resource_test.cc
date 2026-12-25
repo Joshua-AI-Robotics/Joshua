@@ -27,8 +27,9 @@ Board Config() {
   return b;
 }
 TEST(PinResourceTest, CatalogCoversHeadersAndUniqueDigitalIdentities) {
-  ASSERT_EQ(PinProfiles().size(), 2);
+  ASSERT_EQ(PinProfiles().size(), 4);
   for (const auto& profile : PinProfiles()) {
+    if (profile.backend != PinBackend::kLinux) continue;
     ASSERT_EQ(profile.pins.size(), 40);
     std::set<uint32_t> positions;
     std::set<std::string> names;
@@ -63,7 +64,7 @@ TEST(PinResourceTest, AliasAndPositionResolveToSameClaim) {
   c.mutable_host_gpio_config()->mutable_pins(1)->set_name("alias");
   EXPECT_FALSE(ResolveHostGpioPins(c).ok());
 }
-TEST(PinResourceTest, OnlyPiAcceptsExplicitBias) {
+TEST(PinResourceTest, HostBiasFollowsControllerCapabilities) {
   auto pi = FindPinProfile("raspberrypi/pi5", 1);
   auto orin = FindPinProfile("nvidia/orin-nano-p3768", 1);
   ASSERT_TRUE(pi.ok());

@@ -8,31 +8,60 @@
 
 namespace robot::board {
 std::string PinResource::identity() const {
+  if (info.firmware_pin) return absl::StrCat(profile_id, ":mcu:", *info.firmware_pin);
   return absl::StrCat(info.chip_label, ":", info.line_name);
 }
 
-absl::StatusOr<PinResource> ResolvePin(const PinProfile& profile, const DigitalPinConfig& config) {
+absl::StatusOr<const PinInfo*> ResolvePinReference(const PinProfile& profile, const PinRef& ref) {
+  if (ref.address_case() == PinRef::kHeaderPin)
+    return profile.FindPin(ref.header_pin(), ref.connector());
   const PinInfo* found = nullptr;
   for (const auto& pin : profile.pins) {
-    const auto& ref = config.pin();
-    if ((ref.address_case() == PinRef::kHeaderPin && ref.header_pin() == pin.header_pin) ||
-        (ref.address_case() == PinRef::kSignal &&
-         ref.signal() == profile.connector + "." + pin.signal)) {
-      if (found) return absl::InvalidArgumentError("Ambiguous GPIO signal alias");
+    const auto& header = pin.connector.empty() ? profile.connector : pin.connector;
+    if ((ref.address_case() == PinRef::kSignal && ref.signal() == header + "." + pin.signal) ||
+        (ref.address_case() == PinRef::kFirmwarePin && pin.firmware_pin &&
+         *pin.firmware_pin == ref.firmware_pin())) {
+      if (found) return absl::InvalidArgumentError("Ambiguous pin reference");
       found = &pin;
     }
   }
-  if (!found) return absl::InvalidArgumentError("Unknown GPIO pin reference");
+  if (!found) return absl::InvalidArgumentError("Unknown pin reference");
+  if (!ref.connector().empty() &&
+      ref.connector() != (found->connector.empty() ? profile.connector : found->connector))
+    return absl::InvalidArgumentError("Pin reference connector mismatch");
+  return found;
+}
+
+absl::StatusOr<PinResource> ResolvePin(const PinProfile& profile, const DigitalPinConfig& config) {
+  ABSL_ASSIGN_OR_RETURN(const auto* found, ResolvePinReference(profile, config.pin()));
   if (found->kind != PinKind::kGpio)
     return absl::InvalidArgumentError("Power, ground, reserved or peripheral-only pin is not GPIO");
   if (config.name().empty() || config.purpose().empty())
     return absl::InvalidArgumentError("Digital pin needs name and purpose");
   if (!DigitalBias_IsValid(config.bias()))
     return absl::InvalidArgumentError("Unknown digital bias");
-  if (!profile.supports_bias_config && config.bias() != DIGITAL_BIAS_AS_IS)
-    return absl::InvalidArgumentError(absl::StrCat(
-        profile.id,
-        " requires DIGITAL_BIAS_AS_IS. Configure pulls via pinmux or external resistors."));
+  const bool input = config.direction() == DIGITAL_INPUT;
+  const auto bias = config.bias();
+  const auto policy = input ? found->input_bias.value_or(profile.bias) : profile.bias;
+  switch (policy) {
+    case BiasPolicy::kPreserve:
+      if (bias != DIGITAL_BIAS_AS_IS)
+        return absl::InvalidArgumentError(
+            profile.id +
+            " requires DIGITAL_BIAS_AS_IS. Configure pulls via pinmux or external resistors.");
+      break;
+    case BiasPolicy::kLinuxConfigurable:
+      break;
+    case BiasPolicy::kMcuInput:
+    case BiasPolicy::kMcuExternalOnly:
+      if (input && bias == DIGITAL_BIAS_AS_IS)
+        return absl::InvalidArgumentError("MCU input requires an explicit bias");
+      if (input && policy == BiasPolicy::kMcuExternalOnly && bias != DIGITAL_BIAS_DISABLED)
+        return absl::InvalidArgumentError("This input has no internal pulls");
+      if (!input && bias != DIGITAL_BIAS_AS_IS)
+        return absl::InvalidArgumentError("MCU outputs cannot configure pulls");
+      break;
+  }
   if (config.direction() == DIGITAL_OUTPUT && found->Supports(PinFunction::kDigitalOutput)) {
     if (!config.has_initial_value() || !config.has_shutdown_value())
       return absl::InvalidArgumentError(
@@ -43,7 +72,11 @@ absl::StatusOr<PinResource> ResolvePin(const PinProfile& profile, const DigitalP
   } else {
     return absl::InvalidArgumentError("Unsupported digital direction");
   }
-  return PinResource{profile.id, profile.version, profile.connector, *found, config};
+  return PinResource{profile.id,
+                     profile.version,
+                     found->connector.empty() ? profile.connector : found->connector,
+                     *found,
+                     config};
 }
 
 absl::StatusOr<std::vector<PinResource>> ResolveHostGpioPins(const Board& config) {
@@ -55,6 +88,8 @@ absl::StatusOr<std::vector<PinResource>> ResolveHostGpioPins(const Board& config
         "HOST_GPIO digital pins do not accept comm, firmware, protocol or motor channels");
   const auto& c = config.host_gpio_config();
   ABSL_ASSIGN_OR_RETURN(const auto* profile, FindPinProfile(c.profile_id(), c.profile_version()));
+  if (profile->backend != PinBackend::kLinux)
+    return absl::InvalidArgumentError("HOST_GPIO requires a Linux pin source");
   if (c.pins().empty()) return absl::InvalidArgumentError("HOST_GPIO has no pins");
   std::set<std::string> names, claims;
   std::vector<PinResource> pins;

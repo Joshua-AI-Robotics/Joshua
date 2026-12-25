@@ -12,6 +12,7 @@ cc_library(
         "//firmware/common:joshua_watchdogs",
         "//firmware/common:joshua_wire_profiles",
         "//robot/board/interfaces:board_interfaces",
+        "//robot/board/pin:pin_resource",
         "//robot/board/proto:board_cc_proto",
         "//robot/comm/factory:comm_factory",
         "//robot/comm/interfaces:message_transport",
@@ -56,7 +57,9 @@ ros2_cpp_test(
 cc_test(
     name = "firmware_binding_test",
     srcs = ["firmware_binding_test.cc"],
+    data = ["//config/config_preset:config_presets"],
     deps = [
+        "//config:config_utils",
         "//firmware/common:joshua_wire_stream",
         "//firmware/common:stepdir_test_firmware",
         "//robot/board/factory:board_factory",
@@ -142,6 +145,7 @@ cc_library(
     deps = [
         ":joshua_wire_session",
         "//firmware/common:joshua_wire_commands",
+        "//robot/board/pin:pin_resource",
         "//robot/board/proto:board_cc_proto",
         "//robot/comm/interfaces:message_transport",
         "//robot/comm/proto:comm_cc_proto",

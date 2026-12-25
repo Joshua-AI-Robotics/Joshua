@@ -713,6 +713,7 @@ absl::Status ValidateConfig(const config::Config& config) {
   const robot::board::HostGpioBoardConfig* gpio_profile = nullptr;
   std::set<std::string> gpio_claims;
   for (const auto& board : robot.boards()) {
+    ABSL_RETURN_IF_ERROR(robot::board::ResolveMcuBoardPins(board).status());
     if (board.board_type() == robot::board::HOST_GPIO) {
       ABSL_RETURN_IF_ERROR(
           robot::board::ResolveBoardConfig(robot.boards(), "HOST_GPIO", board.name()).status());

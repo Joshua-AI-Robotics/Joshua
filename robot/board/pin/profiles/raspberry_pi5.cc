@@ -67,6 +67,7 @@ PinProfile RaspberryPi5() {
            "https://github.com/raspberrypi/utils/blob/master/pinctrl/gpiochip_rp1.c",
            "https://github.com/raspberrypi/linux/blob/rpi-6.6.y/arch/arm64/boot/dts/broadcom/"
            "rp1.dtsi"},
-          /*supports_bias_config=*/true};
+          PinBackend::kLinux,
+          BiasPolicy::kLinuxConfigurable};
 }
 }  // namespace robot::board::profiles
