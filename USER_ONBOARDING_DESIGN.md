@@ -2,23 +2,29 @@
 
 **Design proposal for team review · December 23, 2026**
 
-**Decision requested.** Approve a first release in which a visitor copies one command, opens the Joshua checkout in Codex or Claude Code, and gets useful guidance without choosing an assistant, installing Docker, or connecting a robot. Keep live observation a separate, opt-in step.
+**Decision requested.** Approve a first release in which a visitor copies one command, opens the Joshua checkout in Codex or Claude Code, and gets useful guidance without choosing an assistant, installing Docker, or connecting a robot. Skills must work on any OS or CPU architecture where an assistant can read the project files. Keep live observation a separate, opt-in step.
 
 Today the homepage sends visitors to GitHub, where the quick start begins with host setup. The onboarding skill also prepares Docker before asking what the user wants. A visitor who only wants to understand a simulation preset can get a useful answer directly from the checkout. That is our first milestone.
 
 ## 1. First use
 
-The homepage offers **Get Joshua** with one copy button, a link to inspect the installer, the installer version, and the prerequisites. Keep a direct Git link for contributors.
+The homepage offers **Get Joshua** with one copy button and a plain Git alternative. Include the installer version, a link to inspect it and the prerequisites for each command. Keep a direct Git link for contributors.
 
-**Proposed command, pending publication**
+**Proposed installer for shells with Bash, curl and Git**
 
 ```bash
 curl -fsSL https://joshua-ai-robotics.org/install.sh | bash
 ```
 
-On a supported machine with Bash, curl and Git, the normal path has **zero installer prompts**. The installer clones Joshua into `~/Documents/GitHub/Joshua-AI-Robotics` or reuses an existing checkout, checks the skill links and prints the actual path. The assistant retains its own workspace trust and permission prompts.
+The normal installer path has **zero installer prompts**. The installer clones Joshua into `~/Documents/GitHub/Joshua-AI-Robotics` or reuses an existing checkout, checks the skill links and prints the actual path. The assistant retains its own workspace trust and permission prompts.
 
-**Example completion message**
+**Without Bash or curl**, the website can offer this single Git command once `master` ships. Run it in the desired parent directory, then open `Joshua-AI-Robotics`. This creates a user-managed checkout with the same skills. It skips installer features such as checkout reuse and automatic update checks.
+
+```text
+git clone --depth 1 --single-branch --branch master https://github.com/joshuarobotics/Joshua.git Joshua-AI-Robotics
+```
+
+**Example installer completion message**
 
 ```text
 Joshua checkout ready at ~/Documents/GitHub/Joshua-AI-Robotics
@@ -28,11 +34,11 @@ Open ~/Documents/GitHub/Joshua-AI-Robotics in your assistant and ask
 “Which Joshua simulation can I explore without hardware? Explain it without launching it.”
 ```
 
-The count comes from the checkout. Only a session in the client can confirm discovery. Include a fallback link to `docs/skills/joshua-onboarding/SKILL.md` so the user can ask the assistant to read it directly.
+The count comes from the checkout. Only a session in the client can confirm discovery. If discovery fails, the same first prompt works with an explicit instruction to read `docs/skills/joshua-onboarding/SKILL.md` first.
 
 ### What happens after the first prompt
 
-The onboarding skill uses the goal already stated. If the goal is unclear, it asks one question about what the user wants to do. It checks prerequisites only for the selected task.
+The onboarding skill uses the goal already stated. If the goal is unclear, it asks one question about what the user wants to do. Reading skills, explaining presets and drafting edits require no host checks, Docker, ROS or MCP. For example, a Windows user can inspect a simulation preset and a macOS user can draft a driver. Check the execution environment only when the user asks to build, test, run a simulation or activate local MCP. If the host cannot run the task, explain the requirement and continue helping with the files.
 
 | User goal | First action | When additional setup is needed |
 |---|---|---|
@@ -47,7 +53,7 @@ The onboarding skill uses the goal already stated. If the goal is unclear, it as
 |---|---|---|
 | Use a small repository-owned Bash installer. | One copyable command can check prerequisites, reuse a checkout and explain the next step. | A plain clone is simpler. A remote shell script adds a trust boundary. Keep the clone path fully functional. |
 | Give new users a depth-one clone of the planned `master` branch. | Skills, presets and code stay together. Skipping earlier history reduces the initial transfer. | The current files still take space. The tip of `master` can change between installs, and history-based tools may need a full clone. Moving the checkout can invalidate MCP registration. |
-| Commit project-local skill links for both clients. | No client picker, global writes or separate installation step. A contributor who clones directly gets the same layout. | Discovery depends on client support, workspace trust and working symlinks. Users must open the checkout. |
+| Commit project-local skill links for both clients. | No client picker, global writes or separate installation step. A contributor who clones directly gets the same layout. | Automatic discovery depends on client support, workspace trust and working symlinks. The underlying Markdown remains readable without symlinks. |
 | Check automatically on use. Update code and skills together through Git on request. | A change to a workflow can ship with the code it describes. | Users must apply updates between sessions. A scheduled updater would reach idle installs but adds a background service. Defer plugins unless users need Joshua in unrelated projects. |
 | Defer Docker, GPU tooling and MCP preparation. | Users exploring the project avoid a large download and host changes. | The first build or observation request takes longer. Show prerequisites and progress at that point. |
 | Keep MCP local and read-only over stdio. | Reuse the existing server, native client registration and operator-controlled data source. | A successful connection alone says nothing about runtime freshness. Remote access and a background daemon are outside this proposal. |
@@ -81,7 +87,7 @@ Verify the GitHub host, owner and repository for both SSH and HTTPS origins. For
 
 **Apply between sessions.** From the checkout root, the proposed command is `./scripts/joshua-update.sh`. It bypasses the cache, verifies the origin and fetches the current `master` tip. Only fast-forward a clean, installer-managed `master` that still points at the last installed commit. Stop with guidance for local edits, other branches, linked worktrees, divergent history or uncertain ancestry. Never reset or stash user work.
 
-Validate the candidate’s skill links before switching. On success, record the previous and new SHAs, refresh the cached result and tell the user to reopen the assistant to load the new instructions. On failure, identify the last working revision and explain recovery in a separate checkout. Leave MCP preparation until the next observation request (§5).
+Validate the candidate’s canonical skill files and committed link targets before switching. On success, record the previous and new SHAs, refresh the cached result and tell the user to reopen the assistant to load the new instructions. On failure, identify the last working revision and explain recovery in a separate checkout. Leave MCP preparation until the next observation request (§5).
 
 **Removal.** Disconnect any separately registered MCP client first. Leave deletion of a source checkout to its owner.
 
@@ -89,7 +95,7 @@ Validate the candidate’s skill links before switching. On success, record the 
 
 ## 4. Skill discovery and compatibility
 
-Keep each skill in `docs/skills/<name>/`. Commit one relative directory symlink per public skill in each client directory. For example, both entries below resolve to the same source.
+The portable entry point for every skill is the regular Markdown file at `docs/skills/<name>/SKILL.md`. A user with the source files can ask an assistant to read it directly, even without Git or an installer. Commit one relative directory symlink per public skill in each client directory. For example, both entries below resolve to the same source.
 
 | Project entry | Relative target |
 |---|---|
@@ -98,13 +104,17 @@ Keep each skill in `docs/skills/<name>/`. Commit one relative directory symlink 
 
 Apply the same pattern to `joshua-guided-integration` and `joshua-add-subsystem-doc`. CI checks additions, renames and removals against the canonical directories. Reject broken links, links outside the checkout and mismatched manifest names.
 
+If the checkout cannot represent symlinks, report which canonical files are readable and show the direct paths. Do not claim automatic discovery, request elevated permissions or require users to change OS settings. A link that resolves outside the checkout is invalid and must never be followed.
+
 Keep `scripts/install-skills.sh` available for explicit user-wide installations and other clients. Preserve existing personal links. If a personal copy shadows the project skill, show its location and explain how to resolve it. Do not use `--force` automatically.
 
 ## 5. Local MCP server and runtime attachment
 
 [PR #203](https://github.com/joshuarobotics/Joshua/pull/203) separated development guidance from passive observation. The server source already ships in Joshua. **The user's host machine runs the MCP server.** The website distributes the installer. No Joshua cloud service, remote Docker daemon, inbound network port or always-on background service is required.
 
-When the user opts in, the AI client on that host starts `scripts/joshua_mcp.sh serve` as a local subprocess. The current launcher runs the prepared server in a local Docker container and carries MCP messages over the subprocess’s standard input and output (stdio). The client owns the connection lifetime. The robot runtime has a separate lifecycle and is unaffected by a client disconnect.
+When the user opts in, check the [local MCP host requirements](https://github.com/joshuarobotics/Joshua/blob/8ee6565d3ef0f486b08d0439440d996792daa81c/docs/MCP_SETUP.md#L37-L40). The current local MCP setup path requires Ubuntu 22.04 or 24.04 on x86-64, Python 3, Docker Engine and Compose v2 or later. Build and simulation tasks retain their own documented prerequisites.
+
+The AI client on that host starts `scripts/joshua_mcp.sh serve` as a local subprocess. The current launcher runs the prepared server in a local Docker container and carries MCP messages over the subprocess’s standard input and output (stdio). The client owns the connection lifetime. The robot runtime has a separate lifecycle and is unaffected by a client disconnect.
 
 Activation prepares the local executable artifacts, registers the launch command and, when authorized, connects a data source.
 
@@ -121,29 +131,30 @@ The launcher writes snapshots with `--observation_dir`. The standalone reader us
 ## 6. Rollout and acceptance criteria
 
 1. **Repository first.** Commit the links and move goal selection ahead of Docker in the onboarding skill. Test both clients from a clean clone with no global Joshua skills. Confirm a real first prompt works without Docker or an MCP connection.
-2. **Installer and website.** Test the exact command on a clean host before publishing it. Replace the website’s conflicting native-install guidance with a link to the supported development guide. Keep direct cloning available if the installer is withdrawn.
+2. **Installer and website.** Test both checkout commands in their intended shells before publication. Verify skills-only onboarding on Linux, macOS and Windows with Docker absent. Replace the website’s conflicting native-install guidance with a link to the supported development guide. Keep direct cloning available if the installer is withdrawn.
 3. **Optional MCP improvements.** Test registration and read-only attachment with fixtures. Ship independently of the first-use flow. Keep the existing standalone observation procedure available during rollout.
 
 | Release check | Expected result |
 |---|---|
-| Fresh checkout, both clients present, Docker absent | Zero installer selections, zero user-wide writes, both clients discover the three skills. |
-| Fresh clone of `master` | `git rev-parse --is-shallow-repository` returns `true`, the current branch is `master`, the printed SHA matches `HEAD`, and all project skill links resolve. |
+| Fresh checkout with working links, both clients present, Docker absent | Zero installer selections, zero user-wide writes, both clients discover the three skills. |
+| No Bash or curl | The Git command gets the skills in one step without running the installer. |
+| Symlinks unavailable | All three canonical files remain readable. An explicit first prompt works without host setup or privileged changes. |
+| Host outside local MCP support | Skill guidance works. A request for local MCP explains the host requirement without blocking further skill use. |
+| Fresh clone of `master` with working links | `git rev-parse --is-shallow-repository` returns `true`, the current branch is `master`, the printed SHA matches `HEAD`, and all project skill links resolve. |
 | Repeat run, dirty checkout or separate worktree | Branch, commit, local changes and registrations remain unchanged. |
 | Missing Git, interrupted download, missing `master` or occupied destination | A specific recovery message, no false success and no lost user files. |
 | Onboarding and MCP start concurrently | One remote check per 24-hour window after success. The MCP handshake completes without waiting for Git. |
 | Offline or missing remote branch on repeat use | Existing checkout remains usable. Freshness is unknown and the previous success timestamp is unchanged. |
 | Remote advances while an assistant is open | Detection leaves files untouched. An explicit update between sessions fast-forwards an eligible checkout. |
 | Explicit update on a modified, divergent or contributor checkout | No branch or worktree changes. The user receives a specific explanation. |
-| New, renamed or removed skill | After reopening, both clients see the updated skill set. No Docker preparation is required. |
+| New, renamed or removed skill | After reopening, the canonical files and any supported discovery paths reflect the updated skill set without Docker. |
 | MCP unavailable, stale, fresh or denied | Each condition is distinguishable. No implicit camera access, hardware launch or host modification. |
 
 For a first-user pilot, record time from copying the command to the first useful answer, completion without help, and failure stage. Measure the first live observation separately. Collect timings only with permission. Establish a baseline before setting time targets.
 
-## 7. Questions for reviewers
+## 7. Open question for reviewers
 
-- **Release ownership.** Who verifies changes before they reach `master` and publishes the website installer?
-- **Platform scope.** Start with Ubuntu 22.04 and 24.04 on x86-64. Which macOS, WSL or Windows combinations can we test for skills-only use before claiming support?
-- **Registration scope.** Should MCP retain explicit user-level registration for compatibility, or use project scope where a client supports it? How should we handle an existing registration for a second checkout?
+**Registration scope.** Should MCP retain explicit user-level registration for compatibility, or use project scope where a client supports it? How should we handle an existing registration for a second checkout?
 
 ## References
 
