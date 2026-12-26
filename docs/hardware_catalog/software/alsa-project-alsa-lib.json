@@ -12,7 +12,7 @@
   ],
   "specifications": [],
   "integration": {
-    "status": "candidate",
+    "status": "integrated",
     "implemented": true,
     "driver": "ALSA",
     "implementations": [
@@ -22,7 +22,16 @@
       "config/config_preset/example/publish_audio.pbtxt"
     ],
     "guide": "robot/perception/AGENTS.md",
-    "support_scope": "Linux audio capture path through ALSA."
+    "support_scope": "Linux audio capture path through ALSA.",
+    "legacy_attestation": {
+      "basis": "Project owner confirmed existing integrated device software as verified and integrated; historical validation attestation, not a newly executed or independently reviewed test.",
+      "date": "2026-12-25",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/214",
+      "reviewed_by": "hsmoon5458",
+      "capabilities": [
+        "audio-capture"
+      ]
+    }
   },
   "documentation": [],
   "maintainers": [],

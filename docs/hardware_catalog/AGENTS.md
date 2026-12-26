@@ -16,6 +16,13 @@ the directory or query MCP; setup, run, assessment and evidence stay in each rec
   driver/module and checked-in preset or runnable example. `integrated` is
   reserved for implementation, validation under Joshua, and review.
   Candidate/unsupported/retired devices are not Integrated.
+  Existing entries expressly attested by the project owner during the December
+  25, 2026 migration may retain Integrated in their recorded capability scope
+  without inventing missing test execution or review records. This is a closed
+  legacy exception for the explicitly enumerated hardware and five existing
+  device-software integrations only; new integrations require the normal
+  attributed Joshua validation and review. An active conflicting negative
+  assessment prevents this legacy exception from qualifying.
 - `validation_history`: complete dated tests, each with its setup, firmware/source
   hashes, environment, procedure/specification version, acceptance criteria,
   observations, result, limitations and evidence. Keep failed/incomplete runs.

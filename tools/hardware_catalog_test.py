@@ -48,15 +48,16 @@ class DeviceCatalogTest(unittest.TestCase):
                 d["integration"]["status"] == "integrated"
                 for d in self.devices.values()
             ),
-            8,
+            13,
         )
-        self.assertFalse(
-            any(
-                d["integration"]["status"] == "integrated"
-                for d in self.devices.values()
-                if d["kind"] == "software"
-            )
+        software = [d for d in self.devices.values() if d["kind"] == "software"]
+        self.assertEqual(
+            sum(d["integration"]["status"] == "integrated" for d in software), 5
         )
+        for device in software:
+            self.assertEqual(device["validation_history"], [])
+            self.assertEqual(device["support_history"], [])
+
         self.assertEqual(
             self.devices["arduino-uno"]["integration"]["status"], "unsupported"
         )
@@ -142,6 +143,80 @@ class DeviceCatalogTest(unittest.TestCase):
             validate_device(d, check_files=False)
         d["integration"]["status"] = "candidate"
         validate_device(d, check_files=False)
+
+    def test_software_legacy_attestation_is_exact_and_closed(self):
+        for ident in (
+            "alsa-project-alsa-lib",
+            "opencv-opencv",
+            "openethercatsociety-soem",
+            "openethercatsociety-soes",
+            "pybricks-pybricksdev",
+        ):
+            with self.subTest(ident=ident):
+                device = copy.deepcopy(self.devices[ident])
+                Draft202012Validator(self.schema).validate(device)
+                validate_device(device, check_files=False)
+                self.assertTrue(device["integration"]["implemented"])
+                self.assertEqual(
+                    device["integration"]["legacy_attestation"]["reference"],
+                    "https://github.com/joshuarobotics/Joshua/pull/214",
+                )
+
+        original = self.devices["alsa-project-alsa-lib"]
+        for mutation in (
+            "identity",
+            "scope",
+            "reference",
+            "no_attestation",
+            "missing_source",
+            "hardware_attestation",
+        ):
+            with self.subTest(mutation=mutation):
+                device = copy.deepcopy(original)
+                if mutation == "identity":
+                    device["id"] = "new-software"
+                elif mutation == "scope":
+                    device["integration"]["legacy_attestation"]["capabilities"] = [
+                        "new-scope"
+                    ]
+                elif mutation == "reference":
+                    device["integration"]["legacy_attestation"][
+                        "reference"
+                    ] = "https://github.com/joshuarobotics/Joshua/pull/213"
+                    with self.assertRaises(ValidationError):
+                        Draft202012Validator(self.schema).validate(device)
+                elif mutation == "no_attestation":
+                    device["integration"].pop("legacy_attestation")
+                elif mutation == "missing_source":
+                    device["integration"]["implementations"] = []
+                else:
+                    device["integration"]["legacy_attestation"] = copy.deepcopy(
+                        self.camera()["integration"]["legacy_attestation"]
+                    )
+                with self.assertRaisesRegex(ValueError, "Integrated|Implemented"):
+                    validate_device(device, check_files=False)
+
+    def test_software_legacy_attestation_cannot_override_active_negative(self):
+        original = self.devices["alsa-project-alsa-lib"]
+        for status in ("unsupported", "regression", "limited"):
+            with self.subTest(status=status):
+                device = copy.deepcopy(original)
+                _, run, review = self.qualified_fixture()
+                run["validation_context"] = "joshua_software"
+                run["setup"]["subjects"][0]["hardware_id"] = device["id"]
+                run["specification"]["kinds"] = ["software"]
+                run["specification"]["checks"][0]["capability"] = "audio-capture"
+                if status != "limited":
+                    run["checks"][0].update(outcome="failed", observed=False)
+                    run["result"] = "failed"
+                review["capabilities"] = ["audio-capture"]
+                review["status"] = status
+                device["validation_history"] = [run]
+                device["support_history"] = [review]
+                with self.assertRaisesRegex(ValueError, "Integrated"):
+                    validate_device(device, check_files=False)
+                device["integration"]["status"] = "candidate"
+                validate_device(device, check_files=False)
 
     def test_integrated_requires_scoped_reviewed_joshua_evidence(self):
         d, run, review = self.qualified_fixture()

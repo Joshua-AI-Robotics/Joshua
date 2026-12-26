@@ -44,6 +44,22 @@ LEGACY_ATTESTATION = {
     "reviewed_by": "hsmoon5458",
 }
 
+LEGACY_SOFTWARE_SCOPE = {
+    "alsa-project-alsa-lib": ["audio-capture"],
+    "opencv-opencv": ["image-capture"],
+    "openethercatsociety-soem": ["ethercat-host"],
+    "openethercatsociety-soes": ["ethercat-device"],
+    "pybricks-pybricksdev": ["ble-tooling"],
+}
+LEGACY_SOFTWARE_ATTESTATION = {
+    "basis": "Project owner confirmed existing integrated device software as verified "
+    "and integrated; historical validation attestation, not a newly executed "
+    "or independently reviewed test.",
+    "date": "2026-12-25",
+    "reference": "https://github.com/joshuarobotics/Joshua/pull/214",
+    "reviewed_by": "hsmoon5458",
+}
+
 QUERY_LIMITATIONS = [
     "Historical results apply only to their recorded setup and "
     "software. Missing provenance remains unknown. Integrated "
@@ -201,6 +217,17 @@ def validate_review(record):
 def operator_identity(operator):
     provider, username = operator["provider"], operator["username"]
     return provider, username.lower() if provider == "github" else username
+
+
+def expected_legacy_attestation(device):
+    """Only explicitly owner-attested, existing exact catalog identities qualify."""
+    if device["kind"] == "software":
+        scope = LEGACY_SOFTWARE_SCOPE.get(device["id"])
+        attestation = LEGACY_SOFTWARE_ATTESTATION
+    else:
+        scope = LEGACY_HARDWARE_SCOPE.get(device["id"])
+        attestation = LEGACY_ATTESTATION
+    return dict(attestation, capabilities=scope) if scope else None
 
 
 def validate_device(device, root=ROOT, check_files=True):
@@ -422,11 +449,9 @@ def validate_device(device, root=ROOT, check_files=True):
         ):
             raise ValueError("Support claim has no passing evidence in its cited runs")
     legacy = integration.get("legacy_attestation")
+    expected_legacy = expected_legacy_attestation(device)
     if legacy and (
-        device["kind"] == "software"
-        or device["id"] not in LEGACY_HARDWARE_SCOPE
-        or legacy
-        != dict(LEGACY_ATTESTATION, capabilities=LEGACY_HARDWARE_SCOPE[device["id"]])
+        legacy != expected_legacy
         or not set(legacy["capabilities"]) <= set(device["capabilities"])
     ):
         raise ValueError("Invalid Integrated legacy attestation")
@@ -439,15 +464,7 @@ def validate_device(device, root=ROOT, check_files=True):
         if r["status"] in ("limited", "unsupported", "regression")
         for capability in r["capabilities"]
     }
-    legacy = integration.get("legacy_attestation")
-    legacy_caps = LEGACY_HARDWARE_SCOPE.get(device["id"])
-    if legacy and (
-        device["kind"] != "software"
-        and legacy_caps
-        and legacy == dict(LEGACY_ATTESTATION, capabilities=legacy_caps)
-        and set(legacy_caps) <= set(device["capabilities"])
-        and not set(legacy_caps) & negatives
-    ):
+    if legacy and not set(legacy["capabilities"]) & negatives:
         # One-time owner-attested migration. Historical test facts remain unchanged.
         return
     contexts = {"joshua_hardware"}

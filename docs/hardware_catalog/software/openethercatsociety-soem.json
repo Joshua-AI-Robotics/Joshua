@@ -12,7 +12,7 @@
   ],
   "specifications": [],
   "integration": {
-    "status": "candidate",
+    "status": "integrated",
     "implemented": true,
     "driver": "SOEM",
     "implementations": [
@@ -22,7 +22,16 @@
       "config/config_preset/example/am243_jw_ethercat_demo.pbtxt"
     ],
     "guide": "robot/comm/AGENTS.md",
-    "support_scope": "Joshua host EtherCAT backend dependency; distribution rights remain separate."
+    "support_scope": "Joshua host EtherCAT backend dependency; distribution rights remain separate.",
+    "legacy_attestation": {
+      "basis": "Project owner confirmed existing integrated device software as verified and integrated; historical validation attestation, not a newly executed or independently reviewed test.",
+      "date": "2026-12-25",
+      "reference": "https://github.com/joshuarobotics/Joshua/pull/214",
+      "reviewed_by": "hsmoon5458",
+      "capabilities": [
+        "ethercat-host"
+      ]
+    }
   },
   "documentation": [],
   "maintainers": [],
